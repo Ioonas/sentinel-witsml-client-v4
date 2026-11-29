@@ -1,0 +1,4 @@
+# Verificar wheels disponibles para Python 3.14 antes de fijar versiones.
+PySide6>=6.9
+httpx[http2]>=0.27
+lxml>=5.1
