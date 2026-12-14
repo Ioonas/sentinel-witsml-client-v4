@@ -1,6 +1,6 @@
 # Verificación del cliente contra la API WMLS del DataStore
 
-**Fecha:** 14 de diciembre de 2026 · **Estado:** En revisión
+**Fecha:** 14 de diciembre de 2026 · **Estado:** Aprobada
 **Servidor:** Sentinel RT&WS WITSML DataStore 1.0.3 (instancia de pruebas, `https://www.witsml.sentinel.com.mx/witsml`)
 **Cuenta:** `wcat` (escrituras autorizadas solo con prefijo `SWC-TEST` y limpieza)
 
@@ -71,9 +71,9 @@ Cada defecto tiene una prueba en `tests/integration` marcada `xfail(strict=True)
 
 | Tema | Spec v0.9 / guía de certificación | Servidor (GetCap actual) |
 |---|---|---|
-| `mudLog` | Fuera de alcance (D-04) | Declarado en las cuatro funciones |
+| `mudLog` | Fuera de alcance en la copia local v0.9; dentro del alcance en el spec v0.9 de Notion | Declarado en las cuatro funciones |
 | `cascadedDelete` | `false` (D-18) | `true`, pero responde `-432` sin cascada |
-| `maxDataPoints` de log | 3 000 000 (D-17); la guía de certificación dice 100 000 | 920 000 |
+| `maxDataPoints` de log | 3 000 000 (D-17); la guía de certificación dice 100 000 | 920 000 (valor adoptado) |
 
 ## Corrección en el cliente
 
@@ -90,7 +90,8 @@ $env:WMLS_ALLOW_WRITES = "1"   # solo contra la instancia de pruebas
 pytest -rxX
 ```
 
-## Preguntas abiertas
+## Decisiones (14 de diciembre de 2026)
 
-1. ¿El equipo del DataStore corrige D-1 y D-2 antes de la autoevaluación? D-1 afecta pruebas de lectura por tramos de la suite.
-2. ¿Se actualiza el spec v0.9 para incluir `mudLog` y el valor actual de `maxDataPoints`, o se ajusta GetCap al spec?
+- **D-1 y D-2:** el DataStore los corrige en una actualización posterior. Mientras tanto, el cliente mantiene el cierre de rango con el encabezado (D-1) y el bloqueo del borrado de estaciones (D-2). Las pruebas `xfail(strict=True)` avisarán cuando el servidor se corrija; entonces se quitan la marca y el bloqueo.
+- **maxDataPoints de log:** se usa el valor actual del servidor, 920 000. El cliente lo lee de GetCap en cada conexión, así que no requiere cambio de código.
+- **mudLog:** dentro del alcance, como ya indica el spec v0.9 de Notion. La copia local del spec es anterior.
