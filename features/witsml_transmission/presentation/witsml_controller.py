@@ -12,10 +12,11 @@ from features.witsml_transmission.application.errors import (
     ParentMissingError,
     WmlsError,
 )
+from features.witsml_transmission.application.growing_service import AlreadyExistsError, GrowingService
 from features.witsml_transmission.application.store_client import StoreClient, UnsupportedError
 from features.witsml_transmission.application.well_service import WellService
 from features.witsml_transmission.domain import objects as obj
-from features.witsml_transmission.domain.capabilities import ServerCapabilities
+from features.witsml_transmission.domain.capabilities import DataObjectCap, ServerCapabilities
 from features.witsml_transmission.domain.models import ObjectType
 from features.witsml_transmission.domain.readers import ObjectId
 from features.witsml_transmission.ports.wmls_port import WmlsPort
@@ -57,7 +58,8 @@ def describe_error(exc: Exception) -> str:
     if isinstance(exc, WmlsError):
         detail = f" — {exc.supp_msg}" if exc.supp_msg else ""
         return f"{exc.operation}: código {exc.code}{detail}"
-    if isinstance(exc, (HasDependentsError, ParentMissingError, UnsupportedError, ValueError)):
+    if isinstance(exc, (HasDependentsError, ParentMissingError, UnsupportedError, AlreadyExistsError,
+                        ValueError)):
         return str(exc)
     name = type(exc).__name__
     if "Timeout" in name:
@@ -75,6 +77,7 @@ class WitsmlController(QObject):
     details_loaded = Signal(object, str)      # ObjectId, XML
     saved = Signal(str)                       # mensaje
     deleted = Signal(object)                  # ObjectId
+    append_ready = Signal(object, object)     # ObjectId, frozenset de UIDs de sub-nodos existentes
     error = Signal(str)
 
     def __init__(self, port_factory: PortFactory, pool: Optional[QThreadPool] = None) -> None:
@@ -86,6 +89,7 @@ class WitsmlController(QObject):
         self._port: Optional[WmlsPort] = None
         self.store: Optional[StoreClient] = None
         self.wells: Optional[WellService] = None
+        self.growing: Optional[GrowingService] = None
         self._pending = 0
 
     # ---- ejecución -------------------------------------------------------
@@ -131,6 +135,7 @@ class WitsmlController(QObject):
             versions = store.version()
             caps = store.load_capabilities()
             self._port, self.store, self.wells = port, store, WellService(port)
+            self.growing = GrowingService(port)
             return ServerInfo(url, versions, caps)
 
         self._run(work, self.connected.emit)
@@ -139,7 +144,7 @@ class WitsmlController(QObject):
         close = getattr(self._port, "close", None)
         if close:
             close()
-        self._port = self.store = self.wells = None
+        self._port = self.store = self.wells = self.growing = None
         self.disconnected.emit()
 
     # ---- explorador ------------------------------------------------------
@@ -197,12 +202,76 @@ class WitsmlController(QObject):
 
         self._run(work, self.deleted.emit)
 
+    # ---- objetos crecientes ----------------------------------------------
+
+    _CREATED = {ObjectType.LOG: "Log {} creado.", ObjectType.TRAJECTORY: "Trayectoria {} creada.",
+                ObjectType.MUDLOG: "MudLog {} creado."}
+    _RENAMED = {ObjectType.LOG: "Log {} renombrado.", ObjectType.TRAJECTORY: "Trayectoria {} renombrada.",
+                ObjectType.MUDLOG: "MudLog {} renombrado."}
+
+    def request_append(self, item: ObjectId) -> None:
+        """Lee los UIDs de estaciones o intervalos existentes antes de abrir el diálogo de agregar."""
+        store = self._require()
+        object_type = ObjectType(item.object_type)
+
+        def work() -> frozenset:
+            if object_type == ObjectType.TRAJECTORY:
+                nodes, _ = store.read_trajectory(item.uid_well, item.uid_wellbore, item.uid, location_only=True)
+            elif object_type == ObjectType.MUDLOG:
+                nodes, _ = store.read_mudlog(item.uid_well, item.uid_wellbore, item.uid)
+            else:
+                return frozenset()
+            return frozenset(n.uid for n in nodes)
+
+        self._run(work, lambda uids: self.append_ready.emit(item, uids))
+
+    def limits(self, function: str, object_type: ObjectType):
+        caps = self.store.capabilities if self.store else None
+        return caps.limits(function, object_type.value) if caps else DataObjectCap()
+
+    def create_growing(self, object_type: ObjectType, well_uid: str, wellbore_uid: str, form,
+                       name_well: str = "", name_wellbore: str = "") -> None:
+        """form: LogForm, TrajectoryForm o MudLogForm ya validado."""
+        growing = self._require_growing()
+        xml = form.to_xml(well_uid, wellbore_uid, name_well=name_well, name_wellbore=name_wellbore)
+        message = self._CREATED[object_type].format(form.uid)
+        self._run(lambda: growing.create(object_type, well_uid, wellbore_uid, xml, form.uid),
+                  lambda _: self.saved.emit(message))
+
+    def append_log(self, item: ObjectId, mnemonics, units, rows) -> None:
+        xml = obj.log_append_xml(item.uid_well, item.uid_wellbore, item.uid, mnemonics, units, rows)
+        self._append(ObjectType.LOG, item, xml, f"{len(rows)} filas agregadas a {item.uid}.")
+
+    def append_stations(self, item: ObjectId, stations) -> None:
+        xml = obj.trajectory_stations_update_xml(item.uid_well, item.uid_wellbore, item.uid, stations)
+        self._append(ObjectType.TRAJECTORY, item, xml, f"{len(stations)} estaciones agregadas a {item.uid}.")
+
+    def append_intervals(self, item: ObjectId, intervals) -> None:
+        xml = obj.mudlog_intervals_update_xml(item.uid_well, item.uid_wellbore, item.uid, intervals)
+        self._append(ObjectType.MUDLOG, item, xml, f"{len(intervals)} intervalos agregados a {item.uid}.")
+
+    def _append(self, object_type: ObjectType, item: ObjectId, xml: str, message: str) -> None:
+        growing = self._require_growing()
+        self._run(lambda: growing.append(object_type, item.uid_well, item.uid_wellbore, item.uid, xml),
+                  lambda _: self.saved.emit(message))
+
+    def rename(self, item: ObjectId, name: str) -> None:
+        growing = self._require_growing()
+        object_type = ObjectType(item.object_type)
+        self._run(lambda: growing.rename(object_type, item.uid_well, item.uid_wellbore, item.uid, name),
+                  lambda _: self.saved.emit(self._RENAMED[object_type].format(item.uid)))
+
     # ---- utilidades ------------------------------------------------------
 
     def _require(self) -> StoreClient:
         if self.store is None:
             raise RuntimeError("Sin conexión con el servidor")
         return self.store
+
+    def _require_growing(self) -> GrowingService:
+        if self.growing is None:
+            raise RuntimeError("Sin conexión con el servidor")
+        return self.growing
 
     def _require_wells(self) -> WellService:
         if self.wells is None:

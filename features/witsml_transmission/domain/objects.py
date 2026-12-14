@@ -84,6 +84,11 @@ def _parent_names(well_uid: str, wellbore_uid: str, name_well: str, name_wellbor
 # Escritura: log
 # --------------------------------------------------------------------------
 
+# LogDataType de WITSML 1.4.1.1 (typ_catalog.xsd).
+LOG_DATA_TYPES = ("double", "float", "long", "int", "short", "byte", "string", "string40", "string16",
+                  "date time", "unknown")
+
+
 @dataclass(frozen=True)
 class Curve:
     mnemonic: str
@@ -323,3 +328,9 @@ def trajectory_station_delete_xml(well_uid: str, wellbore_uid: str, uid: str, st
 def mudlog_interval_delete_xml(well_uid: str, wellbore_uid: str, uid: str, interval_uid: str) -> str:
     return _wrap(ObjectType.MUDLOG, f"<mudLog{_attrs(well_uid, wellbore_uid, uid)}>"
                                     f"<geologyInterval uid={quoteattr(interval_uid)}/></mudLog>")
+
+
+def rename_xml(object_type: ObjectType, well_uid: str, wellbore_uid: str, uid: str, name: str) -> str:
+    """UpdateInStore que solo cambia el nombre de un objeto."""
+    tag = object_type.value
+    return _wrap(object_type, f"<{tag}{_attrs(well_uid, wellbore_uid, uid)}>{_el('name', name)}</{tag}>")

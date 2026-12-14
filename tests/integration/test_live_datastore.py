@@ -268,7 +268,6 @@ def test_server_deletes_only_the_station(port):
         port.delete_from_store(ObjectType.WELL, o.query_xml(ObjectType.WELL, uid=w))
 
 
-@pytest.mark.xfail(strict=True, reason="D-5: DataStore rechaza requestPrivateGroupOnly con -440")
 def test_server_supports_request_private_group_only(port):
     """§6.6.2.1: requestPrivateGroupOnly — 'A server MUST support this option'."""
     r = port.get_from_store(ObjectType.WELL, o.query_xml(ObjectType.WELL),

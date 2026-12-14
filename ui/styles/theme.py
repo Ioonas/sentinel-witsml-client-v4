@@ -24,7 +24,11 @@ def stylesheet(p: Palette = DARK) -> str:
     QPushButton:focus {{ border: 1px solid {p.focus}; }}
     QPushButton:disabled {{ color: {p.text_disabled}; }}
     QPushButton#Primary {{ background: {p.accent_primary}; color: {p.on_accent}; border-color: {p.accent_primary}; }}
-    QPushButton#Danger {{ color: {p.danger}; }}
+    QPushButton#Primary:disabled {{ background: {p.bg_elevated}; color: {p.text_disabled};
+        border-color: {p.border_default}; }}
+    QPushButton#Danger {{ color: {p.danger_text}; }}
+    QPushButton#Danger:disabled {{ color: {p.text_disabled}; }}
+    QLabel#Error {{ color: {p.danger_text}; }}
     QTreeWidget::item {{ padding: 3px 2px; }}
     QTreeWidget::item:selected, QTableWidget::item:selected {{ background: {p.accent_primary}; color: {p.on_accent}; }}
     QHeaderView::section {{ background: {p.bg_elevated}; color: {p.text_secondary}; border: none; padding: 4px 6px; }}

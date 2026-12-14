@@ -18,7 +18,7 @@ El cliente consume la API completa que declara GetCap: las 7 funciones, los 5 ob
 | Suite | Resultado |
 |---|---|
 | Unitarias (`tests/unit`) | 48 pasan, incluidas 8 validaciones contra los XSD oficiales |
-| Integración contra el DataStore (`tests/integration`) | 18 pasan; 1 defecto abierto del servidor (D-5) como `xfail` estricto |
+| Integración contra el DataStore (`tests/integration`) | 19 pasan; sin defectos abiertos del servidor |
 | Restos `SWC-TEST` en el servidor | Ninguno |
 
 ### Funciones
@@ -49,7 +49,7 @@ El cliente consume la API completa que declara GetCap: las 7 funciones, los 5 ob
 - `returnElements`: `id-only`, `all`, `header-only`, `data-only`, `station-location-only`, `latest-change-only`, verificados.
 - `maxReturnNodes`, `requestLatestValues` (tope `maxRequestLatestValues` de GetCap) y `requestObjectSelectionCapability`, verificados.
 - `intervalRangeInclusion`: implementado; sin dato de prueba en el servidor.
-- `requestPrivateGroupOnly`: implementado en el cliente; el servidor lo rechaza (D-5).
+- `requestPrivateGroupOnly`: verificado (D-5 corregido).
 - Compresión de solicitud: no se usa, porque el servidor no declara `compressionMethod`.
 - Las opciones se validan antes de enviarse (palabras clave por función y valores).
 - Encabezados: Basic, `SOAPAction`, `User-Agent` (Store API §6.5.2) y `Accept-Encoding: gzip`. Respuesta gzip confirmada.
@@ -63,9 +63,9 @@ El cliente consume la API completa que declara GetCap: las 7 funciones, los 5 ob
 | D-2 | Borrar una `trajectoryStation` borraba la trayectoria completa | §6.5.4.1 | **Corregido** el 14-dic-2026 |
 | D-3 | `GetCap` sin `dataVersion` respondía `1` | §6.3.2 (`-424`) | **Corregido**: responde `-424` |
 | D-4 | Aceptaba palabras clave de `OptionsIn` desconocidas | §6.1.7 (`-440`/`-442`) | **Corregido**: responde `-440` |
-| D-5 | Rechaza `requestPrivateGroupOnly` con `-440` | §6.6.2.1 ("A server MUST support this option") | **Abierto**. Riesgo de certificación |
+| D-5 | Rechazaba `requestPrivateGroupOnly` con `-440` | §6.6.2.1 ("A server MUST support this option") | **Corregido** el 14-dic-2026 |
 
-Con D-1 y D-2 corregidos se retiraron del cliente el cierre de rango con el encabezado y el bloqueo del borrado de estaciones. D-5 tiene una prueba `xfail(strict=True)` que fallará como XPASS cuando el servidor lo corrija.
+Con D-1 y D-2 corregidos se retiraron del cliente el cierre de rango con el encabezado y el bloqueo del borrado de estaciones. Las cinco sondas quedan como pruebas normales para detectar regresiones del servidor.
 
 Nota sobre D-5: el mensaje de `-440` lista `dataVersion` entre las opciones admitidas por `WMLS_GetFromStore`, aunque el Store API solo la define para `WMLS_GetCap`.
 
@@ -102,4 +102,4 @@ pytest -rxX
 
 ## Pregunta abierta
 
-1. ¿El DataStore agrega soporte para `requestPrivateGroupOnly` (D-5) antes de la autoevaluación?
+Ninguna.

@@ -4,6 +4,7 @@ from typing import Dict, List, Optional
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
+    QInputDialog,
     QDialogButtonBox,
     QFormLayout,
     QFrame,
@@ -25,7 +26,13 @@ from PySide6.QtWidgets import (
 )
 
 from features.witsml_transmission.domain.models import ObjectType
-from features.witsml_transmission.domain.readers import ObjectId
+from features.witsml_transmission.domain.readers import ObjectId, log_curves, log_is_time_indexed
+from features.witsml_transmission.presentation.growing_dialogs import (
+    AppendLogDialog,
+    LogDialog,
+    MudLogDialog,
+    TrajectoryDialog,
+)
 from features.witsml_transmission.presentation.summary import pretty_xml, summarize
 from features.witsml_transmission.presentation.witsml_controller import ServerInfo, WitsmlController
 from shared.timefmt import local_offset
@@ -125,6 +132,8 @@ class WitsmlPanel(QWidget):
         self.c = controller
         self._items: Dict[tuple, QTreeWidgetItem] = {}
         self._selected: Optional[ObjectId] = None
+        self._context: Optional[ObjectId] = None
+        self._detail_xml = ""
         self._names: Dict[str, str] = {}
         self._build()
         self._wire()
@@ -177,11 +186,21 @@ class WitsmlPanel(QWidget):
         self.refresh_btn = QPushButton("Actualizar")
         self.new_well_btn = QPushButton("Nuevo pozo")
         self.new_wellbore_btn = QPushButton("Nuevo wellbore")
+        self.new_log_btn = QPushButton("Nuevo log")
+        self.new_traj_btn = QPushButton("Nueva trayectoria")
+        self.new_mud_btn = QPushButton("Nuevo mudLog")
+        self.append_btn = QPushButton("Agregar datos")
+        self.append_btn.setToolTip("Agrega filas al log, estaciones a la trayectoria o intervalos al mudLog.")
         self.edit_btn = QPushButton("Editar")
         self.delete_btn = QPushButton("Borrar")
         self.delete_btn.setObjectName("Danger")
-        for b in (self.refresh_btn, self.new_well_btn, self.new_wellbore_btn, self.edit_btn):
-            actions.addWidget(b)
+        groups = [(self.refresh_btn,), (self.new_well_btn, self.new_wellbore_btn),
+                  (self.new_log_btn, self.new_traj_btn, self.new_mud_btn), (self.append_btn, self.edit_btn)]
+        for n, group in enumerate(groups):
+            if n:
+                actions.addSpacing(12)
+            for b in group:
+                actions.addWidget(b)
         actions.addStretch(1)
         actions.addWidget(self.delete_btn)
         root.addLayout(actions)
@@ -214,6 +233,10 @@ class WitsmlPanel(QWidget):
         self.new_well_btn.clicked.connect(self._new_well)
         self.new_wellbore_btn.clicked.connect(self._new_wellbore)
         self.edit_btn.clicked.connect(self._edit)
+        self.new_log_btn.clicked.connect(self._new_log)
+        self.new_traj_btn.clicked.connect(self._new_trajectory)
+        self.new_mud_btn.clicked.connect(self._new_mudlog)
+        self.append_btn.clicked.connect(self._append)
         self.delete_btn.clicked.connect(self._delete)
         self.tree.itemExpanded.connect(self._expand)
         self.tree.currentItemChanged.connect(self._select)
@@ -225,6 +248,7 @@ class WitsmlPanel(QWidget):
         self.c.details_loaded.connect(self._on_details)
         self.c.saved.connect(self._on_saved)
         self.c.deleted.connect(self._on_deleted)
+        self.c.append_ready.connect(self._open_append)
         self.c.error.connect(lambda m: self.message.show_message(m, "error"))
 
     # ---- conexión --------------------------------------------------------
@@ -321,7 +345,7 @@ class WitsmlPanel(QWidget):
             elif it.object_type == "wellbore":
                 wb = self._node(parent, it.name or it.uid, it.uid, data, None)
                 for object_type, label in _GROUPS:
-                    self._node(wb, label, "", {"group": object_type},
+                    self._node(wb, label, "", {"group": object_type, "wellbore": it},
                                ("group", object_type.value, it.uid_well, it.uid))
             else:
                 self._node(parent, it.name or it.uid, it.uid, data, None)
@@ -336,14 +360,30 @@ class WitsmlPanel(QWidget):
     def _select(self, item: Optional[QTreeWidgetItem], _prev=None) -> None:
         data = item.data(0, _ROLE) if item else None
         self._selected = data.get("id") if isinstance(data, dict) else None
+        self._context = self._wellbore_context(data)
+        self._detail_xml = ""
         self._update_actions()
         if self._selected:
             self.c.load_details(self._selected)
         else:
             self._show_details(None, "")
 
+    def _wellbore_context(self, data) -> Optional[ObjectId]:
+        """Wellbore donde se crearían log, trayectoria o mudLog según la selección."""
+        if not isinstance(data, dict):
+            return None
+        if "wellbore" in data:
+            return data["wellbore"]
+        item = data.get("id")
+        if item and item.object_type == "wellbore":
+            return item
+        if item and item.object_type in ("log", "trajectory", "mudLog"):
+            return ObjectId("wellbore", item.uid_wellbore, self._names.get(item.uid_wellbore, ""), item.uid_well)
+        return None
+
     def _on_details(self, item: ObjectId, xml: str) -> None:
         if self._selected == item:
+            self._detail_xml = xml
             self._show_details(item, xml)
 
     def _show_details(self, item: Optional[ObjectId], xml: str) -> None:
@@ -363,7 +403,13 @@ class WitsmlPanel(QWidget):
         self.refresh_btn.setEnabled(on)
         self.new_well_btn.setEnabled(on)
         self.new_wellbore_btn.setEnabled(on and kind == "well")
-        self.edit_btn.setEnabled(on and kind in ("well", "wellbore"))
+        growing = kind in ("log", "trajectory", "mudLog")
+        has_wb = on and self._context is not None
+        self.new_log_btn.setEnabled(has_wb)
+        self.new_traj_btn.setEnabled(has_wb)
+        self.new_mud_btn.setEnabled(has_wb)
+        self.append_btn.setEnabled(on and growing)
+        self.edit_btn.setEnabled(on and bool(kind))
         self.delete_btn.setEnabled(on and bool(sel))
 
     def _new_well(self) -> None:
@@ -393,6 +439,72 @@ class WitsmlPanel(QWidget):
             if dlg.exec():
                 self.c.save_wellbore(sel.uid_well, sel.uid, dlg.name.text().strip(),
                                      self._names.get(sel.uid_well, ""))
+        else:
+            name, ok = QInputDialog.getText(self, "Renombrar", f"Nuevo nombre para {sel.uid}:", text=sel.name)
+            if ok and name.strip():
+                self.c.rename(sel, name.strip())
+
+    # ---- objetos crecientes ----------------------------------------------
+
+    def _parent_names(self, wb: ObjectId) -> tuple:
+        return self._names.get(wb.uid_well, ""), wb.name
+
+    def _new_log(self) -> None:
+        wb = self._context
+        if not wb:
+            return
+        dlg = LogDialog(self, self.c.limits("WMLS_AddToStore", ObjectType.LOG))
+        if dlg.exec():
+            self.c.create_growing(ObjectType.LOG, wb.uid_well, wb.uid, dlg.form(), *self._parent_names(wb))
+
+    def _new_trajectory(self) -> None:
+        wb = self._context
+        if not wb:
+            return
+        dlg = TrajectoryDialog(self, self.c.limits("WMLS_AddToStore", ObjectType.TRAJECTORY))
+        if dlg.exec():
+            self.c.create_growing(ObjectType.TRAJECTORY, wb.uid_well, wb.uid, dlg.form(), *self._parent_names(wb))
+
+    def _new_mudlog(self) -> None:
+        wb = self._context
+        if not wb:
+            return
+        dlg = MudLogDialog(self, self.c.limits("WMLS_AddToStore", ObjectType.MUDLOG))
+        if dlg.exec():
+            self.c.create_growing(ObjectType.MUDLOG, wb.uid_well, wb.uid, dlg.form(), *self._parent_names(wb))
+
+    def _append(self) -> None:
+        sel = self._selected
+        if not sel:
+            return
+        object_type = ObjectType(sel.object_type)
+        limits = self.c.limits("WMLS_UpdateInStore", object_type)
+        if object_type == ObjectType.LOG:
+            curves = log_curves(self._detail_xml)
+            if not curves:
+                self.message.show_message("Espera a que cargue el encabezado del log y vuelve a intentar.", "info")
+                return
+            dlg = AppendLogDialog(self, limits, sel.uid, curves, time_index=log_is_time_indexed(self._detail_xml),
+                                  name=sel.name)
+            if dlg.exec():
+                self.c.append_log(sel, [m for m, _ in curves], [u for _, u in curves], dlg.rows())
+        else:
+            # Primero se leen los UIDs existentes para no reemplazar estaciones o intervalos.
+            self.c.request_append(sel)
+
+    def _open_append(self, sel: ObjectId, existing: frozenset) -> None:
+        if sel != self._selected:
+            return
+        object_type = ObjectType(sel.object_type)
+        limits = self.c.limits("WMLS_UpdateInStore", object_type)
+        if object_type == ObjectType.TRAJECTORY:
+            dlg = TrajectoryDialog(self, limits, append_to=sel.uid, name=sel.name, existing_uids=existing)
+            if dlg.exec():
+                self.c.append_stations(sel, dlg.form().stations())
+        elif object_type == ObjectType.MUDLOG:
+            dlg = MudLogDialog(self, limits, append_to=sel.uid, name=sel.name, existing_uids=existing)
+            if dlg.exec():
+                self.c.append_intervals(sel, dlg.form().intervals())
 
     def _delete(self) -> None:
         sel = self._selected

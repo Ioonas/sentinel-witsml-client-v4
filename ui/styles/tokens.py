@@ -13,10 +13,12 @@ class Palette:
     text_disabled: str
     accent_primary: str
     focus: str
-    # Estados semánticos (provisionales hasta confirmar con la guía Industrial Slate v1.1).
-    success: str = "#3E9B6B"
-    warning: str = "#C8963E"
-    danger: str = "#C2564F"
+    # Estados semánticos. Rellenos con texto blanco >= 4.5:1; danger_text >= 4.5:1
+    # sobre canvas, superficie y elevado (verificado el 14-dic-2026).
+    success: str = "#2E7D57"
+    warning: str = "#9A6B1F"
+    danger: str = "#A8413B"
+    danger_text: str = "#F09A93"
     on_accent: str = "#FFFFFF"
 
 
@@ -49,4 +51,5 @@ LIGHT = Palette(
     success="#2E7D57",
     warning="#9A6B1F",
     danger="#A8413B",
+    danger_text="#A8413B",
 )

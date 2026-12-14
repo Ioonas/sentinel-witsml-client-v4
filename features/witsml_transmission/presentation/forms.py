@@ -1,0 +1,229 @@
+"""
+Modelos de formulario para log, trayectoria y mudLog. Validan antes de enviar
+con las mismas reglas que aplica el DataStore y los límites de GetCap.
+Puros: sin Qt.
+"""
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import List, Optional, Sequence
+
+from features.witsml_transmission.domain import objects as o
+from features.witsml_transmission.domain.capabilities import DataObjectCap
+
+_SPLIT = re.compile(r"[,;\t]")
+
+
+def parse_table(text: str) -> List[List[str]]:
+    """Filas pegadas desde Excel o CSV. Separadores: coma, punto y coma o tabulador.
+    Una primera fila que no empieza con número ni fecha se toma como encabezado."""
+    rows = [[c.strip() for c in _SPLIT.split(line)] for line in text.splitlines() if line.strip()]
+    if rows and not (_is_number(rows[0][0]) or _is_time(rows[0][0])):
+        rows = rows[1:]
+    return rows
+
+
+def _is_number(value: str) -> bool:
+    try:
+        float(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _is_time(value: str) -> bool:
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return "T" in value
+    except ValueError:
+        return False
+
+
+def _uid_errors(uid: str, name: str) -> List[str]:
+    errors = []
+    if not uid or " " in uid or len(uid) > 64:
+        errors.append("El UID es obligatorio, sin espacios y de hasta 64 caracteres.")
+    if not name.strip():
+        errors.append("El nombre es obligatorio.")
+    return errors
+
+
+def _nodes_error(count: int, limits: DataObjectCap) -> List[str]:
+    if limits.max_data_nodes and count > limits.max_data_nodes:
+        return [f"{count} nodos superan el maxDataNodes del servidor ({limits.max_data_nodes}). "
+                "Divide la carga en varios envíos."]
+    return []
+
+
+@dataclass
+class LogForm:
+    uid: str
+    name: str
+    curves: List[o.Curve]
+    rows: List[List[str]] = field(default_factory=list)
+    time_index: bool = False
+
+    def errors(self, limits: DataObjectCap) -> List[str]:
+        errors = _uid_errors(self.uid, self.name)
+        mnemonics = [c.mnemonic.strip() for c in self.curves]
+        if not mnemonics:
+            errors.append("Define al menos la curva índice.")
+        if any(not m or "," in m for m in mnemonics):
+            errors.append("Los mnemónicos no pueden estar vacíos ni contener comas.")
+        if len(set(mnemonics)) != len(mnemonics):
+            errors.append("Hay mnemónicos repetidos.")
+        for c in self.curves:
+            if c.type_log_data not in o.LOG_DATA_TYPES:
+                errors.append(f"Curva {c.mnemonic}: tipo de dato «{c.type_log_data}» no válido en WITSML.")
+        width = len(self.curves)
+        previous: Optional[object] = None
+        for i, row in enumerate(self.rows, start=1):
+            if len(row) != width:
+                errors.append(f"Fila {i}: tiene {len(row)} valores y hay {width} curvas.")
+                continue
+            index = row[0]
+            if self.time_index:
+                if not _is_time(index):
+                    errors.append(f"Fila {i}: «{index}» no es una fecha ISO 8601 (p. ej. 2026-12-01T08:00:00Z).")
+                    continue
+                key: object = datetime.fromisoformat(index.replace("Z", "+00:00"))
+            else:
+                if not _is_number(index):
+                    errors.append(f"Fila {i}: el índice «{index}» no es numérico.")
+                    continue
+                key = float(index)
+            if previous is not None and key <= previous:  # type: ignore[operator]
+                errors.append(f"Fila {i}: el índice debe ser estrictamente creciente.")
+            previous = key
+        errors += _nodes_error(len(self.rows), limits)
+        points = len(self.rows) * width
+        if limits.max_data_points and points > limits.max_data_points:
+            errors.append(f"{points} puntos superan el maxDataPoints del servidor ({limits.max_data_points}).")
+        return errors
+
+    def to_xml(self, well_uid: str, wellbore_uid: str, *, name_well: str = "",
+               name_wellbore: str = "") -> str:
+        index = self.curves[0]
+        return o.log_xml(well_uid, wellbore_uid, self.uid, self.name, (index.mnemonic, index.unit),
+                         self.curves, self.rows,
+                         index_type=o.TIME_INDEX if self.time_index else o.DEPTH_INDEX,
+                         name_well=name_well, name_wellbore=name_wellbore)
+
+
+@dataclass
+class StationRow:
+    uid: str
+    md: str
+    tvd: str = ""
+    incl: str = ""
+    azi: str = ""
+
+
+def _range_error(label: str, value: str, low: float, high: float, row: int) -> List[str]:
+    if not value:
+        return []
+    if not _is_number(value) or not low <= float(value) <= high:
+        return [f"Estación {row}: {label} debe estar entre {low:g} y {high:g}."]
+    return []
+
+
+@dataclass
+class TrajectoryForm:
+    uid: str
+    name: str
+    rows: List[StationRow] = field(default_factory=list)
+    md_uom: str = "m"
+    # UIDs ya presentes en el servidor: al agregar, un UID repetido reemplazaría esa estación.
+    existing_uids: frozenset = frozenset()
+
+    def stations(self) -> List[o.TrajectoryStation]:
+        num = lambda v: float(v) if v else None  # noqa: E731
+        uids = _uid_generator("S", self.rows, self.existing_uids)
+        return [o.TrajectoryStation(uid, float(r.md), self.md_uom, tvd=num(r.tvd), incl=num(r.incl), azi=num(r.azi))
+                for uid, r in zip(uids, self.rows)]
+
+    def errors(self, limits: DataObjectCap) -> List[str]:
+        errors = _uid_errors(self.uid, self.name)
+        seen = set()
+        for i, r in enumerate(self.rows, start=1):
+            if r.uid in self.existing_uids:
+                errors.append(f"Estación {i}: el UID «{r.uid}» ya existe en la trayectoria; "
+                              "usa otro o déjalo vacío.")
+            elif r.uid and r.uid in seen:
+                errors.append(f"Estación {i}: UID «{r.uid}» repetido.")
+            seen.add(r.uid)
+            if not _is_number(r.md):
+                errors.append(f"Estación {i}: MD es obligatoria y numérica.")
+            if r.tvd and not _is_number(r.tvd):
+                errors.append(f"Estación {i}: TVD debe ser numérica.")
+            errors += _range_error("la inclinación", r.incl, 0, 180, i)
+            errors += _range_error("el azimut", r.azi, 0, 360, i)
+        return errors + _nodes_error(len(self.rows), limits)
+
+    def to_xml(self, well_uid: str, wellbore_uid: str, *, name_well: str = "",
+               name_wellbore: str = "") -> str:
+        return o.trajectory_xml(well_uid, wellbore_uid, self.uid, self.name, self.stations(),
+                                name_well=name_well, name_wellbore=name_wellbore)
+
+
+@dataclass
+class IntervalRow:
+    uid: str
+    top: str
+    bottom: str
+
+
+@dataclass
+class MudLogForm:
+    uid: str
+    name: str
+    rows: List[IntervalRow] = field(default_factory=list)
+    md_uom: str = "m"
+    existing_uids: frozenset = frozenset()
+
+    def intervals(self) -> List[o.GeologyInterval]:
+        uids = _uid_generator("G", self.rows, self.existing_uids)
+        return [o.GeologyInterval(uid, float(r.top), float(r.bottom), self.md_uom)
+                for uid, r in zip(uids, self.rows)]
+
+    def errors(self, limits: DataObjectCap) -> List[str]:
+        errors = _uid_errors(self.uid, self.name)
+        seen = set()
+        for i, r in enumerate(self.rows, start=1):
+            if r.uid in self.existing_uids:
+                errors.append(f"Intervalo {i}: el UID «{r.uid}» ya existe en el mudLog; "
+                              "usa otro o déjalo vacío.")
+            elif r.uid and r.uid in seen:
+                errors.append(f"Intervalo {i}: UID «{r.uid}» repetido.")
+            seen.add(r.uid)
+            if not (_is_number(r.top) and _is_number(r.bottom)):
+                errors.append(f"Intervalo {i}: tope y base son obligatorios y numéricos.")
+            elif float(r.top) >= float(r.bottom):
+                errors.append(f"Intervalo {i}: el tope debe ser menor que la base.")
+        return errors + _nodes_error(len(self.rows), limits)
+
+    def to_xml(self, well_uid: str, wellbore_uid: str, *, name_well: str = "",
+               name_wellbore: str = "") -> str:
+        return o.mudlog_xml(well_uid, wellbore_uid, self.uid, self.name, self.intervals(),
+                            name_well=name_well, name_wellbore=name_wellbore)
+
+
+def _uid_generator(prefix: str, rows, existing: frozenset):
+    """UIDs para filas sin UID: prefijo + número, saltando los existentes y los ya usados."""
+    taken = set(existing) | {r.uid for r in rows if r.uid}
+    n = 0
+    for r in rows:
+        if r.uid:
+            yield r.uid
+            continue
+        n += 1
+        while f"{prefix}{n}" in taken:
+            n += 1
+        taken.add(f"{prefix}{n}")
+        yield f"{prefix}{n}"
+
+
+def curves_from(rows: Sequence[Sequence[str]]) -> List[o.Curve]:
+    """Curvas desde filas (mnemónico, unidad, tipo)."""
+    return [o.Curve(r[0].strip(), (r[1] if len(r) > 1 else "").strip(),
+                    (r[2] if len(r) > 2 and r[2].strip() else "double").strip()) for r in rows]

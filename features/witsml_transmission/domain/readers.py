@@ -154,3 +154,19 @@ def change_entries(xml_out: str) -> List[ChangeEntry]:
             _child_text(common, "dTimLastChange") if common is not None else "",
         ))
     return out
+
+
+def log_curves(xml_out: str) -> List[tuple]:
+    """(mnemónico, unidad) de cada logCurveInfo del primer log, en orden."""
+    root = _root(xml_out)
+    log = next((e for e in root if _local(e.tag) == "log"), None) if root is not None else None
+    if log is None:
+        return []
+    return [(_child_text(c, "mnemonic"), _child_text(c, "unit"))
+            for c in log if _local(c.tag) == "logCurveInfo"]
+
+
+def log_is_time_indexed(xml_out: str) -> bool:
+    root = _root(xml_out)
+    log = next((e for e in root if _local(e.tag) == "log"), None) if root is not None else None
+    return log is not None and _child_text(log, "indexType") in ("date time", "elapsed time")
