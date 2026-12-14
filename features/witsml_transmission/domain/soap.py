@@ -1,100 +1,75 @@
-"""Construcción de sobres SOAP y XML WITSML 1.4.1.1. Dominio puro."""
-from typing import Dict, Iterable, Sequence, Tuple
+"""Sobre SOAP 1.1 de WMLS y lectura de respuestas. Dominio puro."""
+from typing import Dict
+from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 from features.witsml_transmission.domain.models import (
     WMLS_MESSAGE_NAMESPACE,
-    WMLS_SCHEMA_NAMESPACE,
-    WMLS_SCHEMA_VERSION,
-    ObjectType,
+    Function,
+    WmlsResponse,
+    WmlsResult,
 )
 
-_PLURALS = {
-    ObjectType.WELL: "wells",
-    ObjectType.WELLBORE: "wellbores",
-    ObjectType.LOG: "logs",
-    ObjectType.MUDLOG: "mudLogs",
-    ObjectType.TRAJECTORY: "trajectorys",
-}
+# Se reexportan los constructores de objetos por compatibilidad con código existente.
+from features.witsml_transmission.domain.objects import (  # noqa: F401
+    log_xml,
+    query_xml,
+    well_xml,
+    wellbore_xml,
+)
+
+_SOAP_ENV = "http://schemas.xmlsoap.org/soap/envelope/"
 
 
-def soap_action(method: str) -> str:
-    return f'"http://www.witsml.org/action/120/Store.{method}"'
+def soap_action(method: str | Function) -> str:
+    name = method.value if isinstance(method, Function) else method
+    return f'"http://www.witsml.org/action/120/Store.{name}"'
 
 
-def envelope(method: str, params: Dict[str, str]) -> str:
+def envelope(method: str | Function, params: Dict[str, str]) -> str:
+    name = method.value if isinstance(method, Function) else method
     inner = "".join(f"<{k}>{escape(v)}</{k}>" for k, v in params.items())
     return (
         '<?xml version="1.0" encoding="utf-8"?>'
-        '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
+        f'<soapenv:Envelope xmlns:soapenv="{_SOAP_ENV}" '
         f'xmlns:wmls="{WMLS_MESSAGE_NAMESPACE}"><soapenv:Header/><soapenv:Body>'
-        f"<wmls:{method}>{inner}</wmls:{method}>"
+        f"<wmls:{name}>{inner}</wmls:{name}>"
         "</soapenv:Body></soapenv:Envelope>"
     )
 
 
-def _root(object_type: ObjectType) -> str:
-    return (f'<{_PLURALS[object_type]} xmlns="{WMLS_SCHEMA_NAMESPACE}" '
-            f'version="{WMLS_SCHEMA_VERSION}">')
+class SoapFault(RuntimeError):
+    """El servidor respondió un SOAP Fault sin código WMLS."""
 
 
-def query_xml(object_type: ObjectType, well_uid: str = "", wellbore_uid: str = "", uid: str = "") -> str:
-    """Consulta por ejemplo (Query-by-Example) para GetFromStore o DeleteFromStore."""
-    tag = object_type.value
-    attrs = ""
-    if well_uid:
-        attrs += f' uidWell="{escape(well_uid)}"'
-    if wellbore_uid:
-        attrs += f' uidWellbore="{escape(wellbore_uid)}"'
-    if uid:
-        attrs += f' uid="{escape(uid)}"'
-    return f"{_root(object_type)}<{tag}{attrs}/></{_PLURALS[object_type]}>"
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
 
 
-def well_xml(uid: str, name: str) -> str:
-    return f'{_root(ObjectType.WELL)}<well uid="{escape(uid)}"><name>{escape(name)}</name></well></wells>'
-
-
-def wellbore_xml(well_uid: str, uid: str, name: str) -> str:
-    return (f'{_root(ObjectType.WELLBORE)}<wellbore uidWell="{escape(well_uid)}" uid="{escape(uid)}">'
-            f"<name>{escape(name)}</name></wellbore></wellbores>")
-
-
-def log_xml(
-    well_uid: str,
-    wellbore_uid: str,
-    uid: str,
-    name: str,
-    index_curve: Tuple[str, str],
-    curves: Sequence[Tuple[str, str]],
-    rows: Sequence[Sequence[str]],
-) -> str:
+def parse_response(body: str | bytes) -> WmlsResponse:
     """
-    Log con curva índice declarada. El DataStore exige <indexCurve> al crear
-    un log (sin él responde -409).
-
-    index_curve: (mnemónico, unidad) de la curva índice; debe ser la primera de `curves`.
-    curves: lista de (mnemónico, unidad) incluyendo el índice.
-    rows: filas de valores en el mismo orden que `curves`.
+    Lee Result, XMLout, CapabilitiesOut y SuppMsgOut con un parser XML, sin
+    depender del prefijo de namespace que use el servidor.
     """
-    if not curves or curves[0][0] != index_curve[0]:
-        raise ValueError("La curva índice debe ser la primera de curves")
-    curve_info = "".join(
-        f'<logCurveInfo uid="{escape(m)}"><mnemonic>{escape(m)}</mnemonic>'
-        f"<unit>{escape(u)}</unit><typeLogData>double</typeLogData></logCurveInfo>"
-        for m, u in curves
-    )
-    mnemonics = ",".join(escape(m) for m, _ in curves)
-    units = ",".join(escape(u) for _, u in curves)
-    data = "".join(f"<data>{','.join(escape(v) for v in row)}</data>" for row in rows)
-    start, end = rows[0][0], rows[-1][0]
-    return (
-        f'{_root(ObjectType.LOG)}<log uidWell="{escape(well_uid)}" '
-        f'uidWellbore="{escape(wellbore_uid)}" uid="{escape(uid)}">'
-        f"<name>{escape(name)}</name><indexType>measured depth</indexType>"
-        f"<indexCurve>{escape(index_curve[0])}</indexCurve>"
-        f'<startIndex uom="{escape(index_curve[1])}">{escape(start)}</startIndex>'
-        f'<endIndex uom="{escape(index_curve[1])}">{escape(end)}</endIndex>'
-        f"{curve_info}<logData><mnemonicList>{mnemonics}</mnemonicList>"
-        f"<unitList>{units}</unitList>{data}</logData></log></logs>"
-    )
+    data = body.encode("utf-8") if isinstance(body, str) else body
+    root = ElementTree.fromstring(data)
+    values: Dict[str, str] = {}
+    fault = None
+    for el in root.iter():
+        tag = _local(el.tag)
+        if tag in ("Result", "XMLout", "CapabilitiesOut", "SuppMsgOut") and tag not in values:
+            values[tag] = el.text or ""
+        elif tag == "faultstring":
+            fault = el.text or ""
+    if "Result" not in values:
+        raise SoapFault(fault or "Respuesta WMLS sin elemento Result")
+    raw = values["Result"].strip()
+    supp = values.get("SuppMsgOut", "")
+    try:
+        result = WmlsResult(int(raw), supp)
+        text = ""
+    except ValueError:
+        # GetVersion y GetBaseMsg devuelven texto; se consideran exitosos si no está vacío.
+        result = WmlsResult(1 if raw else -1, supp)
+        text = raw
+    return WmlsResponse(result, values.get("XMLout", ""), values.get("CapabilitiesOut", ""), text)

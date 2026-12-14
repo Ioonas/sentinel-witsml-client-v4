@@ -22,11 +22,11 @@ def test_save_well_updates_when_present_and_never_calls_update_for_missing():
     svc = WellService(port)
     svc.save_well("SWC-TEST-W1", "Pozo 1")
     assert svc.save_well("SWC-TEST-W1", "Pozo 1 renombrado") == "updated"
-    assert ("update", ObjectType.WELL) in port.calls
+    assert ("update", ObjectType.WELL, "") in port.calls
     # Un pozo nuevo nunca debe llegar a UpdateInStore (el DataStore lo rechaza).
     port.calls.clear()
     svc.save_well("SWC-TEST-W2", "Pozo 2")
-    assert ("update", ObjectType.WELL) not in port.calls
+    assert ("update", ObjectType.WELL, "") not in port.calls
 
 
 def test_save_wellbore_requires_parent():
@@ -47,7 +47,7 @@ def test_delete_well_refuses_when_wellbores_remain():
     port = FakeWmls()
     svc = WellService(port)
     svc.save_well("SWC-TEST-W1", "Pozo 1")
-    port.objects[ObjectType.WELLBORE]["SWC-TEST-B1"] = "<wellbore/>"
+    port.objects[ObjectType.WELLBORE]["SWC-TEST-B1"] = ("SWC-TEST-W1", "")
     with pytest.raises(HasDependentsError):
         svc.delete_well("SWC-TEST-W1")
     assert "SWC-TEST-W1" in port.objects[ObjectType.WELL]
@@ -58,7 +58,7 @@ def test_delete_wellbore_refuses_when_logs_remain_then_bottom_up_succeeds():
     svc = WellService(port)
     svc.save_well("SWC-TEST-W1", "Pozo 1")
     svc.save_wellbore("SWC-TEST-W1", "SWC-TEST-B1", "Wellbore")
-    port.objects[ObjectType.LOG]["SWC-TEST-L1"] = "<log/>"
+    port.objects[ObjectType.LOG]["SWC-TEST-L1"] = ("SWC-TEST-W1", "SWC-TEST-B1")
     # Con un log hijo, el borrado del wellbore debe rechazarse.
     with pytest.raises(HasDependentsError):
         svc.delete_wellbore("SWC-TEST-W1", "SWC-TEST-B1")
@@ -76,3 +76,13 @@ def test_negative_result_raises_wmls_error():
     with pytest.raises(WmlsError) as exc:
         svc.save_well("SWC-TEST-W1", "Pozo 1")
     assert exc.value.code == -409
+
+
+def test_log_of_other_wellbore_does_not_block_delete():
+    port = FakeWmls()
+    svc = WellService(port)
+    svc.save_well("SWC-TEST-W1", "Pozo 1")
+    svc.save_wellbore("SWC-TEST-W1", "SWC-TEST-B1", "Wellbore")
+    port.objects[ObjectType.LOG]["SWC-TEST-L9"] = ("SWC-TEST-W1", "SWC-TEST-B2")
+    svc.delete_wellbore("SWC-TEST-W1", "SWC-TEST-B1")
+    assert "SWC-TEST-B1" not in port.objects[ObjectType.WELLBORE]

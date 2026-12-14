@@ -15,6 +15,21 @@ class ObjectType(str, Enum):
     LOG = "log"
     MUDLOG = "mudLog"
     TRAJECTORY = "trajectory"
+    CHANGELOG = "changeLog"  # Solo lectura: lo escribe el servidor.
+
+
+GROWING_TYPES = frozenset({ObjectType.LOG, ObjectType.MUDLOG, ObjectType.TRAJECTORY})
+READ_ONLY_TYPES = frozenset({ObjectType.CHANGELOG})
+
+
+class Function(str, Enum):
+    GET_VERSION = "WMLS_GetVersion"
+    GET_CAP = "WMLS_GetCap"
+    GET_BASE_MSG = "WMLS_GetBaseMsg"
+    GET_FROM_STORE = "WMLS_GetFromStore"
+    ADD_TO_STORE = "WMLS_AddToStore"
+    UPDATE_IN_STORE = "WMLS_UpdateInStore"
+    DELETE_FROM_STORE = "WMLS_DeleteFromStore"
 
 
 # Hijos antes que padres. El DataStore rechaza (-432) borrar un padre con
@@ -26,6 +41,9 @@ DELETE_ORDER = (
     ObjectType.WELLBORE,
     ObjectType.WELL,
 )
+
+# Código WMLS de respuesta parcial: hay más datos de crecimiento por pedir.
+PARTIAL_SUCCESS = 2
 
 
 def bottom_up_delete_order(types: Iterable[ObjectType | str]) -> List[ObjectType]:
@@ -43,3 +61,16 @@ class WmlsResult:
     @property
     def ok(self) -> bool:
         return self.code > 0
+
+    @property
+    def partial(self) -> bool:
+        return self.code == PARTIAL_SUCCESS
+
+
+@dataclass(frozen=True)
+class WmlsResponse:
+    """Respuesta completa de una función WMLS."""
+    result: WmlsResult
+    xml_out: str = ""
+    capabilities_out: str = ""
+    text_result: str = ""  # GetVersion y GetBaseMsg devuelven texto en Result.
