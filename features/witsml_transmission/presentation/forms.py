@@ -9,9 +9,34 @@ from datetime import datetime
 from typing import List, Optional, Sequence
 
 from features.witsml_transmission.domain import objects as o
+from features.witsml_transmission.domain import units
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 
 _SPLIT = re.compile(r"[,;\t]")
+# Patrón del tipo timeZone de WITSML 1.4.1.1.
+_TIME_ZONE = re.compile(r"^(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$")
+_NUMERIC_TYPES = {"double", "float", "long", "int", "short", "byte"}
+
+
+def time_zone_error(value: str) -> str:
+    if value and not _TIME_ZONE.match(value):
+        return "La zona horaria debe ser Z o ±hh:mm (por ejemplo -06:00)."
+    return ""
+
+
+def _unit_error(label: str, uom: str) -> List[str]:
+    if units.is_deprecated(uom):
+        return [f"{label}: la unidad «{uom}» está deprecada en WITSML 1.4.1.1."]
+    if not units.is_valid(uom):
+        return [f"{label}: la unidad «{uom}» no está en el diccionario de unidades WITSML."]
+    return []
+
+
+def _length_error(label: str, uom: str) -> List[str]:
+    errors = _unit_error(label, uom)
+    if not errors and units.quantity(uom) != "length":
+        errors.append(f"{label}: la unidad «{uom}» no es de longitud.")
+    return errors
 
 
 def parse_table(text: str) -> List[List[str]]:
@@ -72,9 +97,20 @@ class LogForm:
             errors.append("Los mnemónicos no pueden estar vacíos ni contener comas.")
         if len(set(mnemonics)) != len(mnemonics):
             errors.append("Hay mnemónicos repetidos.")
-        for c in self.curves:
+        for i, c in enumerate(self.curves):
             if c.type_log_data not in o.LOG_DATA_TYPES:
                 errors.append(f"Curva {c.mnemonic}: tipo de dato «{c.type_log_data}» no válido en WITSML.")
+            if i == 0 and not self.time_index:
+                if not c.unit:
+                    errors.append(f"Curva índice {c.mnemonic}: la unidad de longitud es obligatoria (m o ft).")
+                else:
+                    errors += _length_error(f"Curva índice {c.mnemonic}", c.unit)
+                if c.type_log_data not in _NUMERIC_TYPES:
+                    errors.append(f"Curva índice {c.mnemonic}: en un log de profundidad debe ser numérica.")
+            elif i == 0 and c.type_log_data != "date time":
+                errors.append(f"Curva índice {c.mnemonic}: en un log de tiempo su tipo debe ser «date time».")
+            elif c.unit:
+                errors += _unit_error(f"Curva {c.mnemonic}", c.unit)
         width = len(self.curves)
         previous: Optional[object] = None
         for i, row in enumerate(self.rows, start=1):
@@ -117,6 +153,7 @@ class StationRow:
     tvd: str = ""
     incl: str = ""
     azi: str = ""
+    type_traj_station: str = "unknown"
 
 
 def _range_error(label: str, value: str, low: float, high: float, row: int) -> List[str]:
@@ -139,7 +176,8 @@ class TrajectoryForm:
     def stations(self) -> List[o.TrajectoryStation]:
         num = lambda v: float(v) if v else None  # noqa: E731
         uids = _uid_generator("S", self.rows, self.existing_uids)
-        return [o.TrajectoryStation(uid, float(r.md), self.md_uom, tvd=num(r.tvd), incl=num(r.incl), azi=num(r.azi))
+        return [o.TrajectoryStation(uid, float(r.md), self.md_uom, tvd=num(r.tvd), incl=num(r.incl),
+                                    azi=num(r.azi), type_traj_station=r.type_traj_station or "unknown")
                 for uid, r in zip(uids, self.rows)]
 
     def errors(self, limits: DataObjectCap) -> List[str]:
@@ -158,6 +196,9 @@ class TrajectoryForm:
                 errors.append(f"Estación {i}: TVD debe ser numérica.")
             errors += _range_error("la inclinación", r.incl, 0, 180, i)
             errors += _range_error("el azimut", r.azi, 0, 360, i)
+            if (r.type_traj_station or "unknown") not in units.TRAJ_STATION_TYPES:
+                errors.append(f"Estación {i}: tipo de estación «{r.type_traj_station}» no válido en WITSML.")
+        errors += _length_error("Unidad de profundidad", self.md_uom)
         return errors + _nodes_error(len(self.rows), limits)
 
     def to_xml(self, well_uid: str, wellbore_uid: str, *, name_well: str = "",
@@ -171,6 +212,7 @@ class IntervalRow:
     uid: str
     top: str
     bottom: str
+    source: str = "interpreted"  # typeLithology (LithologySource)
 
 
 @dataclass
@@ -183,7 +225,7 @@ class MudLogForm:
 
     def intervals(self) -> List[o.GeologyInterval]:
         uids = _uid_generator("G", self.rows, self.existing_uids)
-        return [o.GeologyInterval(uid, float(r.top), float(r.bottom), self.md_uom)
+        return [o.GeologyInterval(uid, float(r.top), float(r.bottom), self.md_uom, r.source or "interpreted")
                 for uid, r in zip(uids, self.rows)]
 
     def errors(self, limits: DataObjectCap) -> List[str]:
@@ -200,6 +242,10 @@ class MudLogForm:
                 errors.append(f"Intervalo {i}: tope y base son obligatorios y numéricos.")
             elif float(r.top) >= float(r.bottom):
                 errors.append(f"Intervalo {i}: el tope debe ser menor que la base.")
+            if (r.source or "interpreted") not in units.LITHOLOGY_SOURCES:
+                errors.append(f"Intervalo {i}: fuente de litología «{r.source}» no válida "
+                              f"({', '.join(units.LITHOLOGY_SOURCES)}).")
+        errors += _length_error("Unidad de profundidad", self.md_uom)
         return errors + _nodes_error(len(self.rows), limits)
 
     def to_xml(self, well_uid: str, wellbore_uid: str, *, name_well: str = "",

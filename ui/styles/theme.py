@@ -20,6 +20,24 @@ def stylesheet(p: Palette = DARK) -> str:
     QLineEdit:focus, QComboBox:focus {{ border: 1px solid {p.focus}; }}
     QPushButton {{ background: {p.bg_elevated}; border: 1px solid {p.border_default}; border-radius: 4px;
         padding: 6px 14px; }}
+    QToolButton {{ background: {p.bg_elevated}; border: 1px solid {p.border_default}; border-radius: 4px;
+        padding: 6px 14px; }}
+    QToolButton#Primary {{ background: {p.accent_primary}; color: {p.on_accent}; border-color: {p.accent_primary};
+        padding-right: 22px; }}
+    QToolButton#Primary:disabled {{ background: {p.bg_elevated}; color: {p.text_disabled};
+        border-color: {p.border_default}; }}
+    QToolButton::menu-indicator {{ subcontrol-position: right center; right: 6px; }}
+    QCheckBox::indicator, QListWidget::indicator, QTableWidget::indicator, QRadioButton::indicator {{
+        width: 14px; height: 14px; border: 1px solid {p.text_secondary}; background: {p.bg_surface}; }}
+    QCheckBox::indicator, QListWidget::indicator, QTableWidget::indicator {{ border-radius: 3px; }}
+    QRadioButton::indicator {{ border-radius: 8px; }}
+    QCheckBox::indicator:checked, QListWidget::indicator:checked, QRadioButton::indicator:checked {{
+        background: {p.accent_primary}; border-color: {p.focus}; }}
+    QMenu {{ background: {p.bg_surface}; border: 1px solid {p.border_default}; padding: 4px; }}
+    QMenu::item {{ padding: 6px 24px 6px 16px; border-radius: 3px; }}
+    QMenu::item:selected {{ background: {p.accent_primary}; color: {p.on_accent}; }}
+    QMenu::item:disabled {{ color: {p.text_disabled}; }}
+    QMenu::separator {{ height: 1px; background: {p.border_default}; margin: 4px 8px; }}
     QPushButton:hover {{ border-color: {p.focus}; }}
     QPushButton:focus {{ border: 1px solid {p.focus}; }}
     QPushButton:disabled {{ color: {p.text_disabled}; }}

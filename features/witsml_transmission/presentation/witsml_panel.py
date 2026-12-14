@@ -2,8 +2,11 @@
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QDialog,
+    QMenu,
+    QToolButton,
     QInputDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -26,9 +29,18 @@ from PySide6.QtWidgets import (
 )
 
 from features.witsml_transmission.domain.models import ObjectType
-from features.witsml_transmission.domain.readers import ObjectId, log_curves, log_is_time_indexed
+from features.witsml_transmission.domain.readers import (
+    ObjectId,
+    log_curve_infos,
+    log_curves,
+    log_is_time_indexed,
+    log_range,
+)
+from features.witsml_transmission.presentation.forms import time_zone_error
 from features.witsml_transmission.presentation.growing_dialogs import (
     AppendLogDialog,
+    DeleteLogDataDialog,
+    DeleteNodesDialog,
     LogDialog,
     MudLogDialog,
     TrajectoryDialog,
@@ -86,6 +98,7 @@ class WellDialog(QDialog):
     def __init__(self, parent: QWidget, *, uid: str = "", name: str = "", time_zone: str = "") -> None:
         super().__init__(parent)
         editing = bool(uid)
+        self.has_time_zone = True
         self.setWindowTitle("Editar pozo" if editing else "Nuevo pozo")
         form = QFormLayout(self)
         self.uid = QLineEdit(uid)
@@ -115,6 +128,11 @@ class WellDialog(QDialog):
         if not name:
             self.error.setText("El nombre es obligatorio.")
             return
+        if self.has_time_zone:
+            problem = time_zone_error(self.time_zone.text().strip())
+            if problem:
+                self.error.setText(problem)
+                return
         self.accept()
 
 
@@ -124,6 +142,7 @@ class WellboreDialog(WellDialog):
         self.setWindowTitle("Editar wellbore" if uid else f"Nuevo wellbore en {well_uid}")
         layout: QFormLayout = self.layout()  # type: ignore[assignment]
         layout.removeRow(self.time_zone)
+        self.has_time_zone = False  # el wellbore no tiene zona horaria
 
 
 class WitsmlPanel(QWidget):
@@ -184,24 +203,39 @@ class WitsmlPanel(QWidget):
 
         actions = QHBoxLayout()
         self.refresh_btn = QPushButton("Actualizar")
-        self.new_well_btn = QPushButton("Nuevo pozo")
-        self.new_wellbore_btn = QPushButton("Nuevo wellbore")
-        self.new_log_btn = QPushButton("Nuevo log")
-        self.new_traj_btn = QPushButton("Nueva trayectoria")
-        self.new_mud_btn = QPushButton("Nuevo mudLog")
+        # "Nuevo ▾": una sola entrada para crear; cada opción se habilita según la selección.
+        self.new_menu = QMenu(self)
+        self.new_well_btn = QAction("Pozo", self)
+        self.new_wellbore_btn = QAction("Wellbore", self)
+        self.new_log_btn = QAction("Log", self)
+        self.new_traj_btn = QAction("Trayectoria", self)
+        self.new_mud_btn = QAction("MudLog", self)
+        self.new_menu.addAction(self.new_well_btn)
+        self.new_menu.addAction(self.new_wellbore_btn)
+        self.new_menu.addSeparator()
+        for a in (self.new_log_btn, self.new_traj_btn, self.new_mud_btn):
+            self.new_menu.addAction(a)
+        self.new_btn = QToolButton()
+        self.new_btn.setText("Nuevo")
+        self.new_btn.setObjectName("Primary")
+        self.new_btn.setMenu(self.new_menu)
+        self.new_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.new_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.append_btn = QPushButton("Agregar datos")
         self.append_btn.setToolTip("Agrega filas al log, estaciones a la trayectoria o intervalos al mudLog.")
         self.edit_btn = QPushButton("Editar")
+        self.delete_data_btn = QPushButton("Borrar datos…")
+        self.delete_data_btn.setToolTip("Borra filas o una curva del log, estaciones o intervalos.")
+        self.delete_data_btn.setObjectName("Danger")
         self.delete_btn = QPushButton("Borrar")
         self.delete_btn.setObjectName("Danger")
-        groups = [(self.refresh_btn,), (self.new_well_btn, self.new_wellbore_btn),
-                  (self.new_log_btn, self.new_traj_btn, self.new_mud_btn), (self.append_btn, self.edit_btn)]
-        for n, group in enumerate(groups):
-            if n:
-                actions.addSpacing(12)
-            for b in group:
-                actions.addWidget(b)
+        for b in (self.new_btn, self.refresh_btn):
+            actions.addWidget(b)
+        actions.addSpacing(12)
+        actions.addWidget(self.append_btn)
+        actions.addWidget(self.edit_btn)
         actions.addStretch(1)
+        actions.addWidget(self.delete_data_btn)
         actions.addWidget(self.delete_btn)
         root.addLayout(actions)
 
@@ -230,12 +264,13 @@ class WitsmlPanel(QWidget):
         self.connect_btn.clicked.connect(self._toggle_connection)
         self.password.returnPressed.connect(self._toggle_connection)
         self.refresh_btn.clicked.connect(self._refresh)
-        self.new_well_btn.clicked.connect(self._new_well)
-        self.new_wellbore_btn.clicked.connect(self._new_wellbore)
+        self.new_well_btn.triggered.connect(self._new_well)
+        self.new_wellbore_btn.triggered.connect(self._new_wellbore)
+        self.delete_data_btn.clicked.connect(self._delete_data)
         self.edit_btn.clicked.connect(self._edit)
-        self.new_log_btn.clicked.connect(self._new_log)
-        self.new_traj_btn.clicked.connect(self._new_trajectory)
-        self.new_mud_btn.clicked.connect(self._new_mudlog)
+        self.new_log_btn.triggered.connect(self._new_log)
+        self.new_traj_btn.triggered.connect(self._new_trajectory)
+        self.new_mud_btn.triggered.connect(self._new_mudlog)
         self.append_btn.clicked.connect(self._append)
         self.delete_btn.clicked.connect(self._delete)
         self.tree.itemExpanded.connect(self._expand)
@@ -249,6 +284,7 @@ class WitsmlPanel(QWidget):
         self.c.saved.connect(self._on_saved)
         self.c.deleted.connect(self._on_deleted)
         self.c.append_ready.connect(self._open_append)
+        self.c.subnodes_ready.connect(self._open_delete_nodes)
         self.c.error.connect(lambda m: self.message.show_message(m, "error"))
 
     # ---- conexión --------------------------------------------------------
@@ -401,6 +437,7 @@ class WitsmlPanel(QWidget):
         sel = self._selected
         kind = sel.object_type if sel else ""
         self.refresh_btn.setEnabled(on)
+        self.new_btn.setEnabled(on)
         self.new_well_btn.setEnabled(on)
         self.new_wellbore_btn.setEnabled(on and kind == "well")
         growing = kind in ("log", "trajectory", "mudLog")
@@ -409,6 +446,7 @@ class WitsmlPanel(QWidget):
         self.new_traj_btn.setEnabled(has_wb)
         self.new_mud_btn.setEnabled(has_wb)
         self.append_btn.setEnabled(on and growing)
+        self.delete_data_btn.setEnabled(on and growing)
         self.edit_btn.setEnabled(on and bool(kind))
         self.delete_btn.setEnabled(on and bool(sel))
 
@@ -519,6 +557,39 @@ class WitsmlPanel(QWidget):
             QMessageBox.StandardButton.Cancel)
         if answer == QMessageBox.StandardButton.Yes:
             self.c.delete(sel)
+
+    def _delete_data(self) -> None:
+        sel = self._selected
+        if not sel:
+            return
+        if sel.object_type != "log":
+            self.c.request_subnodes(sel)
+            return
+        curves = log_curve_infos(self._detail_xml)
+        if not curves:
+            self.message.show_message("Espera a que cargue el encabezado del log y vuelve a intentar.", "info")
+            return
+        rng = log_range(self._detail_xml)
+        time_index = log_is_time_indexed(self._detail_xml)
+        dlg = DeleteLogDataDialog(self, sel.name or sel.uid, curves, start=rng.start, end=rng.end,
+                                  uom=rng.uom, time_index=time_index)
+        if dlg.exec():
+            choice = dlg.selection()
+            if choice[0] == "curve":
+                self.c.delete_log_curve(sel, choice[1])
+            else:
+                self.c.delete_log_range(sel, choice[1], choice[2], rng.uom, time_index)
+
+    def _open_delete_nodes(self, sel: ObjectId, nodes: list) -> None:
+        if sel != self._selected:
+            return
+        if not nodes:
+            self.message.show_message(f"{sel.name or sel.uid} no tiene datos para borrar.", "info")
+            return
+        title = ("Estaciones de " if sel.object_type == "trajectory" else "Intervalos de ") + (sel.name or sel.uid)
+        dlg = DeleteNodesDialog(self, title, nodes)
+        if dlg.exec():
+            self.c.delete_subnodes(sel, dlg.checked())
 
     def _on_saved(self, text: str) -> None:
         self.message.show_message(text, "info")

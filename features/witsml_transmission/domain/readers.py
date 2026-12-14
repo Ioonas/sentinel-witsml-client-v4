@@ -110,6 +110,7 @@ def trajectory_stations(xml_out: str) -> List[Station]:
     for el in root.iter():
         if _local(el.tag) == "trajectoryStation":
             values = {_local(c.tag): (c.text or "").strip() for c in el}
+            values["md_uom"] = next((c.get("uom", "") for c in el if _local(c.tag) == "md"), "")
             md = values.get("md")
             stations.append(Station(el.get("uid", ""), float(md) if md else None, values))
     return stations
@@ -124,6 +125,7 @@ def geology_intervals(xml_out: str) -> List[Station]:
     for el in root.iter():
         if _local(el.tag) == "geologyInterval":
             values = {_local(c.tag): (c.text or "").strip() for c in el}
+            values["md_uom"] = next((c.get("uom", "") for c in el if _local(c.tag) == "mdTop"), "")
             top = values.get("mdTop")
             out.append(Station(el.get("uid", ""), float(top) if top else None, values))
     return out
@@ -170,3 +172,13 @@ def log_is_time_indexed(xml_out: str) -> bool:
     root = _root(xml_out)
     log = next((e for e in root if _local(e.tag) == "log"), None) if root is not None else None
     return log is not None and _child_text(log, "indexType") in ("date time", "elapsed time")
+
+
+def log_curve_infos(xml_out: str) -> List[tuple]:
+    """(mnemónico, unidad, uid) de cada logCurveInfo; el uid se usa para borrar una curva."""
+    root = _root(xml_out)
+    log = next((e for e in root if _local(e.tag) == "log"), None) if root is not None else None
+    if log is None:
+        return []
+    return [(_child_text(c, "mnemonic"), _child_text(c, "unit"), c.get("uid", ""))
+            for c in log if _local(c.tag) == "logCurveInfo"]

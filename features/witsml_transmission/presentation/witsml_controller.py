@@ -78,6 +78,7 @@ class WitsmlController(QObject):
     saved = Signal(str)                       # mensaje
     deleted = Signal(object)                  # ObjectId
     append_ready = Signal(object, object)     # ObjectId, frozenset de UIDs de sub-nodos existentes
+    subnodes_ready = Signal(object, object)   # ObjectId, [(uid, detalle)] de estaciones o intervalos
     error = Signal(str)
 
     def __init__(self, port_factory: PortFactory, pool: Optional[QThreadPool] = None) -> None:
@@ -260,6 +261,54 @@ class WitsmlController(QObject):
         object_type = ObjectType(item.object_type)
         self._run(lambda: growing.rename(object_type, item.uid_well, item.uid_wellbore, item.uid, name),
                   lambda _: self.saved.emit(self._RENAMED[object_type].format(item.uid)))
+
+    # ---- borrado de partes de un objeto ----------------------------------
+
+    def request_subnodes(self, item: ObjectId) -> None:
+        """Lee estaciones o intervalos para elegir cuáles borrar."""
+        store = self._require()
+        object_type = ObjectType(item.object_type)
+
+        def work() -> list:
+            if object_type == ObjectType.TRAJECTORY:
+                nodes, _ = store.read_trajectory(item.uid_well, item.uid_wellbore, item.uid, location_only=True)
+                return [(n.uid, f"MD {n.values.get('md', '')} {n.values.get('md_uom', '')}".strip())
+                        for n in nodes]
+            nodes, _ = store.read_mudlog(item.uid_well, item.uid_wellbore, item.uid)
+            return [(n.uid, f"{n.values.get('mdTop', '')}–{n.values.get('mdBottom', '')} "
+                            f"{n.values.get('md_uom', '')}".strip()) for n in nodes]
+
+        self._run(work, lambda nodes: self.subnodes_ready.emit(item, nodes))
+
+    def delete_subnodes(self, item: ObjectId, uids: List[str]) -> None:
+        store = self._require()
+        object_type = ObjectType(item.object_type)
+        build = (obj.trajectory_station_delete_xml if object_type == ObjectType.TRAJECTORY
+                 else obj.mudlog_interval_delete_xml)
+        n = len(uids)
+        if object_type == ObjectType.TRAJECTORY:
+            label = "estación borrada" if n == 1 else "estaciones borradas"
+        else:
+            label = "intervalo borrado" if n == 1 else "intervalos borrados"
+
+        def work() -> None:
+            for uid in uids:  # uno por uno: un fallo deja claro cuál no se borró
+                store.delete(object_type, build(item.uid_well, item.uid_wellbore, item.uid, uid))
+
+        self._run(work, lambda _: self.saved.emit(f"{n} {label} de {item.uid}."))
+
+    def delete_log_range(self, item: ObjectId, start: str, end: str, uom: str, time_index: bool) -> None:
+        store = self._require()
+        xml = obj.log_rows_delete_xml(item.uid_well, item.uid_wellbore, item.uid, start=start, end=end,
+                                      uom=uom, time_index=time_index)
+        self._run(lambda: store.delete(ObjectType.LOG, xml),
+                  lambda _: self.saved.emit(f"Filas de {start} a {end} borradas de {item.uid}."))
+
+    def delete_log_curve(self, item: ObjectId, curve_uid: str) -> None:
+        store = self._require()
+        xml = obj.log_curve_delete_xml(item.uid_well, item.uid_wellbore, item.uid, curve_uid)
+        self._run(lambda: store.delete(ObjectType.LOG, xml),
+                  lambda _: self.saved.emit(f"Curva {curve_uid} borrada de {item.uid}."))
 
     # ---- utilidades ------------------------------------------------------
 

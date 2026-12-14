@@ -2,8 +2,14 @@
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
+    QCompleter,
+    QListWidget,
+    QListWidgetItem,
+    QRadioButton,
     QStyledItemDelegate,
     QDialog,
     QDialogButtonBox,
@@ -20,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from features.witsml_transmission.domain import units
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.domain.objects import LOG_DATA_TYPES, Curve
 from features.witsml_transmission.presentation.forms import (
@@ -31,6 +38,7 @@ from features.witsml_transmission.presentation.forms import (
     curves_from,
     parse_table,
 )
+from features.witsml_transmission.presentation.forms import _is_time as is_time
 
 _MAX_SHOWN_ERRORS = 6
 _PASTE_HINT = "Pega aquí filas copiadas de Excel o de un CSV (coma, punto y coma o tabulador)."
@@ -108,6 +116,26 @@ class _ChoiceDelegate(QStyledItemDelegate):
         model.setData(index, editor.currentText())
 
 
+class _UnitDelegate(QStyledItemDelegate):
+    """Unidad editable con autocompletado desde el diccionario WITSML."""
+
+    def createEditor(self, parent, option, index):  # noqa: N802
+        combo = QComboBox(parent)
+        combo.setEditable(True)
+        combo.addItems(["", *units.all_units()])
+        completer = QCompleter(combo.model(), combo)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseSensitive)
+        combo.setCompleter(completer)
+        return combo
+
+    def setEditorData(self, editor, index):  # noqa: N802
+        editor.setCurrentText(index.data() or "")
+
+    def setModelData(self, editor, model, index):  # noqa: N802
+        model.setData(index, editor.currentText().strip())
+
+
 def _table(headers: Sequence[str]) -> QTableWidget:
     table = QTableWidget(0, len(headers))
     table.setHorizontalHeaderLabels(list(headers))
@@ -169,7 +197,7 @@ def _data_box() -> QPlainTextEdit:
 # Log
 # --------------------------------------------------------------------------
 
-_INDEX_DEFAULTS = [("MD", "m", "double"), ("TIME", "s", "date time")]
+_INDEX_DEFAULTS = [("MD", "m", "double"), ("TIME", "", "date time")]
 
 
 class LogDialog(_FormDialog):
@@ -183,6 +211,8 @@ class LogDialog(_FormDialog):
         self.curves = _table(["Mnemónico", "Unidad", "Tipo de dato"])
         self.curves.setMaximumHeight(170)
         self._types = _ChoiceDelegate(LOG_DATA_TYPES, self.curves)
+        self._units = _UnitDelegate(self.curves)
+        self.curves.setItemDelegateForColumn(1, self._units)
         self.curves.setItemDelegateForColumn(2, self._types)
         self.body.addWidget(self.curves)
         self.body.addLayout(_row_buttons(self.curves, self.validate, add_text="Agregar curva"))
@@ -259,9 +289,17 @@ class AppendLogDialog(_FormDialog):
 # Trayectoria y mudLog
 # --------------------------------------------------------------------------
 
+def _is_number(value: str) -> bool:
+    try:
+        float(value)
+        return True
+    except ValueError:
+        return False
+
+
 class _TableDialog(_FormDialog):
     headers: Sequence[str] = ()
-    min_cols = 1  # columnas sin UID al pegar
+    choices: Sequence[str] = ()  # valores de la última columna (lista cerrada WITSML)
 
     def __init__(self, parent: Optional[QWidget], limits: DataObjectCap, title: str, hint: str, **kw) -> None:
         super().__init__(parent, limits, title, **kw)
@@ -273,16 +311,18 @@ class _TableDialog(_FormDialog):
         hint_label.setWordWrap(True)
         self.body.addWidget(hint_label)
         self.table = _table(self.headers)
+        if self.choices:
+            self._choice = _ChoiceDelegate(self.choices, self.table)
+            self.table.setItemDelegateForColumn(len(self.headers) - 1, self._choice)
         self.body.addWidget(self.table, 1)
         self.body.addLayout(_row_buttons(self.table, self.validate, paste=self.paste_rows))
         self.table.itemChanged.connect(self.validate)
         self.uom.currentIndexChanged.connect(self.validate)
 
     def paste_rows(self, text: str) -> None:
-        rows = parse_table(text)
-        width = len(self.headers)
-        # Sin columna UID: se deja vacía y se genera al guardar.
-        _fill(self.table, [r if len(r) >= width else ["", *r] for r in rows])
+        # Si la fila empieza con un número no trae UID: se deja vacío y se genera al guardar.
+        rows = [["", *r] if r and _is_number(r[0]) else r for r in parse_table(text)]
+        _fill(self.table, rows)
         self.validate()
 
     def _values(self) -> List[List[str]]:
@@ -291,14 +331,16 @@ class _TableDialog(_FormDialog):
 
 
 class TrajectoryDialog(_TableDialog):
-    headers = ("UID", "MD", "TVD", "Inclinación (°)", "Azimut (°)")
+    headers = ("UID", "MD", "TVD", "Inclinación (°)", "Azimut (°)", "Tipo de estación")
+    choices = units.TRAJ_STATION_TYPES
 
     def __init__(self, parent: Optional[QWidget], limits: DataObjectCap, *, append_to: str = "",
                  name: str = "", existing_uids: frozenset = frozenset()) -> None:
         self.existing_uids = existing_uids
         title = f"Agregar estaciones a {name or append_to}" if append_to else "Nueva trayectoria"
         super().__init__(parent, limits, title,
-                         "Estaciones: MD obligatoria; TVD, inclinación y azimut opcionales. "
+                         "Estaciones: MD obligatoria; TVD, inclinación, azimut y tipo opcionales (por omisión «unknown»; "
+                         "la primera suele ser «tie in point»). "
                          "Si no das UID se genera el siguiente libre (S1, S2…).",
                          uid=append_to, name=name or append_to, fixed_identity=bool(append_to))
         self.validate()
@@ -316,14 +358,16 @@ class TrajectoryDialog(_TableDialog):
 
 
 class MudLogDialog(_TableDialog):
-    headers = ("UID", "Tope (MD)", "Base (MD)")
+    headers = ("UID", "Tope (MD)", "Base (MD)", "Fuente de litología")
+    choices = units.LITHOLOGY_SOURCES
 
     def __init__(self, parent: Optional[QWidget], limits: DataObjectCap, *, append_to: str = "",
                  name: str = "", existing_uids: frozenset = frozenset()) -> None:
         self.existing_uids = existing_uids
         title = f"Agregar intervalos a {name or append_to}" if append_to else "Nuevo mudLog"
         super().__init__(parent, limits, title,
-                         "Intervalos de geología: tope menor que la base. Si no das UID se genera el siguiente libre (G1, G2…).",
+                         "Intervalos de geología: tope menor que la base; fuente por omisión «interpreted». "
+                         "Si no das UID se genera el siguiente libre (G1, G2…).",
                          uid=append_to, name=name or append_to, fixed_identity=bool(append_to))
         self.validate()
 
@@ -337,3 +381,123 @@ class MudLogDialog(_TableDialog):
         if not form.rows and self.uid.isReadOnly():
             return ["Agrega al menos un intervalo."]
         return form.errors(self.limits)
+
+
+# --------------------------------------------------------------------------
+# Borrado de partes de un objeto
+# --------------------------------------------------------------------------
+
+class _ConfirmDialog(QDialog):
+    def __init__(self, parent: Optional[QWidget], title: str, warning: str) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(480)
+        self.root = QVBoxLayout(self)
+        note = QLabel(warning)
+        note.setWordWrap(True)
+        note.setObjectName("Muted")
+        self.body = QVBoxLayout()
+        self.root.addLayout(self.body, 1)
+        self.root.addWidget(note)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        ok = self.buttons.button(QDialogButtonBox.StandardButton.Save)
+        ok.setText("Borrar")
+        ok.setObjectName("Danger")
+        # Una acción destructiva nunca es la de Enter: el botón por omisión es Cancelar.
+        ok.setAutoDefault(False)
+        ok.setDefault(False)
+        cancel = self.buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel.setText("Cancelar")
+        cancel.setDefault(True)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        self.root.addWidget(self.buttons)
+
+    def _enable(self, ok: bool) -> None:
+        self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(ok)
+
+
+_IRREVERSIBLE = "El borrado se aplica en el servidor y no se puede deshacer."
+
+
+class DeleteLogDataDialog(_ConfirmDialog):
+    """Borra filas de un log por rango de índice o una curva completa (la curva índice no)."""
+
+    def __init__(self, parent: Optional[QWidget], uid: str, curves: Sequence[Tuple[str, str, str]], *,
+                 start: str, end: str, uom: str, time_index: bool) -> None:
+        super().__init__(parent, f"Borrar datos de {uid}", _IRREVERSIBLE)
+        self._time = time_index
+        self._uids = {m: u or m for m, _, u in curves}
+        self.mode_range = QRadioButton("Filas en un rango de índice")
+        self.mode_curve = QRadioButton("Una curva completa")
+        group = QButtonGroup(self)
+        group.addButton(self.mode_range)
+        group.addButton(self.mode_curve)
+        self.body.addWidget(self.mode_range)
+        form = QFormLayout()
+        unit = "" if time_index else f" ({uom})"
+        self.start = QLineEdit(start)
+        self.end = QLineEdit(end)
+        form.addRow(f"Desde{unit}", self.start)
+        form.addRow(f"Hasta{unit}", self.end)
+        self.body.addLayout(form)
+        self.body.addWidget(self.mode_curve)
+        self.curve = QComboBox()
+        self.curve.addItems([m for m, _, _ in curves[1:]])
+        self.body.addWidget(self.curve)
+        self.problem = QLabel()
+        self.problem.setObjectName("Error")
+        self.body.addWidget(self.problem)
+        self.mode_range.setChecked(True)
+        self.mode_curve.setEnabled(self.curve.count() > 0)
+        for w in (self.start, self.end):
+            w.textChanged.connect(self._check)
+        group.buttonToggled.connect(lambda *_: self._check())
+        self._check()
+
+    def _range_error(self) -> str:
+        a, b = self.start.text().strip(), self.end.text().strip()
+        if not a or not b:
+            return "Indica el inicio y el fin del rango."
+        if self._time:
+            if not (is_time(a) and is_time(b)):
+                return "Usa fechas ISO 8601, por ejemplo 2026-12-01T08:00:00Z."
+            return "" if a <= b else "El inicio debe ser anterior al fin."
+        if not (_is_number(a) and _is_number(b)):
+            return "El rango debe ser numérico."
+        return "" if float(a) <= float(b) else "El inicio debe ser menor o igual que el fin."
+
+    def _check(self) -> None:
+        error = self._range_error() if self.mode_range.isChecked() else ""
+        self.problem.setText(error)
+        self.start.setEnabled(self.mode_range.isChecked())
+        self.end.setEnabled(self.mode_range.isChecked())
+        self.curve.setEnabled(self.mode_curve.isChecked())
+        self._enable(not error)
+
+    def selection(self) -> tuple:
+        if self.mode_curve.isChecked():
+            return ("curve", self._uids[self.curve.currentText()])
+        return ("range", self.start.text().strip(), self.end.text().strip())
+
+
+class DeleteNodesDialog(_ConfirmDialog):
+    """Elige estaciones de trayectoria o intervalos de mudLog para borrar."""
+
+    def __init__(self, parent: Optional[QWidget], title: str, nodes: Sequence[Tuple[str, str]]) -> None:
+        super().__init__(parent, f"Borrar {title[0].lower()}{title[1:]}", _IRREVERSIBLE)
+        self.items = QListWidget()
+        for uid, detail in nodes:
+            item = QListWidgetItem(f"{uid}  ·  {detail}")
+            item.setData(Qt.ItemDataRole.UserRole, uid)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.items.addItem(item)
+        self.body.addWidget(QLabel(title))
+        self.body.addWidget(self.items, 1)
+        self.items.itemChanged.connect(lambda *_: self._enable(bool(self.checked())))
+        self._enable(False)
+
+    def checked(self) -> List[str]:
+        return [self.items.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.items.count())
+                if self.items.item(i).checkState() == Qt.CheckState.Checked]

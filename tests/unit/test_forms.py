@@ -50,8 +50,9 @@ def test_depth_index_must_be_numeric_and_strictly_increasing():
 
 
 def test_time_index_must_be_iso_datetime():
-    ok = LogForm("L", "n", CURVES, [["2026-12-01T00:00:00Z", "1"]], time_index=True)
-    bad = LogForm("L", "n", CURVES, [["ayer", "1"]], time_index=True)
+    curves = [Curve("TIME", "", "date time"), Curve("ROP", "m/h")]
+    ok = LogForm("L", "n", curves, [["2026-12-01T00:00:00Z", "1"]], time_index=True)
+    bad = LogForm("L", "n", curves, [["ayer", "1"]], time_index=True)
     assert ok.errors(LIMITS) == [] and bad.errors(LIMITS)
 
 

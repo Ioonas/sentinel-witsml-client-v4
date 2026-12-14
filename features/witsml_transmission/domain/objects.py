@@ -89,6 +89,11 @@ LOG_DATA_TYPES = ("double", "float", "long", "int", "short", "byte", "string", "
                   "date time", "unknown")
 
 
+def curve_uid(mnemonic: str) -> str:
+    """UID de logCurveInfo: el mnemónico sin espacios (el tipo uidString no los admite)."""
+    return "_".join(mnemonic.split())
+
+
 @dataclass(frozen=True)
 class Curve:
     mnemonic: str
@@ -125,7 +130,7 @@ def log_xml(
     if is_time:
         curve_list[0] = Curve(curve_list[0].mnemonic, curve_list[0].unit, "date time")
     curve_info = "".join(
-        f"<logCurveInfo uid={quoteattr(c.mnemonic)}>{_el('mnemonic', c.mnemonic)}"
+        f"<logCurveInfo uid={quoteattr(curve_uid(c.mnemonic))}>{_el('mnemonic', c.mnemonic)}"
         f"{_el('unit', c.unit)}{_el('typeLogData', c.type_log_data)}</logCurveInfo>"
         for c in curve_list
     )
