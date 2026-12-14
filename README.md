@@ -20,7 +20,6 @@ El DataStore rechaza con `-432` borrar un padre con dependientes, aunque GetCap 
 
 - Al crear un log, el DataStore exige `<indexCurve>`; sin él responde `-409`.
 - `wellbore`, `log`, `mudLog` y `trajectory` llevan `nameWell` (y `nameWellbore` en los hijos del wellbore), como exige el write schema.
-- El borrado de estaciones de trayectoria está bloqueado contra DataStore 1.0.3 (borra la trayectoria completa).
 
 ## Desarrollo
 

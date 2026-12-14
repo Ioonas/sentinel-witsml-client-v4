@@ -4,12 +4,10 @@ from features.witsml_transmission.application.errors import WmlsError
 from features.witsml_transmission.application.store_client import (
     NoProgressError,
     StoreClient,
-    UnsafeOperationError,
     UnsupportedError,
 )
 from features.witsml_transmission.domain.capabilities import DataObjectCap, ServerCapabilities
 from features.witsml_transmission.domain.models import ObjectType, WmlsResponse, WmlsResult
-from features.witsml_transmission.domain import objects as o
 from features.witsml_transmission.domain.objects import well_xml
 from tests.unit.fakes import FakeWmls
 
@@ -40,19 +38,6 @@ def test_read_log_follows_partial_results_without_duplicating_boundary():
     assert [r[0] for r in data.rows] == ["1", "2", "3", "4", "5", "6"]
     assert (info.chunks, info.partial_responses) == (3, 2)
     assert data.mnemonics == ["MD", "GR"]
-
-
-def test_read_log_closes_open_range_with_header_end():
-    port = FakeWmls()
-    header = WmlsResponse(WmlsResult(1), f'<logs {NS}><log uid="L"><startIndex uom="m">1</startIndex>'
-                                         '<endIndex uom="m">4</endIndex></log></logs>')
-    port.scripted = [_log([["1", "a"], ["2", "b"]], code=2), header, _log([["2", "b"], ["3", "c"], ["4", "d"]])]
-    seen = []
-    original = port.get_from_store
-    port.get_from_store = lambda t, q, o="": (seen.append(q), original(t, q, o))[1]
-    data, _ = StoreClient(port).read_log("W", "B", "L")
-    assert [r[0] for r in data.rows] == ["1", "2", "3", "4"]
-    assert '<endIndex uom="m">4</endIndex>' in seen[2] and '<startIndex uom="m">2</startIndex>' in seen[2]
 
 
 def test_read_log_keeps_genuine_duplicate_indexes():
@@ -135,14 +120,3 @@ def test_delete_never_requests_cascade():
     StoreClient(port).delete(ObjectType.WELL, '<wells><well uid="W"/></wells>')
     assert port.calls == [("delete", ObjectType.WELL, "")]
 
-
-def test_station_delete_blocked_on_datastore_103():
-    port = FakeWmls()
-    client = StoreClient(port)
-    client.capabilities = ServerCapabilities(
-        name="Sentinel RT&WS WITSML DataStore", version="1.0.3",
-        functions={"WMLS_DeleteFromStore": {"trajectory": DataObjectCap()}})
-    with pytest.raises(UnsafeOperationError):
-        client.delete(ObjectType.TRAJECTORY, o.trajectory_station_delete_xml("W", "B", "T", "S1"))
-    client.delete(ObjectType.TRAJECTORY, o.query_xml(ObjectType.TRAJECTORY, "W", "B", "T"))
-    assert port.calls == [("delete", ObjectType.TRAJECTORY, "")]

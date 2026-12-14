@@ -30,21 +30,6 @@ class UnsupportedError(ValueError):
     """La función u objeto no está declarado en GetCap del servidor."""
 
 
-class UnsafeOperationError(RuntimeError):
-    """El servidor conectado tiene un defecto conocido que hace destructiva la operación."""
-
-
-# Defectos verificados en servidores concretos (docs/verificacion-api-datastore.md).
-# Clave: (nombre, versión) de capServer.
-KNOWN_DEFECTS = {
-    ("Sentinel RT&WS WITSML DataStore", "1.0.3"): {
-        "trajectory_station_delete": (
-            "Sentinel DataStore 1.0.3 borra la trayectoria completa al eliminar una sola "
-            "estación. Operación bloqueada hasta que el servidor lo corrija."),
-    },
-}
-
-
 class NoProgressError(RuntimeError):
     """El servidor respondió +2 pero el tramo siguiente no avanzó."""
 
@@ -75,12 +60,6 @@ class StoreClient:
         caps = self.capabilities
         if caps is not None and not caps.supports(function.value, object_type.value):
             raise UnsupportedError(f"El servidor no declara {function.value} para {object_type.value}")
-
-    def _defect(self, key: str) -> str:
-        caps = self.capabilities
-        if caps is None:
-            return ""
-        return KNOWN_DEFECTS.get((caps.name, caps.version), {}).get(key, "")
 
     def _get(self, object_type: ObjectType, query: str, **options) -> WmlsResponse:
         self._require(Function.GET_FROM_STORE, object_type)
@@ -181,18 +160,7 @@ class StoreClient:
             if not new_rows or chunks >= MAX_CHUNKS:
                 raise NoProgressError(f"log {uid}: +2 sin filas nuevas en el tramo {chunks}")
             boundary = chunk.rows[-1][0]
-            decreasing = chunk.direction == "decreasing"
-            if (hi if not decreasing else lo) is None:
-                # Se cierra el rango con el encabezado: algunos servidores tratan un
-                # rango con un solo extremo como un punto exacto (ver docs/verificacion).
-                header = readers.log_range(
-                    self.get_header(ObjectType.LOG, well_uid, wellbore_uid, uid).xml_out)
-                uom = uom or header.uom
-                if decreasing:
-                    lo = header.start or None
-                else:
-                    hi = header.end or None
-            if decreasing:
+            if chunk.direction == "decreasing":
                 hi = boundary
             else:
                 lo = boundary
@@ -274,10 +242,6 @@ class StoreClient:
         sub-nodos: filas de log por rango, curvas y estaciones (§6.5.4.1).
         """
         self._require(Function.DELETE_FROM_STORE, object_type)
-        if object_type == ObjectType.TRAJECTORY and "<trajectoryStation" in query_xml:
-            reason = self._defect("trajectory_station_delete")
-            if reason:
-                raise UnsafeOperationError(reason)
         self._check(Function.DELETE_FROM_STORE,
                     self._port.delete_from_store(object_type, query_xml), object_type.value)
 

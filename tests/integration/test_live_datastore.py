@@ -14,7 +14,7 @@ import pytest
 
 from features.witsml_transmission.adapters.httpx_wmls_client import HttpxWmlsClient
 from features.witsml_transmission.application.errors import WmlsError
-from features.witsml_transmission.application.store_client import StoreClient, UnsafeOperationError
+from features.witsml_transmission.application.store_client import StoreClient
 from features.witsml_transmission.application.well_service import WellService
 from features.witsml_transmission.domain import objects as o
 from features.witsml_transmission.domain import readers
@@ -174,9 +174,8 @@ def test_full_write_cycle(client, port):
             W, B, T, [o.TrajectoryStation("S6", 600.0, incl=3.0, azi=60.0)]))
         stations, _ = client.read_trajectory(W, B, T, max_return_nodes=2)
         assert [s.uid for s in stations] == ["S1", "S2", "S3", "S4", "S5", "S6"]
-        with pytest.raises(UnsafeOperationError):  # defecto conocido del DataStore 1.0.3
-            client.delete(ObjectType.TRAJECTORY, o.trajectory_station_delete_xml(W, B, T, "S6"))
-        assert len(client.read_trajectory(W, B, T)[0]) == 6
+        client.delete(ObjectType.TRAJECTORY, o.trajectory_station_delete_xml(W, B, T, "S6"))
+        assert [s.uid for s in client.read_trajectory(W, B, T)[0]] == ["S1", "S2", "S3", "S4", "S5"]
 
         # mudLog: crear y agregar intervalo
         client.add(ObjectType.MUDLOG, o.mudlog_xml(W, B, M, "SWC mud", [o.GeologyInterval("G1", 100, 110)]))
@@ -223,23 +222,20 @@ def test_server_generated_uid(client):
 
 # ---- sondas de conformidad del servidor ---------------------------------------
 # Cada prueba exige el comportamiento del Store API. Las marcadas xfail(strict)
-# documentan defectos del DataStore: cuando el servidor se corrija, fallarán
-# como XPASS y avisarán que hay que quitar la marca y el bloqueo del cliente.
+# documentan defectos abiertos del DataStore: cuando el servidor se corrija,
+# fallarán como XPASS para avisar que hay que quitar la marca.
 
 def test_server_rejects_getcap_without_data_version(port):
     """§6.3.2: sin dataVersion el servidor MUST responder -424."""
-    if port.get_cap("").result.code != -424:
-        pytest.xfail("DataStore responde 1 sin dataVersion (esperado -424)")
+    assert port.get_cap("").result.code == -424
 
 
 def test_server_rejects_unknown_option(port):
     """§6.1.7: palabra clave no reconocida -> -440 (o -442 si no está en capServer)."""
     code = port.get_from_store(ObjectType.WELL, o.query_xml(ObjectType.WELL), "fooBar=1").result.code
-    if code not in (-440, -442):
-        pytest.xfail(f"DataStore acepta OptionsIn desconocido (código {code})")
+    assert code in (-440, -442)
 
 
-@pytest.mark.xfail(strict=True, reason="DataStore trata un rango con solo startIndex como punto exacto")
 def test_server_open_ended_log_range(client, port):
     """§6.6.4/§6.5.4.1: con solo el mínimo se devuelven todos los nodos >= mínimo."""
     log = _first_with_data(client, ObjectType.LOG)
@@ -255,7 +251,6 @@ def test_server_open_ended_log_range(client, port):
 
 
 @writes
-@pytest.mark.xfail(strict=True, reason="DataStore borra la trayectoria completa al borrar una estación")
 def test_server_deletes_only_the_station(port):
     w, b, t = f"SWC-TEST-W-Q{TS}", f"SWC-TEST-B-Q{TS}", f"SWC-TEST-T-Q{TS}"
     try:
@@ -271,6 +266,14 @@ def test_server_deletes_only_the_station(port):
         port.delete_from_store(ObjectType.TRAJECTORY, o.query_xml(ObjectType.TRAJECTORY, w, b, t))
         port.delete_from_store(ObjectType.WELLBORE, o.query_xml(ObjectType.WELLBORE, w, uid=b))
         port.delete_from_store(ObjectType.WELL, o.query_xml(ObjectType.WELL, uid=w))
+
+
+@pytest.mark.xfail(strict=True, reason="D-5: DataStore rechaza requestPrivateGroupOnly con -440")
+def test_server_supports_request_private_group_only(port):
+    """§6.6.2.1: requestPrivateGroupOnly — 'A server MUST support this option'."""
+    r = port.get_from_store(ObjectType.WELL, o.query_xml(ObjectType.WELL),
+                            "returnElements=id-only;requestPrivateGroupOnly=false")
+    assert r.result.ok
 
 
 @writes
