@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from xml.etree import ElementTree
 
@@ -5,6 +6,7 @@ from features.witsml_transmission.domain.models import ObjectType, WmlsResponse,
 from features.witsml_transmission.domain.objects import plural
 
 _NS = "http://www.witsml.org/schemas/1series"
+_FIXTURE = Path(__file__).parent.parent / "fixtures" / "getcap_datastore_1_0_3.xml"
 
 
 def _first(xml: str, tag: str) -> ElementTree.Element:
@@ -20,6 +22,7 @@ class FakeWmls:
         self.calls: List[Tuple[str, ObjectType, str]] = []
         self.fail_next: Dict[str, WmlsResult] = {}
         self.scripted: List[WmlsResponse] = []  # respuestas forzadas para GetFromStore
+        self.names: Dict[str, str] = {}
 
     def _fail(self, op: str) -> Optional[WmlsResponse]:
         r = self.fail_next.pop(op, None)
@@ -30,7 +33,7 @@ class FakeWmls:
 
     def get_cap(self, options_in):
         self.calls.append(("cap", ObjectType.WELL, options_in))
-        return WmlsResponse(WmlsResult(1), capabilities_out="<capServers/>")
+        return WmlsResponse(WmlsResult(1), capabilities_out=_FIXTURE.read_text(encoding="utf-8"))
 
     def get_base_msg(self, code):
         return WmlsResponse(WmlsResult(1), text_result=f"mensaje {code}")
@@ -45,7 +48,8 @@ class FakeWmls:
         for k, (pw, pb) in self.objects[object_type].items():
             if (uid and k != uid) or (w and pw != w) or (b and pb != b):
                 continue
-            out.append(f'<{object_type.value} uidWell="{pw}" uidWellbore="{pb}" uid="{k}"/>')
+            out.append(f'<{object_type.value} uidWell="{pw}" uidWellbore="{pb}" uid="{k}">'
+                       f'<name>{self.names.get(k, k)}</name></{object_type.value}>')
         tag = plural(object_type)
         return WmlsResponse(WmlsResult(1), f'<{tag} xmlns="{_NS}" version="1.4.1.1">{"".join(out)}</{tag}>')
 
@@ -61,6 +65,9 @@ class FakeWmls:
         if op == "update" and not exists:
             return WmlsResponse(WmlsResult(-433, "objeto no existe"))
         self.objects[object_type][uid] = (el.get("uidWell", ""), el.get("uidWellbore", ""))
+        name = next((c.text for c in el if c.tag.rsplit("}", 1)[-1] == "name"), None)
+        if name:
+            self.names[uid] = name
         return WmlsResponse(WmlsResult(1))
 
     def add_to_store(self, object_type, xml, options_in=""):

@@ -2,7 +2,7 @@
 
 Cliente WMLS 1.4.1.1 para Sentinel RT&WS WITSML DataStore 1.0.3.
 
-**Estado:** Fase 1. La capa de servicio cubre la API WMLS completa del DataStore; el panel PySide6 está pendiente.
+**Estado:** Fase 1. La capa de servicio cubre la API WMLS completa del DataStore. El panel *Servidor WMLS* permite conectar, explorar `well → wellbore → log / trayectoria / mudLog`, ver resumen y XML, crear y editar pozos y wellbores, y borrar de abajo hacia arriba.
 Ver `docs/verificacion-api-datastore.md` para la cobertura y los defectos encontrados en el servidor.
 
 ## Alcance
@@ -20,6 +20,14 @@ El DataStore rechaza con `-432` borrar un padre con dependientes, aunque GetCap 
 
 - Al crear un log, el DataStore exige `<indexCurve>`; sin él responde `-409`.
 - `wellbore`, `log`, `mudLog` y `trajectory` llevan `nameWell` (y `nameWellbore` en los hijos del wellbore), como exige el write schema.
+
+## Ejecutar
+
+```powershell
+python main.py
+```
+
+El secreto de la cuenta de servicio no se guarda: se borra del formulario al conectar. Las fechas se muestran en la zona horaria del equipo.
 
 ## Desarrollo
 

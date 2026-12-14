@@ -13,6 +13,15 @@ class Palette:
     text_disabled: str
     accent_primary: str
     focus: str
+    # Estados semánticos (provisionales hasta confirmar con la guía Industrial Slate v1.1).
+    success: str = "#3E9B6B"
+    warning: str = "#C8963E"
+    danger: str = "#C2564F"
+    on_accent: str = "#FFFFFF"
+
+
+FONT_UI = '"Roboto Flex", "Segoe UI", sans-serif'
+FONT_MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace'
 
 
 DARK = Palette(
@@ -37,4 +46,7 @@ LIGHT = Palette(
     text_disabled="#94A3B8",
     accent_primary="#397C91",
     focus="#397C91",
+    success="#2E7D57",
+    warning="#9A6B1F",
+    danger="#A8413B",
 )

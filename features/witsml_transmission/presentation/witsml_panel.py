@@ -1,0 +1,417 @@
+"""Panel "Servidor WMLS": conexión, explorador de objetos, detalle y acciones."""
+from typing import Dict, List, Optional
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from features.witsml_transmission.domain.models import ObjectType
+from features.witsml_transmission.domain.readers import ObjectId
+from features.witsml_transmission.presentation.summary import pretty_xml, summarize
+from features.witsml_transmission.presentation.witsml_controller import ServerInfo, WitsmlController
+from shared.timefmt import local_offset
+
+DEFAULT_URL = "https://www.witsml.sentinel.com.mx/witsml"
+_ROLE = int(Qt.ItemDataRole.UserRole)
+_LOADED = _ROLE + 1
+_GROUPS = [(ObjectType.LOG, "Logs"), (ObjectType.TRAJECTORY, "Trayectorias"), (ObjectType.MUDLOG, "MudLogs")]
+
+
+def _badge(text: str, state: str) -> QLabel:
+    label = QLabel(text)
+    label.setObjectName("Badge")
+    label.setProperty("state", state)
+    return label
+
+
+def _set_badge(label: QLabel, text: str, state: str) -> None:
+    label.setText(text)
+    label.setProperty("state", state)
+    label.style().unpolish(label)
+    label.style().polish(label)
+
+
+class MessageBar(QFrame):
+    """Mensaje en línea (no modal) para errores WMLS y confirmaciones."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("Message")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 6, 6, 6)
+        self.text = QLabel()
+        self.text.setWordWrap(True)
+        self.text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        close = QPushButton("Cerrar")
+        close.clicked.connect(self.hide)
+        layout.addWidget(self.text, 1)
+        layout.addWidget(close)
+        self.hide()
+
+    def show_message(self, text: str, kind: str = "info") -> None:
+        self.setProperty("kind", kind)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.text.setText(text)
+        self.show()
+
+
+class WellDialog(QDialog):
+    def __init__(self, parent: QWidget, *, uid: str = "", name: str = "", time_zone: str = "") -> None:
+        super().__init__(parent)
+        editing = bool(uid)
+        self.setWindowTitle("Editar pozo" if editing else "Nuevo pozo")
+        form = QFormLayout(self)
+        self.uid = QLineEdit(uid)
+        self.uid.setReadOnly(editing)
+        self.uid.setPlaceholderText("Identificador único, sin espacios (máx. 64)")
+        self.name = QLineEdit(name)
+        self.time_zone = QLineEdit(time_zone or local_offset())
+        self.time_zone.setToolTip("Desplazamiento respecto de UTC, por ejemplo -06:00")
+        form.addRow("UID", self.uid)
+        form.addRow("Nombre", self.name)
+        form.addRow("Zona horaria", self.time_zone)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Guardar")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.error = QLabel()
+        self.error.setObjectName("Muted")
+        form.addRow(self.error)
+
+    def _accept(self) -> None:
+        uid, name = self.uid.text().strip(), self.name.text().strip()
+        if not uid or " " in uid or len(uid) > 64:
+            self.error.setText("El UID es obligatorio, sin espacios y de hasta 64 caracteres.")
+            return
+        if not name:
+            self.error.setText("El nombre es obligatorio.")
+            return
+        self.accept()
+
+
+class WellboreDialog(WellDialog):
+    def __init__(self, parent: QWidget, *, well_uid: str, uid: str = "", name: str = "") -> None:
+        super().__init__(parent, uid=uid, name=name)
+        self.setWindowTitle("Editar wellbore" if uid else f"Nuevo wellbore en {well_uid}")
+        layout: QFormLayout = self.layout()  # type: ignore[assignment]
+        layout.removeRow(self.time_zone)
+
+
+class WitsmlPanel(QWidget):
+    def __init__(self, controller: WitsmlController) -> None:
+        super().__init__()
+        self.c = controller
+        self._items: Dict[tuple, QTreeWidgetItem] = {}
+        self._selected: Optional[ObjectId] = None
+        self._names: Dict[str, str] = {}
+        self._build()
+        self._wire()
+        self._update_actions()
+
+    # ---- construcción ----------------------------------------------------
+
+    def _build(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(10)
+
+        header = QHBoxLayout()
+        title = QLabel("Servidor WMLS")
+        title.setObjectName("Title")
+        self.badge = _badge("Sin conexión", "idle")
+        header.addWidget(title)
+        header.addStretch(1)
+        header.addWidget(self.badge)
+        root.addLayout(header)
+
+        conn = QHBoxLayout()
+        self.url = QLineEdit(DEFAULT_URL)
+        self.url.setPlaceholderText("https://servidor/witsml")
+        self.user = QLineEdit()
+        self.user.setPlaceholderText("Cuenta de servicio")
+        self.password = QLineEdit()
+        self.password.setPlaceholderText("Secreto")
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.connect_btn = QPushButton("Conectar")
+        self.connect_btn.setObjectName("Primary")
+        conn.addWidget(QLabel("URL"))
+        conn.addWidget(self.url, 3)
+        conn.addWidget(QLabel("Usuario"))
+        conn.addWidget(self.user, 1)
+        conn.addWidget(QLabel("Secreto"))
+        conn.addWidget(self.password, 1)
+        conn.addWidget(self.connect_btn)
+        root.addLayout(conn)
+
+        self.server_info = QLabel("Conéctate para ver la versión, las capacidades y los objetos del servidor.")
+        self.server_info.setObjectName("Muted")
+        self.server_info.setWordWrap(True)
+        root.addWidget(self.server_info)
+
+        self.message = MessageBar()
+        root.addWidget(self.message)
+
+        actions = QHBoxLayout()
+        self.refresh_btn = QPushButton("Actualizar")
+        self.new_well_btn = QPushButton("Nuevo pozo")
+        self.new_wellbore_btn = QPushButton("Nuevo wellbore")
+        self.edit_btn = QPushButton("Editar")
+        self.delete_btn = QPushButton("Borrar")
+        self.delete_btn.setObjectName("Danger")
+        for b in (self.refresh_btn, self.new_well_btn, self.new_wellbore_btn, self.edit_btn):
+            actions.addWidget(b)
+        actions.addStretch(1)
+        actions.addWidget(self.delete_btn)
+        root.addLayout(actions)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Objeto"])
+        self.tree.setHeaderHidden(True)
+        split.addWidget(self.tree)
+
+        self.tabs = QTabWidget()
+        self.summary = QTableWidget(0, 2)
+        self.summary.setHorizontalHeaderLabels(["Campo", "Valor"])
+        self.summary.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.summary.verticalHeader().hide()
+        self.summary.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.xml = QPlainTextEdit()
+        self.xml.setReadOnly(True)
+        self.xml.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.tabs.addTab(self.summary, "Resumen")
+        self.tabs.addTab(self.xml, "XML")
+        split.addWidget(self.tabs)
+        split.setSizes([380, 620])
+        root.addWidget(split, 1)
+
+    def _wire(self) -> None:
+        self.connect_btn.clicked.connect(self._toggle_connection)
+        self.password.returnPressed.connect(self._toggle_connection)
+        self.refresh_btn.clicked.connect(self._refresh)
+        self.new_well_btn.clicked.connect(self._new_well)
+        self.new_wellbore_btn.clicked.connect(self._new_wellbore)
+        self.edit_btn.clicked.connect(self._edit)
+        self.delete_btn.clicked.connect(self._delete)
+        self.tree.itemExpanded.connect(self._expand)
+        self.tree.currentItemChanged.connect(self._select)
+
+        self.c.busy_changed.connect(self._busy)
+        self.c.connected.connect(self._on_connected)
+        self.c.disconnected.connect(self._on_disconnected)
+        self.c.children_loaded.connect(self._on_children)
+        self.c.details_loaded.connect(self._on_details)
+        self.c.saved.connect(self._on_saved)
+        self.c.deleted.connect(self._on_deleted)
+        self.c.error.connect(lambda m: self.message.show_message(m, "error"))
+
+    # ---- conexión --------------------------------------------------------
+
+    def _toggle_connection(self) -> None:
+        if self.c.is_connected:
+            self.c.disconnect()
+            return
+        url, user = self.url.text().strip(), self.user.text().strip()
+        if not url.lower().startswith("https://"):
+            self.message.show_message("La URL debe usar HTTPS: el DataStore rechaza WMLS sin TLS.", "error")
+            return
+        if not user or not self.password.text():
+            self.message.show_message("Escribe la cuenta de servicio y su secreto.", "error")
+            return
+        self.message.hide()
+        _set_badge(self.badge, "Conectando…", "busy")
+        self.c.connect_to(url, user, self.password.text())
+
+    def _on_connected(self, info: ServerInfo) -> None:
+        caps = info.capabilities
+        self.password.clear()  # el secreto no se conserva en la interfaz
+        _set_badge(self.badge, "Conectado", "ok")
+        self.connect_btn.setText("Desconectar")
+        self.connect_btn.setObjectName("")
+        self.connect_btn.style().unpolish(self.connect_btn)
+        self.connect_btn.style().polish(self.connect_btn)
+        for w in (self.url, self.user, self.password):
+            w.setEnabled(False)
+        log = caps.limits("WMLS_GetFromStore", "log")
+        self.server_info.setText(
+            f"{caps.name} {caps.version} · esquema {caps.schema_version} · API {caps.api_version} · "
+            f"log: {log.max_data_nodes or '—'} nodos / {log.max_data_points or '—'} puntos por solicitud · "
+            f"últimos valores hasta {caps.max_request_latest_values or '—'}")
+        self._refresh()
+
+    def _on_disconnected(self) -> None:
+        _set_badge(self.badge, "Sin conexión", "idle")
+        self.connect_btn.setText("Conectar")
+        self.connect_btn.setObjectName("Primary")
+        self.connect_btn.style().unpolish(self.connect_btn)
+        self.connect_btn.style().polish(self.connect_btn)
+        for w in (self.url, self.user, self.password):
+            w.setEnabled(True)
+        self.tree.clear()
+        self._items.clear()
+        self._show_details(None, "")
+        self.server_info.setText("Conéctate para ver la versión, las capacidades y los objetos del servidor.")
+        self._update_actions()
+
+    def _busy(self, busy: bool) -> None:
+        self.setCursor(Qt.CursorShape.BusyCursor if busy else Qt.CursorShape.ArrowCursor)
+        if not busy and not self.c.is_connected and self.badge.property("state") == "busy":
+            _set_badge(self.badge, "Sin conexión", "error")
+
+    # ---- explorador ------------------------------------------------------
+
+    def _refresh(self) -> None:
+        if not self.c.is_connected:
+            return
+        self.tree.clear()
+        self._items = {("root",): self.tree.invisibleRootItem()}
+        self._show_details(None, "")
+        self.c.load_children(("root",))
+
+    def _node(self, parent: QTreeWidgetItem, text: str, uid: str, data: dict, key: Optional[tuple]) -> QTreeWidgetItem:
+        item = QTreeWidgetItem([text])
+        if uid:
+            item.setToolTip(0, f"UID: {uid}")
+        item.setData(0, _ROLE, data)
+        parent.addChild(item)
+        if key is not None:
+            item.addChild(QTreeWidgetItem(["Cargando…"]))  # marcador para carga diferida
+            item.setData(0, _ROLE + 2, key)
+            self._items[key] = item
+        return item
+
+    def _on_children(self, key: tuple, items: List[ObjectId]) -> None:
+        parent = self._items.get(key)
+        if parent is None:
+            return
+        parent.takeChildren()
+        if key[0] != "root":
+            parent.setData(0, _LOADED, True)  # cargado
+        if not items and key[0] != "root":
+            empty = QTreeWidgetItem(["(vacío)"])
+            empty.setDisabled(True)
+            parent.addChild(empty)
+        for it in items:
+            self._names[it.uid] = it.name
+            data = {"id": it}
+            if it.object_type == "well":
+                self._node(parent, it.name or it.uid, it.uid, data, ("well", it.uid))
+            elif it.object_type == "wellbore":
+                wb = self._node(parent, it.name or it.uid, it.uid, data, None)
+                for object_type, label in _GROUPS:
+                    self._node(wb, label, "", {"group": object_type},
+                               ("group", object_type.value, it.uid_well, it.uid))
+            else:
+                self._node(parent, it.name or it.uid, it.uid, data, None)
+        if key[0] == "root" and not items:
+            self.message.show_message("El servidor no tiene pozos visibles para esta cuenta.", "info")
+
+    def _expand(self, item: QTreeWidgetItem) -> None:
+        key = item.data(0, _ROLE + 2)
+        if key and not item.data(0, _LOADED):
+            self.c.load_children(tuple(key))
+
+    def _select(self, item: Optional[QTreeWidgetItem], _prev=None) -> None:
+        data = item.data(0, _ROLE) if item else None
+        self._selected = data.get("id") if isinstance(data, dict) else None
+        self._update_actions()
+        if self._selected:
+            self.c.load_details(self._selected)
+        else:
+            self._show_details(None, "")
+
+    def _on_details(self, item: ObjectId, xml: str) -> None:
+        if self._selected == item:
+            self._show_details(item, xml)
+
+    def _show_details(self, item: Optional[ObjectId], xml: str) -> None:
+        rows = summarize(xml) if xml else []
+        self.summary.setRowCount(len(rows))
+        for r, (label, value) in enumerate(rows):
+            self.summary.setItem(r, 0, QTableWidgetItem(label))
+            self.summary.setItem(r, 1, QTableWidgetItem(value))
+        self.xml.setPlainText(pretty_xml(xml))
+
+    # ---- acciones --------------------------------------------------------
+
+    def _update_actions(self) -> None:
+        on = self.c.is_connected
+        sel = self._selected
+        kind = sel.object_type if sel else ""
+        self.refresh_btn.setEnabled(on)
+        self.new_well_btn.setEnabled(on)
+        self.new_wellbore_btn.setEnabled(on and kind == "well")
+        self.edit_btn.setEnabled(on and kind in ("well", "wellbore"))
+        self.delete_btn.setEnabled(on and bool(sel))
+
+    def _new_well(self) -> None:
+        dlg = WellDialog(self)
+        if dlg.exec():
+            self.c.save_well(dlg.uid.text().strip(), dlg.name.text().strip(), dlg.time_zone.text().strip())
+
+    def _new_wellbore(self) -> None:
+        well = self._selected
+        if not well:
+            return
+        dlg = WellboreDialog(self, well_uid=well.uid)
+        if dlg.exec():
+            self.c.save_wellbore(well.uid, dlg.uid.text().strip(), dlg.name.text().strip(), well.name)
+
+    def _edit(self) -> None:
+        sel = self._selected
+        if not sel:
+            return
+        values = dict(summarize(self.xml.toPlainText()))
+        if sel.object_type == "well":
+            dlg = WellDialog(self, uid=sel.uid, name=sel.name, time_zone=values.get("Zona horaria", ""))
+            if dlg.exec():
+                self.c.save_well(sel.uid, dlg.name.text().strip(), dlg.time_zone.text().strip())
+        elif sel.object_type == "wellbore":
+            dlg = WellboreDialog(self, well_uid=sel.uid_well, uid=sel.uid, name=sel.name)
+            if dlg.exec():
+                self.c.save_wellbore(sel.uid_well, sel.uid, dlg.name.text().strip(),
+                                     self._names.get(sel.uid_well, ""))
+
+    def _delete(self) -> None:
+        sel = self._selected
+        if not sel:
+            return
+        answer = QMessageBox.warning(
+            self, "Borrar objeto",
+            f"Se borrará el {sel.object_type} «{sel.name or sel.uid}» (UID {sel.uid}).\n\n"
+            "No hay borrado en cascada: si tiene dependientes, primero hay que borrarlos "
+            "(log, mudLog y trayectoria → wellbore → pozo).\n\nEsta acción no se puede deshacer.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Yes:
+            self.c.delete(sel)
+
+    def _on_saved(self, text: str) -> None:
+        self.message.show_message(text, "info")
+        self._refresh()
+
+    def _on_deleted(self, item: ObjectId) -> None:
+        self.message.show_message(f"{item.object_type} {item.uid} borrado.", "info")
+        self._refresh()
