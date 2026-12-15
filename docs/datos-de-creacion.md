@@ -35,15 +35,15 @@ Las unidades vienen de `ancillary/witsmlUnitDict.xml`: 1290 unidades, de las cua
 - **Mnemónicos con espacios:** el UID de la curva se genera sin espacios. Antes el servidor respondía `-409`.
 - **Zona horaria del pozo:** se valida el formato.
 
-## Observaciones del servidor (para confirmar con el equipo del DataStore)
+## Reglas del servidor para altas inválidas (verificado el 14-dic-2026, 18:18)
 
-El DataStore aceptó estas altas. El cliente ya las impide, pero otro cliente podría enviarlas:
-
-| Caso | Respuesta | Comentario |
+| Caso | Respuesta actual | Estado |
 |---|---|---|
-| `logCurveInfo/unit` fuera del diccionario (`metros`, `ft/hr`) | `1` | El spec v0.9 dice que las unidades se validan contra el diccionario (`-443`/`-453`). Hoy solo se validan los atributos `uom`. |
-| `unitList` distinta a las unidades de las curvas | `1` | Posible inconsistencia entre encabezado y datos. |
-| Filas de `logData` fuera de orden de índice | `1` | Confirmar si el servidor las reordena o las guarda así. |
-| Curva índice de profundidad con `typeLogData=string` | `1` | Confirmar la regla de negocio. |
-| `geologyInterval` con tope mayor que la base | `1` | Confirmar la regla de negocio. |
-| Log sin curvas (solo `indexCurve`) | `1` | El texto de error de `-409` sugiere que la curva índice es obligatoria, pero sin curvas se acepta. |
+| `unitList` distinta a las unidades de las curvas | `-452` | Rechazado |
+| Filas de `logData` fuera de orden de índice | `-1056` | Rechazado |
+| Curva índice de profundidad con `typeLogData=string` | `-1057` | Rechazado |
+| `geologyInterval` con tope mayor que la base | Negativo | Rechazado |
+| `logCurveInfo/unit` fuera del diccionario (`metros`, `ft/hr`) | `1`; la unidad se guarda tal cual | **Pendiente**. El XSD define `uomString` como "un acrónimo del archivo de unidades POSC" y el spec v0.9 exige validarla (`-443`) |
+| Log sin curvas (solo `indexCurve`) | `1` | **Pendiente**. Con una curva que no coincide responde `-409`; sin curvas debería responder igual |
+
+Los siete casos están en `tests/integration` (`test_server_rejects_invalid_creation`). Los tres pendientes van marcados `xfail(strict=True)`: cuando el servidor los rechace, la prueba avisará como XPASS para quitar la marca. El cliente ya impide los siete.

@@ -287,3 +287,58 @@ def test_server_validates_write_schema(port):
     finally:
         port.delete_from_store(ObjectType.WELLBORE, o.query_xml(ObjectType.WELLBORE, w, uid=b))
         port.delete_from_store(ObjectType.WELL, o.query_xml(ObjectType.WELL, uid=w))
+
+
+# ---- reglas de alta del DataStore (docs/datos-de-creacion.md) -------------------
+
+_NS = 'xmlns="http://www.witsml.org/schemas/1series" version="1.4.1.1"'
+
+
+def _lci(m, u, t="double"):
+    unit = f"<unit>{u}</unit>" if u else ""
+    return f'<logCurveInfo uid="{m}"><mnemonic>{m}</mnemonic>{unit}<typeLogData>{t}</typeLogData></logCurveInfo>'
+
+
+_DEPTH = "<indexType>measured depth</indexType><indexCurve>MD</indexCurve>"
+_REJECTED_LOGS = {
+    "unidad de curva fuera del diccionario": _DEPTH + _lci("MD", "m") + _lci("ROP", "metros"),
+    "unidad de curva deprecada o inexistente": _DEPTH + _lci("MD", "m") + _lci("ROP", "ft/hr"),
+    "unitList distinta a las curvas": _DEPTH + _lci("MD", "m") + _lci("ROP", "m/h")
+    + "<logData><mnemonicList>MD,ROP</mnemonicList><unitList>ft,m/h</unitList><data>1,1</data></logData>",
+    "filas fuera de orden": _DEPTH + _lci("MD", "m") + _lci("ROP", "m/h")
+    + "<logData><mnemonicList>MD,ROP</mnemonicList><unitList>m,m/h</unitList>"
+      "<data>2,1</data><data>1,1</data></logData>",
+    "curva índice de profundidad tipo string": _DEPTH + _lci("MD", "m", "string"),
+    "log sin curvas": _DEPTH,
+}
+
+
+_PENDING = pytest.mark.xfail(strict=True, reason="El DataStore aún acepta este caso (14-dic-2026, 18:18)")
+_CASES = [pytest.param(c, marks=_PENDING) if c in (
+    "unidad de curva fuera del diccionario", "unidad de curva deprecada o inexistente", "log sin curvas") else c
+    for c in _REJECTED_LOGS] + ["intervalo con tope mayor que la base"]
+
+
+@writes
+@pytest.mark.parametrize("case", _CASES)
+def test_server_rejects_invalid_creation(port, case):
+    w, b, uid = f"SWC-TEST-W-V{TS}", f"SWC-TEST-B-V{TS}", f"SWC-TEST-X-{abs(hash(case)) % 10**6}"
+    port.add_to_store(ObjectType.WELL, o.well_xml(w, "reglas"))
+    port.add_to_store(ObjectType.WELLBORE, o.wellbore_xml(w, b, "reglas", name_well="reglas"))
+    head = f'uidWell="{w}" uidWellbore="{b}" uid="{uid}"><nameWell>reglas</nameWell><nameWellbore>reglas</nameWellbore><name>x</name>'
+    try:
+        if case in _REJECTED_LOGS:
+            object_type = ObjectType.LOG
+            xml = f"<logs {_NS}><log {head}{_REJECTED_LOGS[case]}</log></logs>"
+        else:
+            object_type = ObjectType.MUDLOG
+            xml = (f"<mudLogs {_NS}><mudLog {head}<geologyInterval uid=\"G1\"><typeLithology>interpreted"
+                   "</typeLithology><mdTop uom=\"m\">5</mdTop><mdBottom uom=\"m\">2</mdBottom></geologyInterval>"
+                   "</mudLog></mudLogs>")
+        result = port.add_to_store(object_type, xml).result
+        assert not result.ok, f"{case}: el servidor aceptó ({result.code})"
+    finally:
+        for t in (ObjectType.LOG, ObjectType.MUDLOG):
+            port.delete_from_store(t, o.query_xml(t, w, b, uid))
+        port.delete_from_store(ObjectType.WELLBORE, o.query_xml(ObjectType.WELLBORE, w, uid=b))
+        port.delete_from_store(ObjectType.WELL, o.query_xml(ObjectType.WELL, uid=w))
