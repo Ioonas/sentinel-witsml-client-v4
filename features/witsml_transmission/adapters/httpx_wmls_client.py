@@ -1,10 +1,11 @@
 """Adaptador SOAP 1.1 sobre httpx que implementa WmlsPort. Único módulo con red."""
 import base64
+import dataclasses
 from typing import Dict, Optional
 
 import httpx
 
-from features.witsml_transmission.domain.models import Function, ObjectType, WmlsResponse
+from features.witsml_transmission.domain.models import CallInfo, Function, ObjectType, WmlsResponse
 from features.witsml_transmission.domain.soap import envelope, parse_response, soap_action
 from shared.app_metadata import APP_NAME, APP_VERSION
 
@@ -21,10 +22,12 @@ def _retry_after(value: str) -> Optional[float]:
 
 
 class WmlsHttpError(RuntimeError):
-    def __init__(self, status: int, message: str, retry_after: Optional[float] = None) -> None:
+    def __init__(self, status: int, message: str, retry_after: Optional[float] = None,
+                 call: Optional[CallInfo] = None) -> None:
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
         self.retry_after = retry_after
+        self.call = call
 
 
 class HttpxWmlsClient:
@@ -55,24 +58,28 @@ class HttpxWmlsClient:
         self.close()
 
     def _call(self, function: Function, params: Dict[str, str]) -> WmlsResponse:
+        body = envelope(function, params).encode("utf-8")
         response = self._client.post(
             self._url,
-            content=envelope(function, params).encode("utf-8"),
+            content=body,
             headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": soap_action(function)},
         )
         self.last_content_encoding = response.headers.get("content-encoding", "")
+        call = CallInfo(correlation_id=response.headers.get("x-correlation-id", ""),
+                        http_status=response.status_code, bytes_out=len(body),
+                        bytes_in=len(response.content), body=response.text)
         if response.status_code in (401, 403):
-            raise WmlsHttpError(response.status_code, "credenciales rechazadas")
+            raise WmlsHttpError(response.status_code, "credenciales rechazadas", call=call)
         if response.status_code in (429, 503):
             raise WmlsHttpError(response.status_code, "servidor ocupado",
-                                retry_after=_retry_after(response.headers.get("retry-after", "")))
+                                retry_after=_retry_after(response.headers.get("retry-after", "")), call=call)
         try:
             # Un SOAP Fault (HTTP 500) con Result también se interpreta como respuesta WMLS.
-            return parse_response(response.content)
+            return dataclasses.replace(parse_response(response.content), call=call)
         except Exception as exc:  # cuerpo no SOAP: proxy, HTML de error, etc.
             if response.is_success:
                 raise
-            raise WmlsHttpError(response.status_code, response.text[:200]) from exc
+            raise WmlsHttpError(response.status_code, response.text[:200], call=call) from exc
 
     @staticmethod
     def _store(object_type: ObjectType, key: str, xml: str, options_in: str) -> Dict[str, str]:

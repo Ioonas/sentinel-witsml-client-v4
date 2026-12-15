@@ -1,7 +1,7 @@
 """Modelos y reglas puras de WMLS 1.4.1.1. Sin red ni interfaz gráfica."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import Iterable, List
+from typing import Iterable, List, Optional
 
 WMLS_MESSAGE_NAMESPACE = "http://www.witsml.org/message/120"
 WMLS_SCHEMA_NAMESPACE = "http://www.witsml.org/schemas/1series"
@@ -68,9 +68,20 @@ class WmlsResult:
 
 
 @dataclass(frozen=True)
+class CallInfo:
+    """Datos del intercambio HTTP de una llamada: para auditoría, no para la lógica WMLS."""
+    correlation_id: str = ""   # cabecera x-correlation-id del DataStore
+    http_status: int = 0
+    bytes_out: int = 0         # sobre SOAP enviado
+    bytes_in: int = 0          # respuesta ya descomprimida
+    body: str = ""             # cuerpo de la respuesta tal cual
+
+
+@dataclass(frozen=True)
 class WmlsResponse:
     """Respuesta completa de una función WMLS."""
     result: WmlsResult
     xml_out: str = ""
     capabilities_out: str = ""
     text_result: str = ""  # GetVersion y GetBaseMsg devuelven texto en Result.
+    call: Optional[CallInfo] = field(default=None, compare=False, repr=False)
