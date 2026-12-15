@@ -68,3 +68,14 @@ def test_numeric_fields_have_no_broken_arrows_and_aligned_labels(env):  # noqa: 
         assert spin.buttonSymbols() == QAbstractSpinBox.ButtonSymbols.NoButtons
     widths = {lbl.minimumWidth() for lbl in panel.form_labels}
     assert widths == {230}
+
+
+def test_rows_hold_widgets_not_loose_layouts(env):  # noqa: F811
+    """Un layout suelto en addRow() se liberaba dos veces al cerrar la app (fallo de PySide)."""
+    from PySide6.QtWidgets import QFormLayout
+    app, port, wmls, ctrl, transports, store = env
+    panel = SettingsPanel(ctrl, data_dir=store.path.parent, on_theme=lambda t: None)
+    for form in panel.findChildren(QFormLayout):
+        for row in range(form.rowCount()):
+            field = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
+            assert field is None or field.layout() is None, f"fila {row} con layout suelto"

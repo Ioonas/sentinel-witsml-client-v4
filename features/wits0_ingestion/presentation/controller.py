@@ -19,6 +19,9 @@ from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.presentation.witsml_controller import WitsmlController, describe_error
 from shared.config_store import ConfigStore
 from features.witsml_transmission.application.store_client import StoreClient
+from features.witsml_transmission.domain import objects as o
+from features.witsml_transmission.domain.models import ObjectType
+from features.witsml_transmission.domain.readers import object_ids
 from shared.licensing import AllowAllGate, LicenseDenied, LicenseGate, Module
 from shared.secret_store import MemorySecretStore, SecretStore
 
@@ -82,6 +85,7 @@ class Wits0Controller(QObject):
     running_changed = Signal(str, bool)
     send_state = Signal(str, object)  # fuente, dict con contadores y modo
     error = Signal(str, str)          # fuente, mensaje
+    _tested = Signal(object, bool, str)  # interno: (callback, ok, mensaje) de vuelta al hilo de la interfaz
 
     def __init__(self, store: ConfigStore, wmls: WitsmlController, *,
                  transport_factory=None, port_factory=None, secrets: Optional[SecretStore] = None) -> None:
@@ -91,12 +95,13 @@ class Wits0Controller(QObject):
         self._factory = transport_factory or (
             lambda cfg: make_transport(cfg, reconnect_seconds=self.config.settings.reconnect_s))
         self._pipelines: Dict[str, Pipeline] = {}
-        self._pool = QThreadPool()
+        self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(MAX_SEND_THREADS)
         self._port_factory = port_factory or getattr(wmls, "_factory", None)
         self.secrets: SecretStore = secrets or MemorySecretStore()
         self._session_passwords: Dict[str, str] = {}  # escritas sin «guardar»: solo esta sesión
         self._busy: set = set()  # emisores con un envío en curso
+        self._tested.connect(lambda done, ok, msg: done(ok, msg))
         self._timer = QTimer(self)
         self._timer.setInterval(self.config.settings.send_interval_ms or PUMP_INTERVAL_MS)
         self._timer.timeout.connect(self.pump_all)
@@ -205,6 +210,38 @@ class Wits0Controller(QObject):
             self.secrets.put(dest.secret_key, password)
         else:
             self.secrets.delete(dest.secret_key)
+
+    def test_destination(self, dest: Destination, password: Optional[str],
+                         done: Callable[[bool, str], None]) -> None:
+        """Prueba en segundo plano: conexión, cuenta, pozo, wellbore y si el log existe."""
+        def work() -> None:
+            try:
+                if dest.use_panel_connection:
+                    if self.wmls._port is None:
+                        raise PanelDisconnected("El panel Servidor WMLS no está conectado.")
+                    port = self.wmls._port
+                else:
+                    pwd = password or self.password_for(dest) or ""
+                    port = self._port_factory(dest.url, dest.user, pwd)
+                store = StoreClient(port)
+                store.version()
+                found = []
+                for kind, query in ((ObjectType.WELL, o.query_xml(ObjectType.WELL, uid=dest.well)),
+                                    (ObjectType.WELLBORE, o.query_xml(ObjectType.WELLBORE, dest.well, uid=dest.wellbore)),
+                                    (ObjectType.LOG, o.query_xml(ObjectType.LOG, dest.well, dest.wellbore, dest.log))):
+                    r = port.get_from_store(kind, query, "returnElements=id-only")
+                    found.append(r.result.ok and bool(object_ids(r.xml_out, kind.value)))
+                if not found[0]:
+                    raise ValueError(f"El pozo {dest.well} no existe en ese servidor.")
+                if not found[1]:
+                    raise ValueError(f"El wellbore {dest.wellbore} no existe en el pozo {dest.well}.")
+                log = ("existe: se continuará después de su último índice" if found[2]
+                       else "no existe: se creará con las curvas del perfil al iniciar")
+                self._tested.emit(done, True, f"Conexión y cuenta correctas. El log {dest.log} {log}.")
+            except Exception as exc:  # noqa: BLE001 - se muestra al usuario
+                self._tested.emit(done, False, describe_error(exc))
+
+        self._pool.start(_Job(work))
 
     # ---- arranque -------------------------------------------------------------
 

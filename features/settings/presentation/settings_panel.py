@@ -25,9 +25,20 @@ from shared.timefmt import local_offset
 
 
 class SettingsPanel(QWidget):
+    def _row(self, form: QFormLayout, text: str, field) -> None:
+        """Fila con etiqueta creada aquí, de ancho común: los campos de todos los grupos quedan alineados.
+
+        (Guardar las etiquetas que crea Qt dentro del layout causaba una doble liberación al cerrar.)
+        """
+        label = QLabel(text)
+        label.setMinimumWidth(230)
+        form.addRow(label, field)
+        self.form_labels.append(label)
+
     def __init__(self, controller: Wits0Controller, *, data_dir: Path, on_theme: Callable[[str], None]) -> None:
         super().__init__()
         self.c, self.data_dir, self._on_theme = controller, Path(data_dir), on_theme
+        self.form_labels = []
         cfg = controller.config
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
@@ -45,9 +56,9 @@ class SettingsPanel(QWidget):
         self.timeout.setRange(5, 600)
         self.timeout.setSuffix(" s")
         self.timeout.setValue(cfg.settings.request_timeout_s)
-        f.addRow("URL por omisión", self.url)
-        f.addRow("Usuario por omisión", self.user)
-        f.addRow("Tiempo de espera por solicitud", self.timeout)
+        self._row(f, "URL por omisión", self.url)
+        self._row(f, "Usuario por omisión", self.user)
+        self._row(f, "Tiempo de espera por solicitud", self.timeout)
         note = QLabel("El secreto de la cuenta nunca se guarda: se pide al conectar. "
                       "El tiempo de espera aplica a la siguiente conexión.")
         note.setObjectName("Muted")
@@ -66,8 +77,8 @@ class SettingsPanel(QWidget):
         self.reconnect.setRange(1, 300)
         self.reconnect.setSuffix(" s")
         self.reconnect.setValue(cfg.settings.reconnect_s)
-        g.addRow("Enviar lotes cada", self.interval)
-        g.addRow("Reconectar TCP tras", self.reconnect)
+        self._row(g, "Enviar lotes cada", self.interval)
+        self._row(g, "Reconectar TCP tras", self.reconnect)
         root.addWidget(rt)
 
         look = QGroupBox("Apariencia")
@@ -76,21 +87,24 @@ class SettingsPanel(QWidget):
         self.theme.addItem("Oscuro", "dark")
         self.theme.addItem("Claro", "light")
         self.theme.setCurrentIndex(max(0, self.theme.findData(cfg.settings.theme)))
-        h.addRow("Tema", self.theme)
+        self._row(h, "Tema", self.theme)
         root.addWidget(look)
 
         data = QGroupBox("Datos y versión")
         d = QFormLayout(data)
-        folder = QHBoxLayout()
+        # Un widget contenedor, no un layout suelto: addRow(layout) sin padre se libera dos veces al cerrar (PySide).
+        folder_box = QWidget()
+        folder = QHBoxLayout(folder_box)
+        folder.setContentsMargins(0, 0, 0, 0)
         self.folder = QLabel(str(self.data_dir))
         self.folder.setObjectName("Muted")
         open_btn = QPushButton("Abrir carpeta")
         open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.data_dir))))
         folder.addWidget(self.folder, 1)
         folder.addWidget(open_btn)
-        d.addRow("Configuración y auditoría", folder)
-        d.addRow("Versión", QLabel(f"{APP_NAME} {APP_VERSION} · WMLS 1.4.1.1"))
-        d.addRow("Zona horaria del equipo", QLabel(f"UTC{local_offset()}"))
+        self._row(d, "Configuración y auditoría", folder_box)
+        self._row(d, "Versión", QLabel(f"{APP_NAME} {APP_VERSION} · WMLS 1.4.1.1"))
+        self._row(d, "Zona horaria del equipo", QLabel(f"UTC{local_offset()}"))
         root.addWidget(data)
 
         bar = QHBoxLayout()
@@ -107,14 +121,6 @@ class SettingsPanel(QWidget):
         root.addLayout(bar)
         root.addStretch(1)
 
-        # Etiquetas con ancho común para que los campos de todos los grupos queden alineados.
-        self.form_labels = []
-        for form in (f, g, h, d):
-            for row in range(form.rowCount()):
-                label = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
-                if label and isinstance(label.widget(), QLabel):
-                    label.widget().setMinimumWidth(230)
-                    self.form_labels.append(label.widget())
         # Sin flechas: con la hoja de estilo se dibujan casi invisibles; teclado y rueda siguen funcionando.
         for spin in (self.timeout, self.interval, self.reconnect):
             spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)

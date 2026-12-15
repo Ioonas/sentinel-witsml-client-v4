@@ -1,10 +1,12 @@
 """Panel "Fuentes WITS0": fuentes de datos, consola en vivo y estado del envío."""
 from dataclasses import replace
-from typing import Dict, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -32,7 +34,10 @@ from datetime import datetime, timezone
 
 from features.channel_mapping.domain.mapping import clock_check
 from features.wits0_ingestion.domain.sources import BAUD_RATES, TRANSPORT_LABELS, SourceConfig, TransportKind
+from features.channel_mapping.domain.mapping import MappingProfile
+from features.wits0_ingestion.domain.destinations import Destination
 from features.wits0_ingestion.presentation.controller import Wits0Controller
+from features.wits0_ingestion.presentation.destination_dialog import DestinationDialog
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 
 _KINDS = list(TRANSPORT_LABELS)
@@ -43,11 +48,48 @@ _STATE_TEXT = {
 CONSOLE_LINES = 2000
 
 
+# Lo que se vigila primero (estado y cola) a la izquierda; servidor al final, recortado si no cabe.
+_DEST_COLUMNS = ["Destino", "Estado", "Enviadas", "En cola", "Errores", "Latencia", "Último índice", "Log", "Servidor"]
+_DEST_STATE = {
+    "ready": ("Al día", "success_text"), "sending": ("Enviando", "success_text"),
+    "waiting": ("Esperando para reintentar", "warning_text"), "auth": ("Contraseña rechazada", "danger_text"),
+    "data_error": ("Rechazado por el servidor", "danger_text"), "paused": ("Pausado", ""),
+    "stopped": ("Detenido", ""),
+}
+
+
+class PasswordDialog(QDialog):
+    def __init__(self, parent: Optional[QWidget], dest: Destination) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Contraseña del servidor")
+        form = QFormLayout(self)
+        form.addRow(QLabel(f"{dest.server_label()}\n{dest.url}"))
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.remember = QCheckBox("Guardar la contraseña cifrada en este equipo")
+        self.remember.setChecked(True)
+        form.addRow("Contraseña", self.password)
+        form.addRow("", self.remember)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Guardar")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok.setEnabled(False)
+        self.password.textChanged.connect(lambda t: ok.setEnabled(bool(t)))
+
+
 class SourceDialog(QDialog):
     def __init__(self, parent: Optional[QWidget], profiles, config: Optional[SourceConfig] = None,
-                 existing_names=(), gate: Optional[LicenseGate] = None) -> None:
+                 existing_names=(), gate: Optional[LicenseGate] = None,
+                 profile_lookup: Callable[[str], Optional[MappingProfile]] = lambda name: None,
+                 has_password: Callable[[Destination], bool] = lambda d: False,
+                 tester=None) -> None:
         super().__init__(parent)
         self.gate = gate or AllowAllGate()
+        self._profile_lookup, self._has_password, self._tester = profile_lookup, has_password, tester
         self.setWindowTitle("Editar fuente" if config else "Nueva fuente WITS0")
         self.setMinimumWidth(520)
         self._original = config.name if config else ""
@@ -92,27 +134,38 @@ class SourceDialog(QDialog):
         root.addWidget(conn)
 
         dest = QGroupBox("Envío al servidor (opcional)")
-        d = QFormLayout(dest)
+        d = QVBoxLayout(dest)
+        pf = QFormLayout()
         self.profile = QComboBox()
         self.profile.addItem("(solo monitorear)", "")
         for p in profiles:
             self.profile.addItem(p, p)
         self.profile.setCurrentIndex(max(0, self.profile.findData(cfg.profile_name)))
-        self.target_well = QLineEdit(cfg.target_well)
-        self.target_wellbore = QLineEdit(cfg.target_wellbore)
-        self.target_log = QLineEdit(cfg.target_log)
-        self.target_log_name = QLineEdit(cfg.target_log_name)
-        for w, ph in ((self.target_well, "UID del pozo"), (self.target_wellbore, "UID del wellbore"),
-                      (self.target_log, "UID del log; se crea si no existe"),
-                      (self.target_log_name, "Nombre del log al crearlo")):
-            w.setPlaceholderText(ph)
-        d.addRow("Perfil de mapeo", self.profile)
-        d.addRow("Pozo", self.target_well)
-        d.addRow("Wellbore", self.target_wellbore)
-        d.addRow("Log", self.target_log)
-        d.addRow("Nombre del log", self.target_log_name)
-        self.dest_form = d
+        pf.addRow("Perfil de mapeo", self.profile)
+        d.addLayout(pf)
+        self.destinations_box = QWidget()
+        db = QVBoxLayout(self.destinations_box)
+        db.setContentsMargins(0, 0, 0, 0)
+        dl = QLabel("Destinos")
+        dl.setObjectName("SectionTitle")
+        db.addWidget(dl)
+        self.destination_list = QListWidget()
+        self.destination_list.setMaximumHeight(140)
+        self.destination_list.setWordWrap(True)
+        db.addWidget(self.destination_list)
+        drow = QHBoxLayout()
+        self.add_dest_btn = QPushButton("Agregar destino…")
+        self.edit_dest_btn = QPushButton("Editar…")
+        self.remove_dest_btn = QPushButton("Quitar")
+        for b in (self.add_dest_btn, self.edit_dest_btn, self.remove_dest_btn):
+            drow.addWidget(b)
+        drow.addStretch(1)
+        db.addLayout(drow)
+        d.addWidget(self.destinations_box)
         root.addWidget(dest)
+        self._destinations: List[Destination] = list(cfg.destinations)
+        self.pending_passwords: Dict[str, Tuple[Destination, str, bool]] = {}
+        self._refresh_destinations()
 
         self.errors = QLabel()
         self.errors.setObjectName("Error")
@@ -126,9 +179,14 @@ class SourceDialog(QDialog):
         self.buttons.rejected.connect(self.reject)
         root.addWidget(self.buttons)
 
-        for w in (self.name, self.host, self.bind_host, self.serial_port, self.target_well,
-                  self.target_wellbore, self.target_log):
+        for w in (self.name, self.host, self.bind_host, self.serial_port):
             w.textChanged.connect(self._validate)
+        self.add_dest_btn.clicked.connect(lambda: self._edit_destination(None))
+        self.edit_dest_btn.clicked.connect(lambda: self._edit_destination(self.destination_list.currentRow()))
+        self.destination_list.itemDoubleClicked.connect(
+            lambda _: self._edit_destination(self.destination_list.currentRow()))
+        self.remove_dest_btn.clicked.connect(self._remove_destination)
+        self.destination_list.currentRowChanged.connect(lambda _: self._update_dest_buttons())
         for w in (self.kind, self.profile, self.baudrate, self.framing):
             w.currentIndexChanged.connect(self._validate)
         self.port.valueChanged.connect(self._validate)
@@ -144,9 +202,8 @@ class SourceDialog(QDialog):
             port=self.port.value(), bind_host=self.bind_host.text().strip() or "0.0.0.0",
             serial_port=self.serial_port.text().strip(), baudrate=int(self.baudrate.currentText()),
             bytesize=int(fr[0]), parity=fr[1], stopbits=int(fr[2]),
-            profile_name=self.profile.currentData() or "", target_well=self.target_well.text().strip(),
-            target_wellbore=self.target_wellbore.text().strip(), target_log=self.target_log.text().strip(),
-            target_log_name=self.target_log_name.text().strip())
+            profile_name=self.profile.currentData() or "",
+            destinations=list(self._destinations) if self.profile.currentData() else [])
 
     def _validate(self) -> None:
         kind = _KINDS[self.kind.currentIndex()]
@@ -157,17 +214,88 @@ class SourceDialog(QDialog):
         self.conn_form.setRowVisible(self.host, kind == TransportKind.TCP_CLIENT)
         self.conn_form.setRowVisible(self.bind_host, kind in (TransportKind.TCP_SERVER, TransportKind.UDP))
         sending = bool(self.profile.currentData())
-        for w in (self.target_well, self.target_wellbore, self.target_log, self.target_log_name):
-            self.dest_form.setRowVisible(w, sending)
+        self.destinations_box.setVisible(sending)
+        self._update_dest_buttons()
         cfg = self.config()
         errors = cfg.errors()
         if cfg.name in self._existing:
             errors.append(f"Ya existe una fuente llamada «{cfg.name}».")
-        if sending and not (cfg.target_well and cfg.target_wellbore and cfg.target_log):
-            errors.append("Para enviar, indica pozo, wellbore y log destino (o elige «solo monitorear»).")
+        if sending and not cfg.destinations:
+            errors.append("Para enviar, agrega al menos un destino (o elige «solo monitorear»).")
+        profile = self._profile_lookup(cfg.profile_name) if sending else None
+        for dest in cfg.destinations:
+            errors += [f"Destino «{dest.name}»: {e}" for e in dest.errors(profile)]
+        if len(cfg.destinations) > 1 and not self.gate.allows(Module.MULTI_SERVER):
+            errors.append(f"Enviar a varios servidores: {requirement_hint(Module.MULTI_SERVER)}")
         self.errors.setText("\n".join(f"• {e}" for e in errors))
         self.errors.setVisible(bool(errors))
         self.save_button().setEnabled(not errors)
+
+
+    # ---- destinos -------------------------------------------------------------
+
+    def add_destination(self, dest: Destination) -> None:
+        self._destinations.append(dest)
+        self._refresh_destinations()
+
+    def _refresh_destinations(self) -> None:
+        keep = self.destination_list.currentRow()
+        self.destination_list.clear()
+        for d in self._destinations:
+            extras = []
+            if d.channels:
+                extras.append(f"{len(d.channels)} canales")
+            if d.depth_offset:
+                extras.append(f"desplazamiento {d.depth_offset:+g}")
+            if not d.enabled:
+                extras.append("pausado")
+            tail = f" · {', '.join(extras)}" if extras else ""
+            item = QListWidgetItem(f"{d.name} → log {d.log}\n   {d.server_label()}{tail}")
+            item.setToolTip(f"Pozo {d.well} · wellbore {d.wellbore} · log {d.log}")
+            self.destination_list.addItem(item)
+        if self._destinations:
+            self.destination_list.setCurrentRow(min(max(keep, 0), len(self._destinations) - 1))
+        if hasattr(self, "buttons"):
+            self._validate()
+
+    def _update_dest_buttons(self) -> None:
+        has = self.destination_list.currentRow() >= 0
+        self.edit_dest_btn.setEnabled(has)
+        self.remove_dest_btn.setEnabled(has)
+        more_ok = not self._destinations or self.gate.allows(Module.MULTI_SERVER)
+        self.add_dest_btn.setEnabled(more_ok)
+        self.add_dest_btn.setToolTip("" if more_ok else
+                                     f"Enviar a varios servidores: {requirement_hint(Module.MULTI_SERVER)}")
+
+    def _edit_destination(self, row: Optional[int]) -> None:
+        current = self._destinations[row] if row is not None and row >= 0 else None
+        if row is not None and current is None:
+            return
+        names = [d.name for d in self._destinations]
+        dlg = DestinationDialog(self, self._profile_lookup(self.profile.currentData() or ""), current, names,
+                                has_password=bool(current) and self._known_password(current), tester=None)
+        if self._tester is not None:
+            dlg._tester = lambda dest, pwd: self._tester(dest, pwd, dlg.show_test_result)
+            dlg.test_btn.show()
+        if not dlg.exec():
+            return
+        dest = dlg.destination()
+        if dlg.password_text() is not None:
+            self.pending_passwords[dest.secret_key] = (dest, dlg.password_text(), dlg.remember.isChecked())
+        if current is None:
+            self._destinations.append(dest)
+        else:
+            self._destinations[row] = dest
+        self._refresh_destinations()
+
+    def _known_password(self, dest: Destination) -> bool:
+        return dest.secret_key in self.pending_passwords or self._has_password(dest)
+
+    def _remove_destination(self) -> None:
+        row = self.destination_list.currentRow()
+        if row >= 0:
+            del self._destinations[row]
+            self._refresh_destinations()
 
 
 class SourcesPanel(QWidget):
@@ -252,6 +380,32 @@ class SourcesPanel(QWidget):
         self.message.hide()
         rv.addWidget(self.message)
 
+        dhead = QHBoxLayout()
+        self.dest_title = QLabel("Destinos")
+        self.dest_title.setObjectName("SectionTitle")
+        dhead.addWidget(self.dest_title)
+        dhead.addStretch(1)
+        self.retry_btn = QPushButton("Reintentar")
+        self.retry_btn.setToolTip("Reanuda el destino seleccionado después de corregir el problema.")
+        self.password_btn = QPushButton("Contraseña…")
+        self.password_btn.setToolTip("Escribe la contraseña del servidor del destino seleccionado.")
+        dhead.addWidget(self.retry_btn)
+        dhead.addWidget(self.password_btn)
+        rv.addLayout(dhead)
+        self.dest_table = QTableWidget(0, len(_DEST_COLUMNS))
+        self.dest_table.setHorizontalHeaderLabels(_DEST_COLUMNS)
+        self.dest_table.verticalHeader().hide()
+        self.dest_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.dest_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.dest_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        dh = self.dest_table.horizontalHeader()
+        dh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        dh.setSectionResizeMode(len(_DEST_COLUMNS) - 1, QHeaderView.ResizeMode.Stretch)
+        self.dest_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)  # letra grande: se desplaza, no se oculta
+        self.dest_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.dest_table.setMaximumHeight(150)
+        rv.addWidget(self.dest_table)
+
         tabs = QTabWidget()
         self.frame_table = QTableWidget(0, 3)
         self.frame_table.setHorizontalHeaderLabels(["Código", "Mnemónico", "Valor"])
@@ -301,6 +455,9 @@ class SourcesPanel(QWidget):
         self.stop_btn.clicked.connect(self._stop)
         self.pause_btn.clicked.connect(self._toggle_pause)
         self.clear_btn.clicked.connect(self.console.clear)
+        self.retry_btn.clicked.connect(self._retry_destination)
+        self.password_btn.clicked.connect(self._ask_password)
+        self.dest_table.itemSelectionChanged.connect(self._update_dest_actions)
 
     # ---- lista -------------------------------------------------------------
 
@@ -329,13 +486,14 @@ class SourcesPanel(QWidget):
             if item.data(Qt.ItemDataRole.UserRole) == name:
                 cfg = self.c.source(name)
                 state = "● " if self.c.is_running(name) else "○ "
-                mode = f" → {cfg.target_log}" if cfg and cfg.profile_name and cfg.target_log else " (monitoreo)"
+                logs = [d.log for d in cfg.destinations] if cfg and cfg.profile_name else []
+                mode = (f" → {logs[0]}" + (f" +{len(logs) - 1}" if len(logs) > 1 else "")) if logs else " (monitoreo)"
                 item.setText(f"{state}{name}\n   {TRANSPORT_LABELS[cfg.kind] if cfg else ''}{mode}")
                 if cfg:
-                    item.setToolTip(f"{name}\n{TRANSPORT_LABELS[cfg.kind]}"
-                                    + (f"\nPerfil {cfg.profile_name} → log {cfg.target_log} "
-                                       f"(pozo {cfg.target_well}, wellbore {cfg.target_wellbore})"
-                                       if cfg.profile_name else "\nSolo monitoreo"))
+                    lines = [f"Perfil {cfg.profile_name}"] + [
+                        f"→ {d.name}: log {d.log} (pozo {d.well}, wellbore {d.wellbore}) · {d.server_label()}"
+                        for d in cfg.destinations] if cfg.profile_name else ["Solo monitoreo"]
+                    item.setToolTip("\n".join([name, TRANSPORT_LABELS[cfg.kind], *lines]))
 
     def _selected_changed(self) -> None:
         name = self._selected()
@@ -350,18 +508,21 @@ class SourcesPanel(QWidget):
         self._set_badge(self._states.get(name, "stopped") if self.c.is_running(name) else "stopped")
         if not self.c.is_running(name):
             self.send_status.setText(self._idle_text(name))
+            self._show_destinations(None)
         self._update_buttons()
 
     def _idle_text(self, name: str) -> str:
         cfg = self.c.source(name)
         if not cfg:
             return ""
-        if not cfg.profile_name:
-            return "Solo monitoreo: no tiene perfil de mapeo."
-        if not self.c.wmls.is_connected:
-            return f"Enviará al log {cfg.target_log} cuando haya conexión en el panel Servidor WMLS; " \
+        if not cfg.profile_name or not cfg.destinations:
+            return "Solo monitoreo: no tiene perfil de mapeo ni destinos."
+        n = len(cfg.destinations)
+        what = f"{n} destinos" if n > 1 else f"el log {cfg.destinations[0].log}"
+        if all(d.use_panel_connection for d in cfg.destinations) and not self.c.wmls.is_connected:
+            return f"Enviará a {what} cuando haya conexión en el panel Servidor WMLS; " \
                    "si la inicias ahora, solo monitorea."
-        return f"Lista para enviar al log {cfg.target_log} con el perfil {cfg.profile_name}."
+        return f"Lista para enviar a {what} con el perfil {cfg.profile_name}."
 
     def _update_buttons(self) -> None:
         name = self._selected()
@@ -382,8 +543,13 @@ class SourcesPanel(QWidget):
 
     def _dialog(self, cfg: Optional[SourceConfig] = None) -> Optional[SourceConfig]:
         dlg = SourceDialog(self, [p.name for p in self.c.profiles], cfg, [s.name for s in self.c.sources],
-                           gate=self.c.gate)
-        return dlg.config() if dlg.exec() else None
+                           gate=self.c.gate, profile_lookup=self.c.profile,
+                           has_password=lambda d: bool(self.c.password_for(d)), tester=self.c.test_destination)
+        if not dlg.exec():
+            return None
+        for dest, pwd, remember in dlg.pending_passwords.values():
+            self.c.set_password(dest, pwd, remember)
+        return dlg.config()
 
     def _new(self) -> None:
         cfg = self._dialog()
@@ -471,11 +637,93 @@ class SourcesPanel(QWidget):
             if state == "error":
                 self._on_error(name, detail)
 
+    # ---- destinos en ejecución ---------------------------------------------------
+
+    def _show_destinations(self, live: Optional[List[dict]]) -> None:
+        """live: estados del controlador; None muestra los destinos configurados (fuente detenida)."""
+        cfg = self.c.source(self._selected())
+        rows = live if live is not None else [
+            {"name": d.name, "server": d.server_label(), "log": d.log, "state": "stopped" if d.enabled else "paused",
+             "message": "", "sent_rows": None, "pending": None, "errors": None, "latency_ms": None, "last_index": ""}
+            for d in (cfg.destinations if cfg and cfg.profile_name else [])]
+        keep = self.dest_table.currentRow()
+        self.dest_table.setRowCount(len(rows))
+        for r, d in enumerate(rows):
+            text, color = _DEST_STATE.get(d["state"], (d["state"], ""))
+            if d["state"] == "ready" and d["pending"]:
+                text = "Enviando"
+            dash = lambda v: "—" if v is None else str(v)  # noqa: E731
+            cells = [d["name"], text, dash(d["sent_rows"]), dash(d["pending"]), dash(d["errors"]),
+                     "—" if d["latency_ms"] is None else f"{d['latency_ms']} ms", d["last_index"] or "—",
+                     d["log"], d["server"]]
+            for c, v in enumerate(cells):
+                item = QTableWidgetItem(v)
+                if c == len(cells) - 1:
+                    item.setToolTip(v)
+                if c == 1:
+                    item.setToolTip(d["message"] or v)
+                    item.setData(Qt.ItemDataRole.UserRole, d["state"])
+                    if color:
+                        item.setForeground(QColor(getattr(self._palette(), color)))
+                self.dest_table.setItem(r, c, item)
+        self.dest_title.setText(f"Destinos ({len(rows)})" if rows else "Destinos")
+        self.dest_table.setVisible(bool(rows))
+        if 0 <= keep < len(rows):
+            self.dest_table.selectRow(keep)
+        self._update_dest_actions()
+
+    @staticmethod
+    def _palette():
+        from PySide6.QtWidgets import QApplication
+
+        from ui.styles.tokens import palette_named
+        return palette_named(QApplication.instance().property("theme_name") or "dark")
+
+    def _current_destination(self) -> Optional[Destination]:
+        cfg = self.c.source(self._selected())
+        row = self.dest_table.currentRow()
+        if not cfg or row < 0 or row >= len(cfg.destinations):
+            return None
+        return cfg.destinations[row]
+
+    def _update_dest_actions(self) -> None:
+        dest = self._current_destination()
+        item = self.dest_table.item(self.dest_table.currentRow(), 1) if dest else None
+        state = item.data(Qt.ItemDataRole.UserRole) if item else ""
+        running = self.c.is_running(self._selected())
+        self.retry_btn.setEnabled(running and state in ("auth", "data_error", "waiting"))
+        self.password_btn.setEnabled(dest is not None and not dest.use_panel_connection)
+
+    def _retry_destination(self) -> None:
+        dest = self._current_destination()
+        if dest:
+            self.c.retry_destination(self._selected(), dest.name)
+
+    def _ask_password(self) -> None:
+        dest = self._current_destination()
+        if dest is None:
+            return
+        dlg = PasswordDialog(self, dest)
+        if dlg.exec():
+            self.c.set_password(dest, dlg.password.text(), dlg.remember.isChecked())
+            if self.c.is_running(self._selected()):
+                self.c.retry_destination(self._selected(), dest.name)
+
     def _on_send_state(self, name: str, s: dict) -> None:
         if name != self._selected():
             return
+        self._show_destinations(s.get("destinations") or None)
         if s["mode"] == "monitor":
             self.send_status.setText(f"Solo monitoreo · {s['frames']} tramas recibidas.")
+            return
+        dests = s.get("destinations") or []
+        if len(dests) > 1:
+            total = sum(d["sent_rows"] for d in dests)
+            stuck = [d["name"] for d in dests if d["state"] in ("auth", "data_error", "waiting")]
+            frames = "1 trama recibida" if s["frames"] == 1 else f"{s['frames']} tramas recibidas"
+            text = f"{frames} · {len(dests)} destinos · {total} filas enviadas en total"
+            self.send_status.setText(text + (f" · revisar: {', '.join(stuck)}." if stuck else "."))
+            self.message.hide()
             return
         parts = [f"{s['sent_rows']} filas enviadas a {s['log']}", f"{s['pending'] + s['queued']} en cola"]
         if s["out_of_order"]:

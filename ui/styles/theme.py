@@ -66,6 +66,7 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
     QPushButton#Danger:disabled {{ color: {p.text_disabled}; }}
     QLabel#Error {{ color: {p.danger_text}; }}
     QLabel#Warning {{ color: {p.warning_text}; }}
+    QLabel#Success {{ color: {p.success_text}; }}
     QTreeWidget::item {{ padding: 3px 2px; }}
     QTreeWidget::item:selected, QTableWidget::item:selected {{ background: {p.accent_primary}; color: {p.on_accent}; }}
     QHeaderView::section {{ background: {p.bg_elevated}; color: {p.text_secondary}; border: none; padding: 4px 6px; }}
