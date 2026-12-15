@@ -76,6 +76,9 @@ class ServerConfig:
     def label(self) -> str:
         return f"{self.name} · {self.user} @ {urlparse(self.url).hostname or self.url}"
 
+    def server_label(self) -> str:  # misma interfaz que Destination (diálogo de contraseña)
+        return f"{self.user} @ {urlparse(self.url).hostname or self.url}"
+
     def errors(self) -> List[str]:
         errors = []
         if not self.name.strip():

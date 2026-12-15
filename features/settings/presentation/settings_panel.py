@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from features.settings.presentation.servers_group import ServersGroup
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from shared.app_metadata import APP_NAME, APP_VERSION
 from shared.config_store import Settings
@@ -96,6 +97,9 @@ class SettingsPanel(QWidget):
                                       "sospechosas. En pies se aplica el equivalente por 100 ft.")
         self._row(tf, "Umbral de dogleg sospechoso", self.dls_threshold)
         root.addWidget(traj)
+
+        self.servers = ServersGroup(self.c)
+        root.addWidget(self.servers)
 
         queue = QGroupBox("Cola de transmisión")
         qf = QFormLayout(queue)
