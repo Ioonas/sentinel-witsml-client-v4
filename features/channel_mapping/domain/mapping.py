@@ -10,10 +10,14 @@ límites del servidor.
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from collections import Counter
 from typing import Dict, List, Optional, Sequence
 
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES
 from features.witsml_transmission.domain import units
+from shared.licensing import AllowAllGate, LicenseGate, Module
+
+_ALLOW_ALL = AllowAllGate()
 
 FORBIDDEN_MNEMONIC_CHARS = set("'\"<>/\\&, ")
 
@@ -67,7 +71,8 @@ class MappingProfile:
     def _uses_index_code(self) -> bool:
         return not self.is_time or self.time_source != TimeSource.CLOCK
 
-    def errors(self) -> List[str]:
+    def errors(self, gate: LicenseGate = _ALLOW_ALL) -> List[str]:
+        shared_ok = gate.allows(Module.ADVANCED_ROUTING)
         errors: List[str] = []
         if not self.name.strip():
             errors.append("El perfil necesita un nombre.")
@@ -91,18 +96,28 @@ class MappingProfile:
             if not _is_code(c.code):
                 errors.append(f"Canal {c.mnemonic}: el código «{c.code}» debe tener 4 dígitos.")
             elif c.code in seen_codes:
-                what = "es el del índice" if c.code == self.index_code else "está repetido"
-                errors.append(f"Canal {c.mnemonic}: el código {c.code} {what}.")
+                is_index = self._uses_index_code() and c.code == self.index_code
+                if is_index or not shared_ok:
+                    what = "es el del índice" if is_index else "está repetido"
+                    errors.append(f"Canal {c.mnemonic}: el código {c.code} {what}.")
             seen_codes.add(c.code)
             if c.mnemonic.upper() in seen_mnemonics:
                 errors.append(f"Canal {c.code}: el mnemónico «{c.mnemonic}» está repetido.")
             seen_mnemonics.add(c.mnemonic.upper())
         return errors
 
-    def warnings(self) -> List[str]:
+    def warnings(self, gate: LicenseGate = _ALLOW_ALL) -> List[str]:
         """Store API §8.2: el diccionario solo se recomienda para la unidad de curva."""
-        return [f"Canal {c.mnemonic}: la unidad «{c.unit}» no está en el diccionario WITSML; se enviará tal cual."
-                for c in self.active() if c.unit and not units.is_valid(c.unit)]
+        out = [f"Canal {c.mnemonic}: la unidad «{c.unit}» no está en el diccionario WITSML; se enviará tal cual."
+               for c in self.active() if c.unit and not units.is_valid(c.unit)]
+        if gate.allows(Module.ADVANCED_ROUTING):
+            index = self.index_code if self._uses_index_code() else None
+            counts = Counter(c.code for c in self.active() if c.code != index)
+            for code, n in sorted(counts.items()):
+                if n > 1:
+                    names = ", ".join(c.mnemonic for c in self.active() if c.code == code)
+                    out.append(f"El sensor {code} alimenta varias curvas ({names}); confirma que es intencional.")
+        return out
 
 
 def _is_code(code: str) -> bool:

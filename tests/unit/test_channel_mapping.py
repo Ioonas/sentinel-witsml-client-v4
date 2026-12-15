@@ -40,7 +40,6 @@ def test_valid_profile_has_no_errors():
     (dict(channels=[ChannelMapping("0113", "DMEA", "m/h")]), "repetido"),
     (dict(channels=[ChannelMapping("0113", "RO PA", "m/h")]), "caracteres"),
     (dict(channels=[ChannelMapping("0110", "X", "m")]), "índice"),
-    (dict(channels=[ChannelMapping("0113", "A", "m/h"), ChannelMapping("0113", "B", "m/h")]), "código 0113"),
     (dict(channels=[]), "al menos un canal"),
 ])
 def test_profile_errors(change, needle):
