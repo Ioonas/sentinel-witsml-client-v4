@@ -1,0 +1,58 @@
+import pytest
+
+pytest.importorskip("PySide6")
+from features.transmission.presentation.destination_editor import DestinationEditor  # noqa: E402
+from features.wits0_ingestion.domain.destinations import Destination  # noqa: E402
+from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind  # noqa: E402
+from tests.ui.test_transmission_ctrl import RT, world  # noqa: E402,F401
+from tests.ui.test_wits0_panels import app  # noqa: E402,F401
+
+
+def source(world, **kw):
+    c = world["ctrl"]
+    c.save_source(SourceConfig("Equipo", TransportKind.UDP, profile_name="Depth_RN", **kw))
+    return c.source("Equipo")
+
+
+def test_catalog_server_fills_url_and_user(world):
+    ed = DestinationEditor(None, world["ctrl"], source(world))
+    ed.name.setText("Respaldo")
+    ed.server_combo.setCurrentIndex(ed.server_combo.findData("rt"))
+    ed.set_location("W", "B", "L9", "Tiempo real", "Pozo uno", "Agujero")
+    d = ed.destination()
+    assert (d.use_panel_connection, d.server, d.url, d.user) == (False, "rt", RT.url, RT.user)
+    assert (d.well, d.wellbore, d.log, d.log_name) == ("W", "B", "L9", "Tiempo real")
+    assert "Pozo uno › Agujero › Tiempo real" in ed.location.text()
+    assert ed.save_btn.isEnabled() and "guardada" in ed.password_state.text()
+
+
+def test_panel_connection_is_the_default(world):
+    ed = DestinationEditor(None, world["ctrl"], source(world))
+    assert ed.server_combo.currentData() == "" and ed.destination().use_panel_connection
+
+
+def test_channels_inherit_or_own(world):
+    c = world["ctrl"]
+    src = source(world)
+    first = c.profile("Depth_RN").active()[0].mnemonic
+    ed = DestinationEditor(None, c, src, Destination("R", well="W", wellbore="B", log="L"))
+    assert ed.inherit_channels.isChecked() and ed.destination().channels == []
+    ed.own_channels.setChecked(True)
+    ed.check_only([first])
+    assert ed.destination().channels == [first]
+
+
+def test_missing_location_and_duplicate_name_block_saving(world):
+    src = source(world, destinations=[Destination("Principal", well="W", wellbore="B", log="L")])
+    ed = DestinationEditor(None, world["ctrl"], src)
+    ed.name.setText("Principal")
+    assert not ed.save_btn.isEnabled()
+    assert "Ya hay un destino" in ed.errors.text() and "pozo" in ed.errors.text()
+
+
+def test_editing_keeps_values(world):
+    d = Destination("R", use_panel_connection=False, url=RT.url, user=RT.user, server="rt", well="W", wellbore="B",
+                    log="L", log_name="RT", depth_offset=2.5, enabled=False)
+    src = source(world, destinations=[d])
+    ed = DestinationEditor(None, world["ctrl"], src, d)
+    assert ed.destination() == d and ed.save_btn.isEnabled()
