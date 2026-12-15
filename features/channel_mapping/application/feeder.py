@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict
 
-from features.channel_mapping.domain.mapping import MappingProfile, RowBatcher, build_row
+from features.channel_mapping.domain.mapping import MappingProfile, RowBatcher, _fmt, build_row
 from features.witsml_transmission.application.errors import WmlsError
 from features.witsml_transmission.application.growing_service import GrowingService
 from features.witsml_transmission.domain import objects as o
@@ -19,6 +19,9 @@ from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.domain.models import ObjectType
 from features.witsml_transmission.domain.readers import log_curves, log_range, object_ids
 from features.witsml_transmission.ports.wmls_port import WmlsPort
+
+
+MAX_PENDING_ROWS = 500_000  # por destino; al rebasarlo se descartan las filas más antiguas
 
 
 @dataclass(frozen=True)
@@ -40,12 +43,14 @@ class FeederStats:
     without_index: int = 0
     last_error: str = ""
     last_index: str = ""
+    dropped: int = 0  # filas descartadas por rebasar la cola máxima
 
 
 class LogFeeder:
     def __init__(self, port: WmlsPort, profile: MappingProfile, target: FeederTarget,
-                 limits: DataObjectCap) -> None:
+                 limits: DataObjectCap, *, index_offset: float = 0.0, max_pending: int = MAX_PENDING_ROWS) -> None:
         self._port = port
+        self.index_offset, self.max_pending = index_offset, max_pending
         self._growing = GrowingService(port)
         self.profile, self.target, self.limits = profile, target, limits
         self.stats = FeederStats()
@@ -76,8 +81,7 @@ class LogFeeder:
                             index_type=o.TIME_INDEX if p.is_time else o.DEPTH_INDEX,
                             name_well=t.name_well, name_wellbore=t.name_wellbore)
             self._growing.create(ObjectType.LOG, t.well_uid, t.wellbore_uid, xml, t.log_uid)
-            self._batcher = RowBatcher(p.is_time)
-            return "created"
+            return "created"  # se conservan las filas que llegaron mientras se preparaba
         r = self._port.get_from_store(ObjectType.LOG, o.query_xml(ObjectType.LOG, t.well_uid, t.wellbore_uid, t.log_uid),
                                       "returnElements=header-only")
         if not r.result.ok:
@@ -87,7 +91,9 @@ class LogFeeder:
         if missing:
             raise ValueError(f"El log {t.log_uid} no tiene las curvas {', '.join(missing)} del perfil. "
                              "Usa otro log o ajusta el perfil.")
-        self._batcher = RowBatcher(p.is_time, last_index=log_range(r.xml_out).end)
+        end = log_range(r.xml_out).end
+        if end:
+            self._batcher.resume_after(end)
         return "existing"
 
     def on_frame(self, frame: Dict[str, str], now_utc: datetime) -> None:
@@ -96,24 +102,39 @@ class LogFeeder:
         if row is None:
             self.stats.without_index += 1
             return
+        if self.index_offset and not self.profile.is_time:
+            row[0] = _fmt(float(row[0]) + self.index_offset)
         if not self._batcher.add(row):
             self.stats.out_of_order += 1
+        elif self._batcher.pending > self.max_pending:
+            self.stats.dropped += self._batcher.drop_oldest(self._batcher.pending - self.max_pending)
 
-    def flush(self) -> int:
-        """Envía un lote. Devuelve las filas enviadas (0 si no había o si falló)."""
+    def send_batch(self) -> int:
+        """Envía un lote; ante cualquier fallo el lote vuelve a la cola y se propaga el error."""
         p, t = self.profile, self.target
         batch = self._batcher.take(self.limits.max_data_nodes or 0, self.limits.max_data_points or 0,
                                    len(p.mnemonics()))
         if not batch:
             return 0
         xml = o.log_append_xml(t.well_uid, t.wellbore_uid, t.log_uid, p.mnemonics(), p.units(), batch)
-        r = self._port.update_in_store(ObjectType.LOG, xml)
+        try:
+            r = self._port.update_in_store(ObjectType.LOG, xml)
+        except Exception:
+            self._batcher.requeue(batch)  # red caída o timeout: nada se pierde
+            raise
         if not r.result.ok:
             self._batcher.requeue(batch)
-            self.stats.last_error = str(WmlsError("WMLS_UpdateInStore(log)", r.result.code, r.result.supp_msg))
-            return 0
+            raise WmlsError("WMLS_UpdateInStore(log)", r.result.code, r.result.supp_msg)
         self.stats.sent_rows += len(batch)
         self.stats.batches += 1
         self.stats.last_error = ""
         self.stats.last_index = batch[-1][0]
         return len(batch)
+
+    def flush(self) -> int:
+        """Como send_batch, pero un rechazo WMLS queda en stats.last_error y devuelve 0."""
+        try:
+            return self.send_batch()
+        except WmlsError as exc:
+            self.stats.last_error = str(exc)
+            return 0

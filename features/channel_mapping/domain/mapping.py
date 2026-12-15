@@ -230,6 +230,21 @@ class RowBatcher:
         """Devuelve al frente un lote que no se pudo enviar."""
         self._rows = [*batch, *self._rows]
 
+    def drop_oldest(self, n: int) -> int:
+        dropped = min(n, len(self._rows))
+        del self._rows[:dropped]
+        return dropped
+
+    def resume_after(self, last_index: str) -> int:
+        """El log ya tiene datos hasta last_index: descarta lo que no lo supera. Devuelve cuántas."""
+        last = self._key(last_index)
+        before = len(self._rows)
+        self._rows = [r for r in self._rows if self._key(r[0]) > last]
+        if not self._rows:
+            self._last = last if self._last is None or last > self._last else self._last
+        self.rejected += before - len(self._rows)
+        return before - len(self._rows)
+
 
 def profile_from_service(service: str, index_code: str) -> MappingProfile:
     """Perfil a partir de una plantilla de servicio; el código índice define la curva índice."""

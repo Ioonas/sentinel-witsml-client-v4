@@ -86,3 +86,73 @@ def test_existing_log_must_have_profile_curves(port):
     with pytest.raises(ValueError) as exc:
         LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000)).prepare()
     assert "ROPA" in str(exc.value)
+
+
+def test_network_failure_mid_send_keeps_the_batch(port):
+    feeder = LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000))
+    feeder.prepare()
+    feeder.on_frame({"0110": "100", "0113": "1"}, NOW)
+
+    def down(*a, **k):
+        raise ConnectionError("red caída")
+    original, port.update_in_store = port.update_in_store, down
+    with pytest.raises(ConnectionError):
+        feeder.send_batch()
+    assert feeder.pending == 1
+    port.update_in_store = original
+    assert feeder.send_batch() == 1
+
+
+def test_send_batch_raises_wmls_errors_and_keeps_rows(port):
+    from features.witsml_transmission.application.errors import WmlsError
+    feeder = LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000))
+    feeder.prepare()
+    feeder.on_frame({"0110": "100", "0113": "1"}, NOW)
+    port.fail_next["update"] = WmlsResult(-1056, "fuera de orden")
+    with pytest.raises(WmlsError):
+        feeder.send_batch()
+    assert feeder.pending == 1
+
+
+def capture(port):
+    sent, original = [], port.update_in_store
+    port.update_in_store = lambda t, x, o="": (sent.append(x), original(t, x, o))[1]
+    return sent
+
+
+def test_depth_offset_shifts_the_index(port):
+    sent = capture(port)
+    feeder = LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000), index_offset=10)
+    feeder.prepare()
+    feeder.on_frame({"0110": "100", "0113": "1"}, NOW)
+    feeder.send_batch()
+    assert "<data>110,1</data>" in sent[-1]
+
+
+def test_queue_cap_drops_oldest_and_counts(port):
+    sent = capture(port)
+    feeder = LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000), max_pending=3)
+    feeder.prepare()
+    for d in range(100, 105):
+        feeder.on_frame({"0110": str(d), "0113": "1"}, NOW)
+    assert feeder.pending == 3 and feeder.stats.dropped == 2
+    feeder.send_batch()
+    assert "<data>102,1</data>" in sent[-1] and "<data>101,1</data>" not in sent[-1]
+
+
+def test_frames_before_prepare_survive_an_existing_log(port):
+    port.objects[ObjectType.LOG]["L"] = ("W", "B")
+    header = WmlsResponse(WmlsResult(1), '<logs xmlns="http://www.witsml.org/schemas/1series" version="1.4.1.1">'
+                          '<log uid="L"><startIndex uom="m">1</startIndex><endIndex uom="m">100</endIndex>'
+                          '<logCurveInfo uid="DMEA"><mnemonic>DMEA</mnemonic><unit>m</unit></logCurveInfo>'
+                          '<logCurveInfo uid="ROPA"><mnemonic>ROPA</mnemonic><unit>m/h</unit></logCurveInfo>'
+                          '</log></logs>')
+    original = port.get_from_store
+    port.get_from_store = lambda t, q, o="": header if "header-only" in o else original(t, q, o)
+    feeder = LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000))
+    for d in ("99", "100", "101"):  # llegan antes de preparar (servidor lento)
+        feeder.on_frame({"0110": d, "0113": "1"}, NOW)
+    assert feeder.prepare() == "existing"
+    assert feeder.pending == 1
+    feeder.on_frame({"0110": "100.5", "0113": "1"}, NOW)  # sigue exigiendo avanzar
+    assert feeder.pending == 1
