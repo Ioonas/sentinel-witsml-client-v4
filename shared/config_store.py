@@ -22,6 +22,14 @@ class Settings:
     reconnect_s: int = 3            # espera antes de reconectar una fuente TCP
     theme: str = "dark"
     dls_warn_per_30m: float = 10.0  # umbral de dogleg sospechoso al revisar un survey (°/30 m)
+    # Cola de transmisión (docs/cola-de-transmision.md): crece según haga falta; alertas por volumen.
+    queue_dir: str = ""             # vacío: junto a config.json
+    queue_warn_pct: int = 50
+    queue_high_pct: int = 75
+    queue_critical_pct: int = 90
+    queue_reserve_gb: float = 2.0   # espacio libre que nunca usa la cola
+    audit_compress_days: int = 7    # la auditoría más vieja pasa a .gz mensuales
+    audit_include_archive: bool = False
 
     def errors(self) -> List[str]:
         errors = []
@@ -33,6 +41,12 @@ class Settings:
             errors.append("La espera para reconectar debe estar entre 1 y 300 segundos.")
         if not 1 <= self.dls_warn_per_30m <= 50:
             errors.append("El umbral de dogleg debe estar entre 1 y 50 °/30 m.")
+        if not 1 <= self.queue_warn_pct < self.queue_high_pct < self.queue_critical_pct <= 99:
+            errors.append("Los niveles de la cola deben ir de menor a mayor: aviso < alto < crítico ≤ 99 %.")
+        if not 0.1 <= self.queue_reserve_gb <= 100:
+            errors.append("La reserva de disco debe estar entre 0.1 y 100 GB.")
+        if not 1 <= self.audit_compress_days <= 365:
+            errors.append("Los días para comprimir la auditoría deben estar entre 1 y 365.")
         if self.theme not in THEMES:
             errors.append(f"El tema debe ser uno de: {', '.join(THEMES)}.")
         return errors
