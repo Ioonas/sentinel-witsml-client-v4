@@ -11,5 +11,5 @@
 | Tema | Oscuro | Oscuro o claro | De inmediato |
 
 - **El secreto de la cuenta nunca se guarda:** se pide en cada conexión. Lo verifican pruebas sobre `config.json`.
-- **Archivos:** `config.json` y `audit.jsonl` viven en la carpeta de datos de la aplicación (`%APPDATA%` en Windows). El panel muestra la ruta y un botón para abrirla.
+- **Archivos:** `config.json`, `audit.jsonl` y `audit-xml.jsonl` (XML de las operaciones que fallaron) viven en la carpeta de datos de la aplicación (`%APPDATA%` en Windows). El panel muestra la ruta y un botón para abrirla.
 - **Compatibilidad:** un `config.json` anterior sin la sección `settings` carga los valores por omisión.
