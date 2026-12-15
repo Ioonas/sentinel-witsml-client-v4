@@ -48,13 +48,29 @@ class FeederStats:
 
 class LogFeeder:
     def __init__(self, port: WmlsPort, profile: MappingProfile, target: FeederTarget,
-                 limits: DataObjectCap, *, index_offset: float = 0.0, max_pending: int = MAX_PENDING_ROWS) -> None:
+                 limits: DataObjectCap, *, index_offset: float = 0.0, max_pending: int = MAX_PENDING_ROWS,
+                 buffer=None) -> None:
         self._port = port
         self.index_offset, self.max_pending = index_offset, max_pending
         self._growing = GrowingService(port)
         self.profile, self.target, self.limits = profile, target, limits
         self.stats = FeederStats()
-        self._batcher = RowBatcher(profile.is_time)
+        self._batcher = buffer if buffer is not None else RowBatcher(profile.is_time)
+        if buffer is not None:  # cola en disco: crece según haga falta; las alertas cuidan el volumen
+            self.max_pending = 10 ** 12
+            buffer.header_fn = self._header
+
+    def _header(self):
+        from features.transmission_queue.adapters.sqlite_spool import SegmentHeader
+        t, p = self.target, self.profile
+        return SegmentHeader(t.well_uid, t.wellbore_uid, t.log_uid, tuple(p.mnemonics()), tuple(p.units()))
+
+    @property
+    def buffer(self):
+        return self._batcher
+
+    def commit(self) -> int:
+        return self._batcher.commit()
 
     @property
     def pending(self) -> int:
@@ -116,7 +132,11 @@ class LogFeeder:
                                    len(p.mnemonics()))
         if not batch:
             return 0
-        xml = o.log_append_xml(t.well_uid, t.wellbore_uid, t.log_uid, p.mnemonics(), p.units(), batch)
+        h = self._batcher.taken_header
+        if h is not None:  # lote de la cola en disco: va con las curvas y el log con que se guardó
+            xml = o.log_append_xml(h.well, h.wellbore, h.log, list(h.mnemonics), list(h.units), batch)
+        else:
+            xml = o.log_append_xml(t.well_uid, t.wellbore_uid, t.log_uid, p.mnemonics(), p.units(), batch)
         try:
             r = self._port.update_in_store(ObjectType.LOG, xml)
         except Exception:
@@ -125,6 +145,7 @@ class LogFeeder:
         if not r.result.ok:
             self._batcher.requeue(batch)
             raise WmlsError("WMLS_UpdateInStore(log)", r.result.code, r.result.supp_msg)
+        self._batcher.ack()
         self.stats.sent_rows += len(batch)
         self.stats.batches += 1
         self.stats.last_error = ""

@@ -197,6 +197,8 @@ class RowBatcher:
     descarta y se cuenta: el DataStore rechaza datos fuera de orden (-1056).
     """
 
+    taken_header = None  # la cola en disco (SpoolBuffer) informa aquí las curvas del lote tomado
+
     def __init__(self, time_index: bool, last_index: str = "") -> None:
         self._time = time_index
         self._rows: List[List[str]] = []
@@ -225,6 +227,12 @@ class RowBatcher:
         limit = min(max_nodes or len(self._rows), max(1, (max_points or 10**12) // max(1, width)))
         batch, self._rows = self._rows[:limit], self._rows[limit:]
         return batch
+
+    def ack(self) -> None:
+        """En memoria el lote ya salió al tomarlo; nada que confirmar."""
+
+    def commit(self) -> int:
+        return 0
 
     def requeue(self, batch: List[List[str]]) -> None:
         """Devuelve al frente un lote que no se pudo enviar."""

@@ -47,6 +47,29 @@ class DestinationSender:
                 return
             self.feeder.on_frame(frame, received)
 
+    def persist(self) -> int:
+        """Pasa a la cola en disco lo que llegó (también con el destino esperando o detenido)."""
+        self._drain()
+        return self.feeder.commit()
+
+    def _resume(self) -> None:
+        self.policy.reset()
+        self._next_try = 0.0
+        self.state = READY if self.destination.enabled else PAUSED
+        self.message = ""
+
+    def set_aside(self) -> int:
+        """Rechazo de datos: aparta el lote a cuarentena y sigue con lo demás."""
+        n = self.feeder.buffer.set_aside(self.message)
+        self._resume()
+        return n
+
+    def discard_next(self) -> int:
+        """Rechazo de datos: descarta el lote rechazado y sigue con lo demás."""
+        n = self.feeder.buffer.discard_next()
+        self._resume()
+        return n
+
     def due(self, now: Optional[float] = None) -> bool:
         now = self.clock() if now is None else now
         if not self.destination.enabled or self.state in (AUTH, DATA_ERROR, SENDING):
@@ -107,7 +130,14 @@ class DestinationSender:
 
     def snapshot(self) -> dict:
         s = self.feeder.stats
-        return {"name": self.destination.name, "server": self.destination.server_label(),
+        queue = {}
+        summary = getattr(self.feeder.buffer, "summary", None)
+        if summary is not None:
+            q = summary()
+            queue = {"queued_rows": q.rows + len(getattr(self.feeder.buffer, "_open", [])),
+                     "queued_bytes": q.bytes, "oldest": q.oldest, "quarantined": q.quarantined_rows,
+                     "refused": self.feeder.buffer.refused}
+        return {**queue, "name": self.destination.name, "server": self.destination.server_label(),
                 "log": self.destination.log, "state": self.state, "message": self.message,
                 "sent_rows": s.sent_rows, "batches": s.batches, "pending": self.feeder.pending + self._inbox.qsize(),
                 "errors": self.errors, "dropped": s.dropped, "latency_ms": self.latency_ms,

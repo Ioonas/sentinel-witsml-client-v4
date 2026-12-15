@@ -127,6 +127,42 @@ class SpoolStore:
                     break
         return out
 
+    def scan(self, dest_key: str) -> List[Segment]:
+        """Todos los segmentos pendientes del destino, en orden (para descartar lo ya enviado)."""
+        out: List[Segment] = []
+        while True:
+            last = out[-1].id if out else 0
+            with self._lock:
+                ids = [r[0] for r in self._db.execute(
+                    "select id from segments where dest_key=? and state=? and id>? order by id limit 200",
+                    (dest_key, PENDING, last))]
+            if not ids:
+                return out
+            out.extend(self._load(ids))
+
+    def _load(self, ids: Sequence[int]) -> List[Segment]:
+        marks = ",".join("?" * len(ids))
+        with self._lock:
+            rows = self._db.execute(
+                "select id, dest_key, well, wellbore, log, mnemonics, units, first_index, last_index, payload,"
+                f" attempts, state, last_error from segments where id in ({marks}) order by id", tuple(ids)).fetchall()
+        out = []
+        for (sid, key, well, wb, log, mn, un, first, last, blob, attempts, state, err) in rows:
+            try:
+                data = _unpack(blob)
+            except (OSError, EOFError, UnicodeDecodeError, csv.Error):
+                self.quarantine([sid], "segmento ilegible")
+                continue
+            out.append(Segment(sid, key, SegmentHeader(well, wb, log, tuple(mn.split(",")), tuple(un.split(","))),
+                               data, first, last, attempts, state, err))
+        return out
+
+    def last_index(self, dest_key: str) -> Optional[str]:
+        with self._lock:
+            row = self._db.execute("select last_index from segments where dest_key=? order by id desc limit 1",
+                                   (dest_key,)).fetchone()
+        return row[0] if row else None
+
     def _many(self, sql: str, ids: Sequence[int], *params) -> None:
         if not ids:
             return
