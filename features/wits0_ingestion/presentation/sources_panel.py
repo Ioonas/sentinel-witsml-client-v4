@@ -42,6 +42,7 @@ from features.wits0_ingestion.adapters.serial_tools import serial_ports
 from features.wits0_ingestion.domain.destinations import Destination
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.wits0_ingestion.presentation.destination_dialog import DestinationDialog
+from features.wits0_ingestion.presentation.sparkline import MAX_POINTS, SparklineDelegate, TrendHistory
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 
 _KINDS = list(TRANSPORT_LABELS)
@@ -545,11 +546,14 @@ class SourcesPanel(QWidget):
         rv.addWidget(self.dest_table)
 
         tabs = QTabWidget()
-        self.frame_table = QTableWidget(0, 3)
-        self.frame_table.setHorizontalHeaderLabels(["Código", "Mnemónico", "Valor"])
-        for col in (0, 1):
+        self.frame_table = QTableWidget(0, 4)
+        self.frame_table.setHorizontalHeaderLabels(["Código", "Mnemónico", "Valor", "Tendencia"])
+        for col in (0, 1, 2):
             self.frame_table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        self.frame_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.frame_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.frame_table.horizontalHeaderItem(3).setToolTip(f"Últimos {MAX_POINTS} valores de cada código.")
+        self.trend = TrendHistory()
+        self.frame_table.setItemDelegateForColumn(3, SparklineDelegate(self.frame_table))
         self.frame_table.verticalHeader().hide()
         self.frame_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         tabs.addTab(self.frame_table, "Última trama")
@@ -740,6 +744,7 @@ class SourcesPanel(QWidget):
             self.console.appendPlainText(text.replace("\r", "").rstrip("\n"))
 
     def _on_frame(self, name: str, frame: dict) -> None:
+        self.trend.add(name, frame)  # el historial se lleva para todas las fuentes
         if name != self._selected():
             return
         cfg = self.c.source(name)
@@ -758,6 +763,10 @@ class SourcesPanel(QWidget):
                 if not mapped and c == 1:
                     item.setForeground(self.palette().placeholderText())
                 self.frame_table.setItem(r, c, item)
+            trend = QTableWidgetItem()
+            trend.setData(Qt.ItemDataRole.UserRole, self.trend.values(name, code))
+            trend.setToolTip(self.trend.summary(name, code))
+            self.frame_table.setItem(r, 3, trend)
 
     def _show_clock(self, profile, frame: dict) -> None:
         check = clock_check(profile, frame, datetime.now(timezone.utc)) if profile else None

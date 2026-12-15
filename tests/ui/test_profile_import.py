@@ -63,3 +63,11 @@ def test_panel_imports_and_saves(env, tmp_path):
     assert "Equipo 12 · Perforación" in names and "Equipo 12 · Lodos" in names
     assert [s.name for s in saved.sources] == ["Equipo 12"]
     assert panel.profiles.count() == 3
+
+
+def test_problems_are_visible_without_hovering(env, tmp_path):
+    db = tmp_path / "sentinel_store.db"
+    make_legacy_db(db)
+    dlg = ImportDialog(None, plan_import(read_profiles(db), [], []))
+    texts = [dlg.profile_list.item(i).text() for i in range(dlg.profile_list.count())]
+    assert "1 canal ·" in texts[0] and "⚠" in texts[2] and "canal" in texts[2].split("⚠")[1]

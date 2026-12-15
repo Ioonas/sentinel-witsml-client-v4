@@ -24,11 +24,19 @@ class ImportDialog(QDialog):
         root.addWidget(title)
         root.addWidget(self._section("Perfiles de mapeo"))
         self.profile_list = QListWidget()
+        self.profile_list.setWordWrap(True)
+        self.profile_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         for planned in plan.profiles:
             item = QListWidgetItem()
             renamed = f" (antes «{planned.original_name}»)" if planned.name != planned.original_name else ""
-            status = "listo" if not planned.problems else f"⚠ {len(planned.problems)} por revisar"
-            item.setText(f"{planned.name}{renamed} · {len(planned.profile.channels)} canales · {status}")
+            n = len(planned.profile.channels)
+            text = f"{planned.name}{renamed} · {n} canal{'es' if n != 1 else ''} · "
+            if planned.problems:
+                more = f" (y {len(planned.problems) - 1} más)" if len(planned.problems) > 1 else ""
+                text += f"por revisar\n   ⚠ {planned.problems[0]}{more}"
+            else:
+                text += "listo"
+            item.setText(text)
             item.setToolTip("\n".join(planned.problems) or "Sin problemas.")
             item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
             item.setCheckState(Qt.CheckState.Checked)
@@ -37,6 +45,8 @@ class ImportDialog(QDialog):
         self.source_title = self._section("Fuentes WITS0 (sin destinos)")
         root.addWidget(self.source_title)
         self.source_list = QListWidget()
+        self.source_list.setWordWrap(True)
+        self.source_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         for s in plan.sources:
             item = QListWidgetItem(f"{s.name} · {TRANSPORT_LABELS[s.kind]} · perfil «{s.profile_name or '—'}»")
             item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
