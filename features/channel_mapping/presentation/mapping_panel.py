@@ -1,4 +1,5 @@
 """Panel "Mapeo de canales": perfiles que convierten códigos WITS0 en curvas de log."""
+from pathlib import Path
 from typing import List, Optional
 
 from PySide6.QtCore import Qt
@@ -13,7 +14,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QMenu,
     QMessageBox,
+    QFileDialog,
     QPushButton,
     QSplitter,
     QTableWidget,
@@ -24,6 +27,9 @@ from PySide6.QtWidgets import (
 
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, profile_from_service
+from features.channel_mapping.adapters.profile_files import ProfileFileError, read_profiles, write_profiles
+from features.channel_mapping.domain.profile_io import plan_import
+from features.channel_mapping.presentation.import_dialog import ImportDialog
 from features.channel_mapping.presentation.mapping_wizard import MappingWizard
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.witsml_transmission.domain import units
@@ -131,9 +137,21 @@ class MappingPanel(QWidget):
         row1.addWidget(self.blank_btn, 1)
         row2.addWidget(self.duplicate_btn, 1)
         row2.addWidget(self.delete_btn, 1)
+        row3 = QHBoxLayout()
+        self.import_btn = QPushButton("Importar…")
+        self.import_btn.setToolTip("Perfiles .json de v4, archivos .json/.csv del cliente anterior o su base "
+                                   "sentinel_store.db (también trae sus conexiones como fuentes).")
+        self.export_btn = QPushButton("Exportar…")
+        export_menu = QMenu(self.export_btn)
+        self.export_one_action = export_menu.addAction("Este perfil…", lambda: self._export(only_current=True))
+        export_menu.addAction("Todos los perfiles…", lambda: self._export(only_current=False))
+        self.export_btn.setMenu(export_menu)
+        row3.addWidget(self.import_btn, 1)
+        row3.addWidget(self.export_btn, 1)
         lv.addLayout(row0)
         lv.addLayout(row1)
         lv.addLayout(row2)
+        lv.addLayout(row3)
         split.addWidget(left)
 
         right = QWidget()
@@ -226,6 +244,7 @@ class MappingPanel(QWidget):
 
         self.profiles.currentTextChanged.connect(self._on_list_changed)
         self.wizard_btn.clicked.connect(self._open_wizard)
+        self.import_btn.clicked.connect(self._import)
         self.from_template_btn.clicked.connect(self._from_template)
         self.blank_btn.clicked.connect(self._blank)
         self.duplicate_btn.clicked.connect(self._duplicate)
@@ -318,6 +337,51 @@ class MappingPanel(QWidget):
         profile = MappingProfile(self._unique(name), "depth", "0110", "DMEA", "m", [])
         self.c.put_profile(profile)
         self._reload_list(profile.name)
+
+    # ---- exportar e importar -------------------------------------------------------
+
+    def export_to(self, path, only_current: bool) -> int:
+        if only_current:
+            current = self._read_form() if self._current else None
+            profiles = [current] if current else []
+        else:
+            profiles = list(self.c.profiles)
+        write_profiles(path, profiles)
+        return len(profiles)
+
+    def _export(self, only_current: bool) -> None:
+        if only_current and not self._current:
+            QMessageBox.information(self, "Exportar", "Selecciona un perfil para exportarlo.")
+            return
+        default = (self._current if only_current else "perfiles de mapeo") or "perfiles"
+        safe = "".join(ch if ch.isalnum() or ch in " ._-" else "_" for ch in default)
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar perfiles", f"{safe}.json", "Perfiles (*.json)")
+        if path:
+            n = self.export_to(path, only_current)
+            QMessageBox.information(self, "Exportar", f"{n} perfil{'es' if n != 1 else ''} exportado"
+                                    f"{'s' if n != 1 else ''} a {Path(path).name}.")
+
+    def _import(self) -> None:
+        if not self.can_leave():
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Importar perfiles", "",
+            "Perfiles y cliente anterior (*.json *.csv *.db);;Base del cliente anterior (sentinel_store.db)")
+        if not path:
+            return
+        try:
+            result = read_profiles(path)
+        except ProfileFileError as exc:
+            QMessageBox.warning(self, "No se pudo importar", str(exc))
+            return
+        plan = plan_import(result, [p.name for p in self.c.profiles], [s.name for s in self.c.sources])
+        dlg = ImportDialog(self, plan, existing_profiles=[p.name for p in self.c.profiles])
+        if dlg.exec():
+            self.apply_import(*dlg.selection())
+
+    def apply_import(self, profiles, sources) -> None:
+        self.c.import_items(list(profiles), list(sources))
+        self._reload_list(profiles[0].name if profiles else "")
 
     def _open_wizard(self) -> None:
         current = self._read_form() if self._current else None  # incluye cambios sin guardar

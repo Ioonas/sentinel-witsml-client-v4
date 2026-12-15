@@ -165,6 +165,14 @@ class Wits0Controller(QObject):
         self.config.profiles = [p for p in self.config.profiles if p.name not in (key, profile.name)] + [profile]
         self.profiles_changed.emit()
 
+    def import_items(self, profiles: List[MappingProfile], sources: List[SourceConfig]) -> None:
+        """Agrega perfiles y fuentes ya renombrados (plan de importación) y guarda una sola vez."""
+        self.config.profiles = [*self.config.profiles, *profiles]
+        self.config.sources = [*self.config.sources, *sources]
+        self.store.save(self.config)
+        self.profiles_changed.emit()
+        self.sources_changed.emit()
+
     def save_profile_by_name(self, name: str) -> None:
         if self.profile(name) is None:
             raise ValueError(f"No existe el perfil {name}.")
