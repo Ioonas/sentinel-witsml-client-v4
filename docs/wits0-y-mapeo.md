@@ -24,6 +24,28 @@ Fuente WITS0 (TCP cliente, TCP servidor, UDP o serie) → ensamblador de tramas 
 
 Al escribir un código conocido en la tabla, el mnemónico, la unidad y la descripción se completan desde el catálogo.
 
+## Probar enlaces, puertos serie y métricas (fase 3)
+
+- **Probar enlace** (diálogo de fuente): escucha 5 s con los datos escritos, sin guardar la fuente ni enviar nada al servidor. Responde con uno de estos veredictos:
+
+  | Veredicto | Qué significa |
+  |---|---|
+  | Sin datos | No llegó nada: revisa la dirección, el puerto o el cable, y el firewall. |
+  | Llegan bytes, no tramas WITS0 | En puerto serie, casi siempre es la velocidad o el formato. |
+  | Tramas correctas | Muestra la cadencia, los códigos y el porcentaje de basura. |
+
+  No prueba un puerto que ya usa una fuente en marcha.
+- **Detectar puertos** lista los puertos serie con su descripción. Requiere pyserial; si falta, lo indica.
+- **Detectar velocidad** prueba estas combinaciones y se queda con la primera que produce tramas:
+
+  9600 8N1, 19200 8N1, 4800 8N1, 38400 8N1, 9600 7E1, 2400 8N1, 57600 8N1 y 115200 8N1.
+
+  El cliente anterior tenía el botón, pero siempre devolvía 9600 N.
+- **Métricas** por fuente, también en solo monitoreo: tramas, tramas por segundo y KB/s en una ventana de 10 s, y tiempo desde la última trama. Si la fuente calla más de 3 veces su cadencia habitual (mínimo 5 s), aparece un aviso.
+- **Consola:**
+  - «Exportar TXT…» guarda la consola con un encabezado (fuente, transporte, fecha UTC y local).
+  - «Inyectar trama de prueba» muestra una trama marcada «[prueba]» en la consola, la tabla y el asistente de mapeo. **Nunca se envía al servidor** ni cuenta en las métricas. El cliente anterior sí la enviaba a los logs.
+
 ## Varios destinos por fuente
 
 Una fuente puede enviar a varios logs y servidores a la vez (en el diálogo de fuente, «Destinos»). Cada destino tiene:

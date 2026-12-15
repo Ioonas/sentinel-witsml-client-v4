@@ -167,3 +167,36 @@ def test_dialog_grows_to_fit_its_content(app):
     assert dlg.height() >= dlg.minimumSizeHint().height()
     assert dlg.serial_box.height() >= dlg.serial_box.minimumSizeHint().height()
     dlg.close()
+
+
+def test_link_test_with_a_real_tcp_simulator(world):
+    """Transporte TCP real contra un simulador local: tramas en trozos pequeños durante la escucha."""
+    import socket
+    import threading
+    import time
+    from features.wits0_ingestion.adapters.transports import make_transport
+    w = world
+    w["ctrl"]._factory = lambda cfg: make_transport(cfg, reconnect_seconds=5)
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def serve():
+        conn, _ = srv.accept()
+        for i in range(6):
+            data = f"&&\r\n0110{1000 + i}\r\n0113{20 + i}\r\n!!\r\n".encode()
+            for k in range(0, len(data), 5):
+                conn.sendall(data[k:k + 5])
+            time.sleep(0.05)
+        time.sleep(0.5)
+        conn.close()
+        srv.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    results = []
+    w["ctrl"].test_link(SourceConfig("Sim", TransportKind.TCP_CLIENT, host="127.0.0.1", port=port),
+                        results.append, seconds=1.0)
+    wait_for(w, results)
+    assert results[0].verdict == "ok" and results[0].frames == 6 and results[0].codes == ["0110", "0113"]
