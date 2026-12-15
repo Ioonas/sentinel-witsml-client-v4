@@ -1,10 +1,12 @@
 """Panel "Configuración": preferencias de la aplicación."""
+import dataclasses
 from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QFileDialog,
     QAbstractSpinBox,
     QComboBox,
     QDoubleSpinBox,
@@ -95,6 +97,62 @@ class SettingsPanel(QWidget):
         self._row(tf, "Umbral de dogleg sospechoso", self.dls_threshold)
         root.addWidget(traj)
 
+        queue = QGroupBox("Cola de transmisión")
+        qf = QFormLayout(queue)
+        st = cfg.settings
+        self.queue_usage = QLabel("Se mide cada 10 s mientras la app está abierta.")
+        self.queue_usage.setObjectName("Muted")
+        self.queue_usage.setWordWrap(True)
+        self._row(qf, "Uso actual", self.queue_usage)
+        qdir_box = QWidget()
+        qdir = QHBoxLayout(qdir_box)
+        qdir.setContentsMargins(0, 0, 0, 0)
+        self.queue_dir = QLabel(st.queue_dir or str(self.data_dir))
+        self.queue_dir.setObjectName("Muted")
+        self.queue_dir.setToolTip("Puede ser otro disco. El cambio aplica al volver a abrir la app.")
+        self._queue_dir_value = st.queue_dir
+        change = QPushButton("Cambiar…")
+        change.clicked.connect(self._pick_queue_dir)
+        qdir.addWidget(self.queue_dir, 1)
+        qdir.addWidget(change)
+        self._row(qf, "Carpeta de la cola", qdir_box)
+
+        def pct(value: int) -> QSpinBox:
+            box = QSpinBox()
+            box.setRange(1, 99)
+            box.setSuffix(" %")
+            box.setValue(value)
+            return box
+        self.queue_warn, self.queue_high, self.queue_critical = (
+            pct(st.queue_warn_pct), pct(st.queue_high_pct), pct(st.queue_critical_pct))
+        levels_box = QWidget()
+        levels = QHBoxLayout(levels_box)
+        levels.setContentsMargins(0, 0, 0, 0)
+        for text, box in (("Aviso", self.queue_warn), ("Alto", self.queue_high), ("Crítico", self.queue_critical)):
+            levels.addWidget(QLabel(text))
+            levels.addWidget(box)
+        levels.addStretch(1)
+        levels_box.setToolTip("Porcentaje del espacio disponible que ocupa la cola (cola ÷ (cola + libre)). "
+                              "Cada cambio de nivel queda en Auditoría y se ve en la barra de estado.")
+        self._row(qf, "Niveles de alerta", levels_box)
+        self.queue_reserve = QDoubleSpinBox()
+        self.queue_reserve.setRange(0.1, 100.0)
+        self.queue_reserve.setDecimals(1)
+        self.queue_reserve.setSuffix(" GB libres")
+        self.queue_reserve.setValue(st.queue_reserve_gb)
+        self.queue_reserve.setToolTip("La cola nunca usa este espacio: al alcanzarlo deja de guardar filas nuevas, "
+                                      "conserva las más viejas y lo avisa en Auditoría.")
+        self._row(qf, "Reserva del disco", self.queue_reserve)
+        self.audit_days = QSpinBox()
+        self.audit_days.setRange(1, 365)
+        self.audit_days.setSuffix(" días")
+        self.audit_days.setValue(st.audit_compress_days)
+        self.audit_days.setToolTip("Las operaciones más viejas pasan a archivos .gz mensuales que no se borran.")
+        self._row(qf, "Comprimir la auditoría después de", self.audit_days)
+        root.addWidget(queue)
+        if hasattr(self.c, "volume"):
+            self.c.volume.connect(self._show_volume)
+
         look = QGroupBox("Apariencia")
         h = QFormLayout(look)
         self.theme = QComboBox()
@@ -136,20 +194,42 @@ class SettingsPanel(QWidget):
         root.addStretch(1)
 
         # Sin flechas: con la hoja de estilo se dibujan casi invisibles; teclado y rueda siguen funcionando.
-        for spin in (self.timeout, self.interval, self.reconnect, self.dls_threshold):
+        for spin in (self.timeout, self.interval, self.reconnect, self.dls_threshold, self.queue_warn,
+                     self.queue_high, self.queue_critical, self.queue_reserve, self.audit_days):
             spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         for w in (self.url, self.user):
             w.textChanged.connect(self._validate)
         self.dls_threshold.valueChanged.connect(self._validate)
-        for w in (self.timeout, self.interval, self.reconnect):
+        for w in (self.timeout, self.interval, self.reconnect, self.queue_warn, self.queue_high,
+                  self.queue_critical, self.queue_reserve, self.audit_days):
             w.valueChanged.connect(self._validate)
         self.theme.currentIndexChanged.connect(self._validate)
         self.save_btn.clicked.connect(self._save)
         self._validate()
 
     def _settings(self) -> Settings:
-        return Settings(self.timeout.value(), self.interval.value(), self.reconnect.value(), self.theme.currentData(),
-                        dls_warn_per_30m=self.dls_threshold.value())
+        return dataclasses.replace(
+            self.c.config.settings, request_timeout_s=self.timeout.value(), send_interval_ms=self.interval.value(),
+            reconnect_s=self.reconnect.value(), theme=self.theme.currentData(),
+            dls_warn_per_30m=self.dls_threshold.value(), queue_dir=self._queue_dir_value,
+            queue_warn_pct=self.queue_warn.value(), queue_high_pct=self.queue_high.value(),
+            queue_critical_pct=self.queue_critical.value(), queue_reserve_gb=self.queue_reserve.value(),
+            audit_compress_days=self.audit_days.value())
+
+    def _pick_queue_dir(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Carpeta de la cola", self.queue_dir.text())
+        if path:
+            self._queue_dir_value = path
+            self.queue_dir.setText(path + "  (aplica al volver a abrir la app)")
+            self._validate()
+
+    def _show_volume(self, report) -> None:
+        from features.transmission_queue.domain.volume import describe
+        self.queue_usage.setText(describe(report))
+        self.queue_usage.setObjectName({"normal": "Muted", "aviso": "Warning", "alto": "Warning"}.get(
+            report.level, "Error"))
+        self.queue_usage.style().unpolish(self.queue_usage)
+        self.queue_usage.style().polish(self.queue_usage)
 
     def _validate(self) -> None:
         self.status.clear()
@@ -167,3 +247,6 @@ class SettingsPanel(QWidget):
         if theme_changed:
             self._on_theme(settings.theme)
         self.status.setText("Guardado.")
+
+    def save(self) -> None:
+        self._save()

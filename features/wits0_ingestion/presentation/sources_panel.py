@@ -6,6 +6,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QFrame,
     QAbstractSpinBox,
     QCheckBox,
     QComboBox,
@@ -432,6 +433,20 @@ class SourceDialog(QDialog):
             self._refresh_destinations()
 
 
+def _queue_text(d: dict) -> str:
+    """«1 234 filas · 2.1 MB · desde 10:41» con la cola en disco; si no, las filas pendientes."""
+    if "queued_rows" not in d:
+        return "—" if d.get("pending") is None else str(d["pending"])
+    rows = d["queued_rows"]
+    if not rows:
+        return "0"
+    from features.transmission_queue.domain.volume import human
+    text = f"{rows:,} filas · {human(d['queued_bytes'])}".replace(",", " ")
+    if d.get("oldest"):
+        text += f" · desde {d['oldest'][11:16]}"
+    return text
+
+
 class SourcesPanel(QWidget):
     def __init__(self, controller: Wits0Controller) -> None:
         super().__init__()
@@ -528,6 +543,23 @@ class SourcesPanel(QWidget):
         self.retry_btn.setToolTip("Reanuda el destino seleccionado después de corregir el problema.")
         self.password_btn = QPushButton("Contraseña…")
         self.password_btn.setToolTip("Escribe la contraseña del servidor del destino seleccionado.")
+        self.set_aside_btn = QPushButton("Apartar y continuar")
+        self.set_aside_btn.setToolTip("Pasa el lote rechazado a cuarentena y sigue enviando lo demás.")
+        self.discard_btn = QPushButton("Descartar lote…")
+        self.discard_btn.setObjectName("Danger")
+        self.discard_btn.setToolTip("Borra de la cola el lote rechazado. Queda registrado en Auditoría.")
+        # Barra propia (no en la fila del título): solo aparece ante un rechazo de datos del destino elegido.
+        self.rejection_bar = QFrame()
+        self.rejection_bar.setObjectName("Message")
+        self.rejection_bar.setProperty("kind", "error")
+        rb = QHBoxLayout(self.rejection_bar)
+        rb.setContentsMargins(10, 6, 6, 6)
+        self.rejection_text = QLabel()
+        self.rejection_text.setWordWrap(True)
+        rb.addWidget(self.rejection_text, 1)
+        rb.addWidget(self.set_aside_btn)
+        rb.addWidget(self.discard_btn)
+        self.rejection_bar.hide()
         dhead.addWidget(self.retry_btn)
         dhead.addWidget(self.password_btn)
         rv.addLayout(dhead)
@@ -543,6 +575,7 @@ class SourcesPanel(QWidget):
         self.dest_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)  # letra grande: se desplaza, no se oculta
         self.dest_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.dest_table.setMaximumHeight(150)
+        rv.addWidget(self.rejection_bar)
         rv.addWidget(self.dest_table)
 
         tabs = QTabWidget()
@@ -607,6 +640,8 @@ class SourcesPanel(QWidget):
         self.export_btn.clicked.connect(self._export_console)
         self.inject_btn.clicked.connect(lambda: self._selected() and self.c.inject_test_frame(self._selected()))
         self.password_btn.clicked.connect(self._ask_password)
+        self.set_aside_btn.clicked.connect(self._set_aside)
+        self.discard_btn.clicked.connect(self._discard_next)
         self.dest_table.itemSelectionChanged.connect(self._update_dest_actions)
 
     # ---- lista -------------------------------------------------------------
@@ -638,7 +673,9 @@ class SourcesPanel(QWidget):
                 state = "● " if self.c.is_running(name) else "○ "
                 logs = [d.log for d in cfg.destinations] if cfg and cfg.profile_name else []
                 mode = (f" → {logs[0]}" + (f" +{len(logs) - 1}" if len(logs) > 1 else "")) if logs else " (monitoreo)"
-                item.setText(f"{state}{name}\n   {TRANSPORT_LABELS[cfg.kind] if cfg else ''}{mode}")
+                queued = 0 if self.c.is_running(name) else self.c.queued(name)
+                waiting = f"\n   Datos en cola: {queued:,} filas".replace(",", " ") if queued else ""
+                item.setText(f"{state}{name}\n   {TRANSPORT_LABELS[cfg.kind] if cfg else ''}{mode}{waiting}")
                 if cfg:
                     lines = [f"Perfil {cfg.profile_name}"] + [
                         f"→ {d.name}: log {d.log} (pozo {d.well}, wellbore {d.wellbore}) · {d.server_label()}"
@@ -717,8 +754,16 @@ class SourcesPanel(QWidget):
 
     def _delete(self) -> None:
         name = self._selected()
-        if name and QMessageBox.question(self, "Eliminar fuente", f"¿Eliminar la fuente «{name}»?") \
-                == QMessageBox.StandardButton.Yes:
+        if not name:
+            return
+        queued = self.c.queued(name)
+        text = f"¿Eliminar la fuente «{name}»?"
+        if queued:
+            text += (f"\n\nTiene {queued:,} filas en cola sin enviar; se descartarán y quedará registrado en "
+                     "Auditoría.").replace(",", " ")
+        if QMessageBox.question(self, "Eliminar fuente", text) == QMessageBox.StandardButton.Yes:
+            if queued:
+                self.c.discard_queue(name)
             self.c.delete_source(name)
 
     def _start(self) -> None:
@@ -802,7 +847,8 @@ class SourcesPanel(QWidget):
         cfg = self.c.source(self._selected())
         rows = live if live is not None else [
             {"name": d.name, "server": d.server_label(), "log": d.log, "state": "stopped" if d.enabled else "paused",
-             "message": "", "sent_rows": None, "pending": None, "errors": None, "latency_ms": None, "last_index": ""}
+             "message": "", "sent_rows": None, "pending": None, "errors": None, "latency_ms": None, "last_index": "",
+             **self._stored_queue(cfg.name, d)}
             for d in (cfg.destinations if cfg and cfg.profile_name else [])]
         keep = self.dest_table.currentRow()
         self.dest_table.setRowCount(len(rows))
@@ -811,13 +857,21 @@ class SourcesPanel(QWidget):
             if d["state"] == "ready" and d["pending"]:
                 text = "Enviando"
             dash = lambda v: "—" if v is None else str(v)  # noqa: E731
-            cells = [d["name"], text, dash(d["sent_rows"]), dash(d["pending"]), dash(d["errors"]),
+            cells = [d["name"], text, dash(d["sent_rows"]), _queue_text(d), dash(d["errors"]),
                      "—" if d["latency_ms"] is None else f"{d['latency_ms']} ms", d["last_index"] or "—",
                      d["log"], d["server"]]
             for c, v in enumerate(cells):
                 item = QTableWidgetItem(v)
                 if c == len(cells) - 1:
                     item.setToolTip(v)
+                if c == 3 and d.get("quarantined") or c == 3 and d.get("refused"):
+                    tips = []
+                    if d.get("quarantined"):
+                        tips.append(f"{d['quarantined']} filas en cuarentena")
+                    if d.get("refused"):
+                        tips.append(f"{d['refused']} filas no guardadas por falta de espacio en disco")
+                    item.setToolTip(" · ".join(tips))
+                    item.setForeground(QColor(self._palette().warning_text))
                 if c == 1:
                     item.setToolTip(d["message"] or v)
                     item.setData(Qt.ItemDataRole.UserRole, d["state"])
@@ -851,7 +905,38 @@ class SourcesPanel(QWidget):
         state = item.data(Qt.ItemDataRole.UserRole) if item else ""
         running = self.c.is_running(self._selected())
         self.retry_btn.setEnabled(running and state in ("auth", "data_error", "waiting"))
+        rejected = running and state == "data_error"
+        if rejected:
+            self.rejection_text.setText(f"«{dest.name}»: el servidor rechazó un lote. {item.toolTip()}")
+        self.rejection_bar.setVisible(rejected)
+        for b in (self.set_aside_btn, self.discard_btn):
+            b.setEnabled(rejected)
         self.password_btn.setEnabled(dest is not None and not dest.use_panel_connection)
+
+    def _stored_queue(self, source: str, dest: Destination) -> dict:
+        """Lo que espera en disco para un destino de una fuente detenida."""
+        spool = getattr(self.c, "spool", None)
+        if spool is None:
+            return {}
+        q = spool.summary(self.c.queue_key(source, dest))
+        return {"queued_rows": q.rows, "queued_bytes": q.bytes, "oldest": q.oldest,
+                "quarantined": q.quarantined_rows, "refused": 0}
+
+    def dest_column(self, name: str) -> int:
+        return _DEST_COLUMNS.index(name)
+
+    def _set_aside(self) -> None:
+        dest = self._current_destination()
+        if dest:
+            self.c.set_aside(self._selected(), dest.name)
+
+    def _discard_next(self) -> None:
+        dest = self._current_destination()
+        if dest and QMessageBox.question(
+                self, "Descartar lote",
+                f"¿Descartar el lote rechazado de «{dest.name}»? Esas filas no se enviarán y quedará "
+                "registrado en Auditoría.") == QMessageBox.StandardButton.Yes:
+            self.c.discard_next(self._selected(), dest.name)
 
     def _retry_destination(self) -> None:
         dest = self._current_destination()

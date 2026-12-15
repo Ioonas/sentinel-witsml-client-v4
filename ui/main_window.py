@@ -57,8 +57,19 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.status_label = QLabel()
         self.statusBar().addWidget(self.status_label, 1)
+        self.queue_label = QLabel()  # uso de la cola en disco; color según el nivel de alerta
+        self.queue_label.hide()
+        self.statusBar().addPermanentWidget(self.queue_label)
         self.set_status("Sin conexión al servidor")
         self.running_sources = lambda: []  # lo reemplaza la composición raíz
+        self.queued_rows = lambda: 0
+
+    def set_queue(self, text: str, level: str) -> None:
+        self.queue_label.setText(text)
+        self.queue_label.setObjectName({"normal": "Muted", "aviso": "Warning", "alto": "Warning"}.get(level, "Error"))
+        self.queue_label.style().unpolish(self.queue_label)
+        self.queue_label.style().polish(self.queue_label)
+        self.queue_label.setVisible(level != "normal" or "0 B" not in text)
 
     def set_status(self, text: str) -> None:
         self.status_label.setText(f"{text}  ·  Hora local UTC{local_offset()}")
@@ -78,13 +89,19 @@ class MainWindow(QMainWindow):
         if hasattr(current, "can_leave") and not current.can_leave():
             return False
         names = self.running_sources()
+        queued = self.queued_rows()
+        tail = (f"\n\n{queued:,} filas quedan en la cola en disco y se enviarán al volver a abrir la app."
+                .replace(",", " ") if queued else "")
         if not names:
+            if queued:
+                QMessageBox.information(self, "Datos en cola", tail.strip())
             return True
         answer = QMessageBox.question(
             self, "Fuentes activas",
             (f"La fuente {names[0]} está recibiendo datos.\n\n" if len(names) == 1 else
              f"Hay {len(names)} fuentes recibiendo datos: {', '.join(names)}.\n\n") +
-            "Al cerrar, la recepción se detiene y lo que esté en cola se envía antes de salir. ¿Cerrar de todos modos?",
+            "Al cerrar, la recepción se detiene; lo que no alcance a enviarse queda guardado en la cola en disco. "
+            "¿Cerrar de todos modos?" + tail,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         return answer == QMessageBox.StandardButton.Yes
 

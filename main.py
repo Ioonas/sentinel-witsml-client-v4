@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QApplication
 
 from features.audit.adapters.audit_log import AuditLog
 from features.audit.adapters.audit_xml_store import AuditXmlStore
+from features.transmission_queue.adapters.sqlite_spool import SpoolStore
+from features.transmission_queue.domain.volume import describe
 from features.audit.adapters.auditing_port import AuditingWmlsPort
 from features.audit.presentation.audit_panel import AuditPanel
 from features.channel_mapping.presentation.mapping_panel import MappingPanel
@@ -55,8 +57,10 @@ def build_window() -> MainWindow:
 
     controller = WitsmlController(open_port)
     # Las contraseñas de otros servidores (destinos) se guardan cifradas con DPAPI junto a la configuración.
+    settings = store.load().settings
+    spool = SpoolStore(Path(settings.queue_dir or config_path().parent) / "cola.db")  # cola en disco (gzip)
     wits0 = Wits0Controller(store, controller, port_factory=open_port,
-                            secrets=default_secret_store(config_path().parent), audit=audit)
+                            secrets=default_secret_store(config_path().parent), audit=audit, spool=spool)
     holder["wits0"] = wits0
     sections = [
         ("Servidor WMLS", WitsmlPanel(controller, defaults=wits0, gate=wits0.gate)),
@@ -67,6 +71,7 @@ def build_window() -> MainWindow:
     ]
     window = MainWindow(sections)
     window.running_sources = lambda: wits0.running_names()
+    window.queued_rows = lambda: sum(wits0.queued(s.name) for s in wits0.sources)
     _wire_status(window, controller, wits0)
     _wire_shortcuts(window)
     window._controller = controller  # mantiene vivos los controladores
@@ -99,8 +104,12 @@ def _wire_status(window: MainWindow, controller: WitsmlController, wits0: Wits0C
         state["server"] = "Sin conexión al servidor"
         refresh()
 
+    def volume(report) -> None:
+        window.set_queue(describe(report), report.level)
+
     controller.connected.connect(connected)
     controller.disconnected.connect(disconnected)
+    wits0.volume.connect(volume)
     wits0.running_changed.connect(refresh)
     refresh()
 

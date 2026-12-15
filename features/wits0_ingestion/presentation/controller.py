@@ -8,6 +8,9 @@ from datetime import datetime
 from dataclasses import asdict
 from typing import Callable, Dict, List, Optional
 
+import shutil
+from pathlib import Path
+
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
 from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
@@ -16,6 +19,9 @@ from features.wits0_ingestion.adapters import serial_tools
 from features.wits0_ingestion.adapters.transports import make_transport
 from features.wits0_ingestion.domain.frames import FrameAssembler
 from features.wits0_ingestion.domain.link_check import LinkReport, link_report
+from features.transmission_queue.adapters.sqlite_spool import SpoolStore
+from features.transmission_queue.application.spool_buffer import SpoolBuffer
+from features.transmission_queue.domain.volume import NORMAL, QueueLimits, VolumeReport, assess, describe
 from features.wits0_ingestion.application.fanout import DestinationSender
 from features.wits0_ingestion.application.pipeline import Pipeline
 from features.wits0_ingestion.domain.destinations import Destination
@@ -29,6 +35,9 @@ from features.witsml_transmission.domain import objects as o
 from features.witsml_transmission.domain.models import ObjectType
 from features.witsml_transmission.domain.readers import object_ids
 from shared.licensing import AllowAllGate, LicenseDenied, LicenseGate, Module
+
+VOLUME_EVERY_S = 10  # cada cuánto se mide la cola contra el disco
+_QUEUE_OPS = {"normal": "QueueNormal", "aviso": "QueueWarning", "alto": "QueueHigh", "critico": "QueueCritical"}
 from shared.secret_store import MemorySecretStore, SecretStore
 
 PUMP_INTERVAL_MS = 1000
@@ -94,11 +103,19 @@ class Wits0Controller(QObject):
     _tested = Signal(object, bool, str)  # interno: (callback, ok, mensaje) de vuelta al hilo de la interfaz
     _done = Signal(object, object)        # interno: (callback, resultado) de vuelta al hilo de la interfaz
     metrics = Signal(str, object)         # fuente, métricas en vivo (StreamMetrics.snapshot)
+    volume = Signal(object)               # VolumeReport de la cola en disco (cada 10 s)
 
     def __init__(self, store: ConfigStore, wmls: WitsmlController, *,
                  transport_factory=None, port_factory=None, secrets: Optional[SecretStore] = None,
-                 audit=None) -> None:
+                 audit=None, spool: Optional[SpoolStore] = None, disk_usage=shutil.disk_usage,
+                 clock=time.monotonic) -> None:
         super().__init__()
+        self.spool = spool            # cola en disco; None: en memoria (pruebas y monitoreo)
+        self._disk_usage, self._clock = disk_usage, clock
+        self._volume_level: Optional[str] = None
+        self._volume_at: Optional[float] = None
+        self._accepting = True
+        self.last_volume: Optional[VolumeReport] = None
         self.store, self.wmls = store, wmls
         self.config = store.load()
         self._factory = transport_factory or (
@@ -120,6 +137,11 @@ class Wits0Controller(QObject):
         self._last_frames: Dict[str, Dict[str, str]] = {}
         self.gate: LicenseGate = AllowAllGate()  # la reemplaza el SLA en la fase de licencias
         self.frame.connect(self._remember_frame)
+        if spool is not None:  # el volumen se vigila aunque no haya fuentes recibiendo
+            self._volume_timer = QTimer(self)
+            self._volume_timer.setInterval(VOLUME_EVERY_S * 1000)
+            self._volume_timer.timeout.connect(self.check_volume)
+            self._volume_timer.start()
 
     # ---- últimas tramas (para el asistente de mapeo) ---------------------------
 
@@ -351,14 +373,22 @@ class Wits0Controller(QObject):
                 problems.append(f"Falta la contraseña de {d.server_label()} (destino «{d.name}»).")
         return problems
 
-    def _sender(self, dest: Destination, profile: MappingProfile) -> DestinationSender:
+    @staticmethod
+    def queue_key(source: str, dest: Destination) -> str:
+        return f"{source}|{dest.name}|{dest.server_label()}|{dest.log}"
+
+    def _sender(self, dest: Destination, profile: MappingProfile, source: str = "") -> DestinationSender:
         if dest.use_panel_connection:
             port = _PanelPort(self.wmls)
         else:
             port = _ServerPort(self._port_factory, dest, lambda d=dest: self.password_for(d))
         target = FeederTarget(dest.well, dest.wellbore, dest.log, dest.log_name or dest.log)
+        buffer = None
+        if self.spool is not None:
+            buffer = SpoolBuffer(self.spool, self.queue_key(source, dest), time_index=profile.is_time)
+            buffer.accepting = self._accepting
         feeder = LogFeeder(port, profile.subset(dest.channels), target, DataObjectCap(),
-                           index_offset=dest.depth_offset)
+                           index_offset=dest.depth_offset, buffer=buffer)
 
         def load_limits() -> None:  # límites de envío del servidor de este destino (GetCap)
             if dest.use_panel_connection and self.wmls.store is not None and self.wmls.store.capabilities:
@@ -408,7 +438,7 @@ class Wits0Controller(QObject):
         if profile is not None and cfg.destinations:
             only_panel = all(d.use_panel_connection for d in cfg.destinations)
             if not (only_panel and self.wmls._port is None):  # sin conexión y sin otro servidor: monitoreo
-                senders = [self._sender(d, profile) for d in cfg.destinations]
+                senders = [self._sender(d, profile, cfg.name) for d in cfg.destinations]
         self._launch(cfg, senders)
 
     def _launch(self, cfg: SourceConfig, senders: List[DestinationSender]) -> None:
@@ -446,13 +476,14 @@ class Wits0Controller(QObject):
 
     # ---- envío ------------------------------------------------------------------
 
-    def _schedule(self, name: str, pipeline: Pipeline, sender: DestinationSender) -> None:
+    def _schedule(self, name: str, pipeline: Pipeline, sender: DestinationSender, job=None) -> None:
         key = id(sender)
         self._busy.add(key)
+        job = job or sender.send_once
 
         def work() -> None:
             try:
-                sender.send_once()
+                job()
             finally:
                 self._busy.discard(key)
                 self._emit_state(name, pipeline)
@@ -469,9 +500,14 @@ class Wits0Controller(QObject):
                 continue
             pipeline.dispatch()
             for sender in pipeline.senders:
-                if id(sender) not in self._busy and sender.due():
+                if id(sender) in self._busy:
+                    continue
+                if sender.due():
                     self._schedule(name, pipeline, sender)
+                elif self.spool is not None:  # esperando o detenido: lo recibido igual se guarda en disco
+                    self._schedule(name, pipeline, sender, sender.persist)
             self._emit_state(name, pipeline)
+        self.check_volume()
 
     def _audit_silence(self, name: str, m: dict) -> None:
         """Auditoría de la fuente que deja de enviar tramas y de cuando vuelve (solo los cambios)."""
@@ -493,6 +529,97 @@ class Wits0Controller(QObject):
             time=datetime.now().astimezone().isoformat(timespec="seconds"), operation=operation,
             object_type="fuente WITS0", uid_well="", uid_wellbore="", uid=name, code=code, message=message,
             detail=TRANSPORT_LABELS[cfg.kind] if cfg else "", duration_ms=0, server=""))
+
+    # ---- cola en disco ----------------------------------------------------------
+
+    def _queue_dir(self) -> Path:
+        return Path(self.spool.path).parent
+
+    def check_volume(self, force: bool = False) -> Optional[VolumeReport]:
+        """Mide la cola contra el espacio del disco (cada 10 s) y audita solo los cambios de nivel."""
+        if self.spool is None:
+            return None
+        now = self._clock()
+        if not force and self._volume_at is not None and now - self._volume_at < VOLUME_EVERY_S:
+            return self.last_volume
+        self._volume_at = now
+        s = self.config.settings
+        limits = QueueLimits(s.queue_warn_pct, s.queue_high_pct, s.queue_critical_pct,
+                             int(s.queue_reserve_gb * 1024 ** 3))
+        try:
+            free = self._disk_usage(str(self._queue_dir())).free
+        except OSError:
+            return self.last_volume
+        report = assess(self.spool.size_bytes(), free, limits)
+        self.last_volume = report
+        if report.accepting != self._accepting:
+            self._accepting = report.accepting
+            for pipeline in self._pipelines.values():
+                for sender in pipeline.senders:
+                    if hasattr(sender.feeder.buffer, "accepting"):
+                        sender.feeder.buffer.accepting = report.accepting
+        if report.level != self._volume_level:
+            first, self._volume_level = self._volume_level is None, report.level
+            if first and report.level == NORMAL:  # al abrir la app, una cola normal no es noticia
+                self.volume.emit(report)
+                return report
+            op = _QUEUE_OPS[report.level]
+            self._audit_queue(op, describe(report), "", 1 if report.level == NORMAL else -1)
+        self.volume.emit(report)
+        return report
+
+    def _audit_queue(self, operation: str, detail: str, uid: str, code: int, message: str = "") -> None:
+        if self.audit is None:
+            return
+        self.audit.append(AuditEntry(
+            time=datetime.now().astimezone().isoformat(timespec="seconds"), operation=operation,
+            object_type="cola", uid_well="", uid_wellbore="", uid=uid, code=code, message=message,
+            detail=detail, duration_ms=0, server=""))
+
+    def _keys(self, source: str, dest: Optional[str] = None) -> List[str]:
+        cfg = self.source(source)
+        return [self.queue_key(source, d) for d in (cfg.destinations if cfg else []) if dest in (None, d.name)]
+
+    def queued(self, source: str, dest: Optional[str] = None) -> int:
+        """Filas pendientes en disco de la fuente (o de un destino), esté o no recibiendo."""
+        if self.spool is None:
+            return 0
+        return sum(self.spool.summary(k).rows for k in self._keys(source, dest))
+
+    def discard_queue(self, source: str, dest: Optional[str] = None) -> int:
+        if self.spool is None:
+            return 0
+        n = sum(self.spool.discard(k) for k in self._keys(source, dest))
+        if n:
+            self._audit_queue("QueueDiscarded", f"{n} filas descartadas de la cola", source, -1,
+                              f"Destino «{dest}»" if dest else "Todos los destinos")
+        self.spool.vacuum_if_empty()
+        return n
+
+    def _sender_of(self, source: str, dest: str) -> Optional[DestinationSender]:
+        pipeline = self._pipelines.get(source)
+        return next((s for s in (pipeline.senders if pipeline else []) if s.destination.name == dest), None)
+
+    def set_aside(self, source: str, dest: str) -> int:
+        sender = self._sender_of(source, dest)
+        if sender is None:
+            return 0
+        error = sender.message
+        n = sender.set_aside()
+        self._audit_queue("QueueSetAside", f"{n} filas apartadas a cuarentena", f"{source} › {dest}", -1, error)
+        self.pump_all()
+        return n
+
+    def discard_next(self, source: str, dest: str) -> int:
+        sender = self._sender_of(source, dest)
+        if sender is None:
+            return 0
+        error = sender.message
+        n = sender.discard_next()
+        self._audit_queue("QueueDiscarded", f"{n} filas del lote rechazado descartadas", f"{source} › {dest}", -1,
+                          error)
+        self.pump_all()
+        return n
 
     def retry_destination(self, source: str, destination: str) -> None:
         pipeline = self._pipelines.get(source)

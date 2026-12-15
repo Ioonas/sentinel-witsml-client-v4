@@ -4,9 +4,14 @@ from datetime import datetime
 from features.audit.domain.entry import AuditEntry
 
 OPERATIONS = {"AddToStore": "Alta", "UpdateInStore": "Actualización", "DeleteFromStore": "Borrado",
-              "SourceSilent": "Fuente callada", "SourceResumed": "Fuente reanudada"}
-WARNINGS = {"SourceSilent"}       # eventos de las fuentes: aviso, no error del servidor
-SOURCE_EVENTS = {"SourceSilent", "SourceResumed"}
+              "SourceSilent": "Fuente callada", "SourceResumed": "Fuente reanudada",
+              "QueueNormal": "Cola normal", "QueueWarning": "Cola en aviso", "QueueHigh": "Cola alta",
+              "QueueCritical": "Cola crítica", "QueueSetAside": "Lote a cuarentena",
+              "QueueDiscarded": "Filas descartadas"}
+# Eventos del equipo (fuentes y cola): aviso, no error del servidor.
+WARNINGS = {"SourceSilent", "QueueWarning", "QueueHigh", "QueueCritical", "QueueSetAside", "QueueDiscarded"}
+SOURCE_EVENTS = {"SourceSilent", "SourceResumed", "QueueNormal", "QueueWarning", "QueueHigh", "QueueCritical",
+                 "QueueSetAside", "QueueDiscarded"}  # sin intercambio con el servidor: el detalle es solo la ficha
 
 
 def when(iso: str) -> str:
