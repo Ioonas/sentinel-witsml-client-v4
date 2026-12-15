@@ -109,3 +109,14 @@ def test_generated_interval_uids_skip_existing_ones():
 def test_curve_data_type_must_be_a_witsml_log_data_type():
     bad = LogForm("L", "n", [Curve("MD", "m"), Curve("ROP", "m/h", "dobule")], [])
     assert any("tipo de dato" in e.lower() for e in bad.errors(LIMITS))
+
+
+def test_full_station_xml_follows_schema_order():
+    from features.witsml_transmission.domain import objects as o
+    xml = o.trajectory_xml("W", "B", "T", "S", [o.TrajectoryStation("S1", 100.0, "ft", tvd=99.0, incl=2.0, azi=45.0,
+                                                                     disp_ns=1.0, disp_ew=2.0, vert_sect=2.2,
+                                                                     dls=1.5, dls_uom="dega/100ft")])
+    order = [tag for tag in ("<md", "<tvd", "<incl", "<azi", "<dispNs", "<dispEw", "<vertSect", "<dls") if tag in xml]
+    assert order == ["<md", "<tvd", "<incl", "<azi", "<dispNs", "<dispEw", "<vertSect", "<dls"]
+    assert sorted(order, key=xml.index) == order
+    assert '<dispNs uom="ft">1.0</dispNs>' in xml and '<dls uom="dega/100ft">1.5</dls>' in xml

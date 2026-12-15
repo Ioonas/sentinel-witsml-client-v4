@@ -38,7 +38,7 @@ def test_trajectory_has_station_type_column_and_paste_without_uid(app):
     dlg = TrajectoryDialog(None, LIMITS)
     dlg.uid.setText("T")
     dlg.name.setText("t")
-    assert dlg.headers[-1] == "Tipo de estación"
+    assert dlg.headers[dlg.choice_column] == "Tipo de estación"
     dlg.paste_rows("0,0,0,0,tie in point\n100,99,1,45")
     stations = dlg.form().stations()
     assert [s.type_traj_station for s in stations] == ["tie in point", "unknown"]

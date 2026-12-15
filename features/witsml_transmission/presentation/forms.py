@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import List, Optional, Sequence
 
 from features.witsml_transmission.domain import objects as o
+from features.witsml_transmission.domain import survey
 from features.witsml_transmission.domain import units
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 
@@ -168,6 +169,10 @@ class StationRow:
     incl: str = ""
     azi: str = ""
     type_traj_station: str = "unknown"
+    ns: str = ""
+    ew: str = ""
+    vsec: str = ""
+    dls: str = ""
 
 
 def _range_error(label: str, value: str, low: float, high: float, row: int) -> List[str]:
@@ -191,7 +196,9 @@ class TrajectoryForm:
         num = lambda v: float(v) if v else None  # noqa: E731
         uids = _uid_generator("S", self.rows, self.existing_uids)
         return [o.TrajectoryStation(uid, float(r.md), self.md_uom, tvd=num(r.tvd), incl=num(r.incl),
-                                    azi=num(r.azi), type_traj_station=r.type_traj_station or "unknown")
+                                    azi=num(r.azi), type_traj_station=r.type_traj_station or "unknown",
+                                    disp_ns=num(r.ns), disp_ew=num(r.ew), vert_sect=num(r.vsec), dls=num(r.dls),
+                                    dls_uom=survey.dls_uom(self.md_uom))
                 for uid, r in zip(uids, self.rows)]
 
     def errors(self, limits: DataObjectCap) -> List[str]:
@@ -206,8 +213,10 @@ class TrajectoryForm:
             seen.add(r.uid)
             if not _is_number(r.md):
                 errors.append(f"Estación {i}: MD es obligatoria y numérica.")
-            if r.tvd and not _is_number(r.tvd):
-                errors.append(f"Estación {i}: TVD debe ser numérica.")
+            for label, value in (("TVD", r.tvd), ("N/S", r.ns), ("E/W", r.ew), ("Sección vertical", r.vsec),
+                                 ("DLS", r.dls)):
+                if value and not _is_number(value):
+                    errors.append(f"Estación {i}: {label} debe ser numérica.")
             errors += _range_error("la inclinación", r.incl, 0, 180, i)
             errors += _range_error("el azimut", r.azi, 0, 360, i)
             if (r.type_traj_station or "unknown") not in units.TRAJ_STATION_TYPES:
@@ -272,7 +281,9 @@ class MudLogForm:
 def _uid_generator(prefix: str, rows, existing: frozenset):
     """UIDs para filas sin UID: prefijo + número, saltando los existentes y los ya usados."""
     taken = set(existing) | {r.uid for r in rows if r.uid}
-    n = 0
+    # Se continúa después del número más alto existente (S9 → S10) para que el orden de UIDs siga al de MD.
+    numbers = [int(u[len(prefix):]) for u in existing if u.startswith(prefix) and u[len(prefix):].isdigit()]
+    n = max(numbers, default=0)
     for r in rows:
         if r.uid:
             yield r.uid

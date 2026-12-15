@@ -91,3 +91,9 @@ def test_warnings_do_not_block():
 def test_first_station_should_be_tie_in_for_new_trajectory():
     _, warnings = errors_and_warnings(rows((0, 0, 0), (30, 1, 0)), new_trajectory=True)
     assert any("tie in point" in w for w in warnings)
+
+
+def test_flagged_stations_are_the_suspicious_doglegs():
+    from features.witsml_transmission.domain.survey import flagged_stations
+    data = minimum_curvature(rows((0, 19, 132), (30, 20, 132), (60, 21, 132), (90, 22, 312), (120, 23, 132)), "m")
+    assert flagged_stations(data, "m") == {3, 4}

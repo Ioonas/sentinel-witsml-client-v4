@@ -607,7 +607,9 @@ class WitsmlPanel(QWidget):
         object_type = ObjectType(sel.object_type)
         limits = self.c.limits("WMLS_UpdateInStore", object_type)
         if object_type == ObjectType.TRAJECTORY:
-            dlg = TrajectoryDialog(self, limits, append_to=sel.uid, name=sel.name, existing_uids=existing)
+            tie_in, unit = self.c.append_context(sel)
+            dlg = TrajectoryDialog(self, limits, append_to=sel.uid, name=sel.name, existing_uids=existing,
+                                   tie_in=tie_in, length_uom=unit if unit in ("m", "ft") else "")
             if dlg.exec():
                 self.c.append_stations(sel, dlg.form().stations())
         elif object_type == ObjectType.MUDLOG:

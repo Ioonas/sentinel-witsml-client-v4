@@ -102,8 +102,7 @@ def survey_findings(rows: Sequence[SurveyRow], length_uom: str, *, existing_last
     errors: List[str] = []
     warnings: List[str] = []
     u = length_uom
-    # 10°/30 m; en pies, el mismo umbral por 100 ft (≈10.16°/100 ft).
-    dls_limit = DLS_WARN_PER_30M * (100 * M_PER_FT) / 30.0 if u == "ft" else DLS_WARN_PER_30M
+    limit = dls_limit(u)
     if existing_last_md is not None and rows and rows[0].md <= existing_last_md:
         errors.append(f"La primera MD nueva ({rows[0].md:g} {u}) debe superar la última estación existente "
                       f"({existing_last_md:g} {u}).")
@@ -123,8 +122,8 @@ def survey_findings(rows: Sequence[SurveyRow], length_uom: str, *, existing_last
             elif _in_meters(r.md - prev.md, u) > MD_GAP_WARN_M:
                 warnings.append(f"{where}: salto de {r.md - prev.md:g} {u} desde la estación anterior; "
                                 "¿falta alguna estación?")
-        if r.dls is not None and r.dls > dls_limit:
-            warnings.append(f"{where}: DLS de {r.dls:.2f} {dls_uom(u)}, mayor que {dls_limit:.1f}; "
+        if r.dls is not None and r.dls > limit:
+            warnings.append(f"{where}: DLS de {r.dls:.2f} {dls_uom(u)}, mayor que {limit:.1f}; "
                             "revisa inclinación y azimut.")
     # TVD importada contra la que daría la curvatura mínima.
     recomputed = minimum_curvature([replace(r, tvd=None, ns=None, ew=None, dls=None, vsec=None, computed=set())
@@ -139,3 +138,14 @@ def survey_findings(rows: Sequence[SurveyRow], length_uom: str, *, existing_last
     if new_trajectory and rows and rows[0].type_station not in ("tie in point", "tie-in point"):
         warnings.append("La primera estación de una trayectoria nueva suele ser el «tie in point».")
     return errors, warnings
+
+
+def dls_limit(length_uom: str) -> float:
+    """Umbral de dogleg sospechoso: 10°/30 m, o su equivalente por 100 ft (≈10.16)."""
+    return DLS_WARN_PER_30M * (100 * M_PER_FT) / 30.0 if length_uom == "ft" else DLS_WARN_PER_30M
+
+
+def flagged_stations(rows: Sequence[SurveyRow], length_uom: str) -> Set[int]:
+    """Índices (desde 0) de las estaciones con DLS por encima del umbral."""
+    limit = dls_limit(length_uom)
+    return {i for i, r in enumerate(rows) if r.dls is not None and r.dls > limit}

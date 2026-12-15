@@ -26,6 +26,11 @@ CASES = [
     ("log", lambda: o.log_xml("W1", "B1", "L3", "Solo encabezado", ("MD", "m"), [("MD", "m")], [])),
     ("trajectory", lambda: o.trajectory_xml("W1", "B1", "T1", "Tray",
                                             [o.TrajectoryStation("S1", 100.0, tvd=99.5, incl=1.2, azi=45.0)])),
+    ("trajectory", lambda: o.trajectory_xml("W1", "B1", "T2", "Survey completo", [
+        o.TrajectoryStation("S1", 0.0, type_traj_station="tie in point", tvd=0.0, incl=0.0, azi=0.0,
+                            disp_ns=0.0, disp_ew=0.0, vert_sect=0.0, dls=0.0),
+        o.TrajectoryStation("S2", 100.0, "ft", "unknown", tvd=99.9, incl=2.5, azi=45.0, disp_ns=1.5,
+                            disp_ew=1.5, vert_sect=2.1, dls=2.5, dls_uom="dega/100ft")])),
     ("mudLog", lambda: o.mudlog_xml("W1", "B1", "M1", "Mud", [o.GeologyInterval("G1", 100, 110)])),
 ]
 

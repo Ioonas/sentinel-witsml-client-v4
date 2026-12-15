@@ -16,6 +16,7 @@ from features.witsml_transmission.application.growing_service import AlreadyExis
 from features.witsml_transmission.application.store_client import StoreClient, UnsupportedError
 from features.witsml_transmission.application.well_service import WellService
 from features.witsml_transmission.domain import objects as obj
+from features.witsml_transmission.domain.survey import SurveyRow
 from features.witsml_transmission.domain.capabilities import DataObjectCap, ServerCapabilities
 from features.witsml_transmission.domain.models import ObjectType
 from features.witsml_transmission.domain.readers import ObjectId
@@ -82,6 +83,24 @@ def describe_error(exc: Exception) -> str:
     return f"{name}: {exc}"
 
 
+def _tie_in(stations) -> tuple:
+    """Última estación (mayor MD) con MD, inclinación y azimut, como punto de enlace del survey."""
+    def num(v):
+        try:
+            return float(v) if v not in (None, "") else None
+        except ValueError:
+            return None
+    usable = [s for s in stations if s.md is not None and num(s.values.get("incl")) is not None
+              and num(s.values.get("azi")) is not None]
+    if not usable:
+        unit = next((s.values.get("md_uom") for s in stations if s.values.get("md_uom")), "")
+        return None, unit
+    last = max(usable, key=lambda s: s.md)
+    v = last.values
+    return SurveyRow(last.md, num(v["incl"]), num(v["azi"]), tvd=num(v.get("tvd")), ns=num(v.get("dispNs")),
+                     ew=num(v.get("dispEw")), uid=last.uid), v.get("md_uom", "")
+
+
 class WitsmlController(QObject):
     busy_changed = Signal(bool)
     connected = Signal(object)          # ServerInfo
@@ -99,6 +118,7 @@ class WitsmlController(QObject):
         self._factory = port_factory
         # Un solo hilo: las llamadas WMLS se serializan y conservan su orden.
         self._pool = pool or QThreadPool()
+        self._append_context: dict = {}  # ObjectId → (punto de enlace, unidad de MD) para agregar estaciones
         self._pool.setMaxThreadCount(1)
         self._port: Optional[WmlsPort] = None
         self.store: Optional[StoreClient] = None
@@ -230,7 +250,9 @@ class WitsmlController(QObject):
 
         def work() -> frozenset:
             if object_type == ObjectType.TRAJECTORY:
-                nodes, _ = store.read_trajectory(item.uid_well, item.uid_wellbore, item.uid, location_only=True)
+                # Estaciones completas: la última sirve de punto de enlace para calcular las nuevas.
+                nodes, _ = store.read_trajectory(item.uid_well, item.uid_wellbore, item.uid)
+                self._append_context[item] = _tie_in(nodes)
             elif object_type == ObjectType.MUDLOG:
                 nodes, _ = store.read_mudlog(item.uid_well, item.uid_wellbore, item.uid)
             else:
@@ -238,6 +260,10 @@ class WitsmlController(QObject):
             return frozenset(n.uid for n in nodes)
 
         self._run(work, lambda uids: self.append_ready.emit(item, uids))
+
+    def append_context(self, item: ObjectId):
+        """(última estación como SurveyRow o None, unidad de MD) leídos por request_append."""
+        return self._append_context.get(item, (None, ""))
 
     def limits(self, function: str, object_type: ObjectType):
         caps = self.store.capabilities if self.store else None

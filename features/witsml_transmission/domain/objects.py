@@ -184,6 +184,12 @@ class TrajectoryStation:
     azi: Optional[float] = None
     angle_uom: str = "dega"
     d_tim_stn: str = ""
+    # Posición y curvatura (en la unidad de md_uom); el orden en el XML sigue cs_trajectoryStation.
+    disp_ns: Optional[float] = None
+    disp_ew: Optional[float] = None
+    vert_sect: Optional[float] = None
+    dls: Optional[float] = None
+    dls_uom: str = ""  # vacío: dega/30m si la longitud es m, dega/100ft si es ft
 
 
 def _station_xml(s: TrajectoryStation) -> str:
@@ -195,6 +201,10 @@ def _station_xml(s: TrajectoryStation) -> str:
         + _el("tvd", s.tvd, s.md_uom)
         + _el("incl", s.incl, s.angle_uom)
         + _el("azi", s.azi, s.angle_uom)
+        + _el("dispNs", s.disp_ns, s.md_uom)
+        + _el("dispEw", s.disp_ew, s.md_uom)
+        + _el("vertSect", s.vert_sect, s.md_uom)
+        + _el("dls", s.dls, s.dls_uom or ("dega/100ft" if s.md_uom == "ft" else "dega/30m"))
         + "</trajectoryStation>"
     )
 

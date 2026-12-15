@@ -1,10 +1,15 @@
 """Diálogos para crear log, trayectoria y mudLog, y para agregarles datos."""
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPalette, QPen
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
+    QCheckBox,
+    QFileDialog,
+    QTabWidget,
     QComboBox,
     QCompleter,
     QListWidget,
@@ -26,7 +31,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from features.witsml_transmission.adapters.survey_files import SurveyFileError, read_survey
 from features.witsml_transmission.domain import units
+from features.witsml_transmission.domain.survey import (
+    SurveyRow, dls_uom, flagged_stations, minimum_curvature, survey_findings,
+)
+from ui.styles.tokens import palette_named
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.domain.objects import LOG_DATA_TYPES, Curve
 from features.witsml_transmission.presentation.forms import (
@@ -316,7 +326,8 @@ def _is_number(value: str) -> bool:
 
 class _TableDialog(_FormDialog):
     headers: Sequence[str] = ()
-    choices: Sequence[str] = ()  # valores de la última columna (lista cerrada WITSML)
+    choices: Sequence[str] = ()  # valores de la columna de opciones (lista cerrada WITSML)
+    choice_column: int = -1      # por omisión, la última
 
     def __init__(self, parent: Optional[QWidget], limits: DataObjectCap, title: str, hint: str, **kw) -> None:
         super().__init__(parent, limits, title, **kw)
@@ -330,7 +341,8 @@ class _TableDialog(_FormDialog):
         self.table = _table(self.headers)
         if self.choices:
             self._choice = _ChoiceDelegate(self.choices, self.table)
-            self.table.setItemDelegateForColumn(len(self.headers) - 1, self._choice)
+            column = self.choice_column if self.choice_column >= 0 else len(self.headers) - 1
+            self.table.setItemDelegateForColumn(column, self._choice)
         self.body.addWidget(self.table, 1)
         self.body.addLayout(_row_buttons(self.table, self.validate, paste=self.paste_rows))
         self.table.itemChanged.connect(self.validate)
@@ -347,31 +359,312 @@ class _TableDialog(_FormDialog):
         return [r for r in rows if any(r)]
 
 
+class SurveyPreview(QWidget):
+    """Planta (N/S contra E/W) y perfil (TVD contra sección vertical) del survey."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.points: List[Tuple[float, float, float, float]] = []  # (ns, ew, tvd, vsec)
+        self.flagged: set = set()  # índices con dogleg sospechoso: se dibujan resaltados
+        self.warn_color = QColor("#E6C07B")
+        self.unit = "m"
+        self.setMinimumHeight(240)
+
+    def set_points(self, points, unit: str, flagged=()) -> None:
+        self.points, self.unit, self.flagged = list(points), unit, set(flagged)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (API de Qt)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pal = self.palette()
+        text, line = pal.color(QPalette.ColorRole.Text), pal.color(QPalette.ColorRole.Highlight)
+        grid = pal.color(QPalette.ColorRole.Mid)
+        w, h = self.width(), self.height()
+        half = w // 2
+        panels = [(QRectF(8, 24, half - 16, h - 40), "Planta (N arriba, E a la derecha)",
+                   [(ew, ns) for ns, ew, _, _ in self.points], False),
+                  (QRectF(half + 8, 24, half - 16, h - 40), "Perfil (TVD hacia abajo)",
+                   [(vs, tvd) for _, _, tvd, vs in self.points], True)]
+        for rect, title, pts, down in panels:
+            painter.setPen(text)
+            painter.drawText(QPointF(rect.left(), rect.top() - 8), title)
+            painter.setPen(grid)
+            painter.drawRect(rect)
+            if len(pts) < 2:
+                painter.setPen(text)
+                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Sin estaciones suficientes")
+                continue
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            span = max(max(xs) - min(xs), max(ys) - min(ys), 1e-6)
+            cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+            scale = (min(rect.width(), rect.height()) - 16) / span
+
+            def to_screen(x, y):
+                sy = (y - cy) * scale if down else -(y - cy) * scale
+                return QPointF(rect.center().x() + (x - cx) * scale, rect.center().y() + sy)
+
+            painter.setPen(QPen(line, 2))
+            screen = [to_screen(x, y) for x, y in pts]
+            for p1, p2 in zip(screen, screen[1:]):
+                painter.drawLine(p1, p2)
+            painter.setBrush(line)
+            offset = len(screen) - len(self.points)  # el punto de enlace no cuenta como estación nueva
+            for i, p in enumerate(screen):
+                if i - offset in self.flagged:
+                    painter.setPen(QPen(self.warn_color, 2))
+                    painter.setBrush(self.warn_color)
+                    painter.drawEllipse(p, 5, 5)
+                    painter.setPen(QPen(line, 2))
+                    painter.setBrush(line)
+                else:
+                    painter.drawEllipse(p, 2.5, 2.5)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.end()
+
+
 class TrajectoryDialog(_TableDialog):
-    headers = ("UID", "MD", "TVD", "Inclinación (°)", "Azimut (°)", "Tipo de estación")
+    headers = ("UID", "MD", "TVD", "Inclinación (°)", "Azimut (°)", "Tipo de estación", "N/S", "E/W",
+               "Sec. vertical", "DLS")
     choices = units.TRAJ_STATION_TYPES
+    choice_column = 5
+    _FIELDS = {"tvd": 2, "ns": 6, "ew": 7, "vsec": 8, "dls": 9}  # campo del survey → columna
 
     def __init__(self, parent: Optional[QWidget], limits: DataObjectCap, *, append_to: str = "",
-                 name: str = "", existing_uids: frozenset = frozenset()) -> None:
+                 name: str = "", existing_uids: frozenset = frozenset(), tie_in: Optional[SurveyRow] = None,
+                 length_uom: str = "") -> None:
         self.existing_uids = existing_uids
+        self.tie_in = tie_in
+        self._computed: set = set()
+        self._writing = False
         title = f"Agregar estaciones a {name or append_to}" if append_to else "Nueva trayectoria"
         super().__init__(parent, limits, title,
-                         "Estaciones: MD obligatoria; TVD, inclinación, azimut y tipo opcionales (por omisión «unknown»; "
-                         "la primera suele ser «tie in point»). "
-                         "Si no das UID se genera el siguiente libre (S1, S2…).",
+                         "Estaciones: MD obligatoria; TVD, N/S, E/W, sección vertical y DLS se pueden calcular por "
+                         "curvatura mínima. La primera estación de una trayectoria nueva suele ser «tie in point». "
+                         "Si no das UID se genera el siguiente libre.",
                          uid=append_to, name=name or append_to, fixed_identity=bool(append_to))
+        self.setMinimumWidth(860)
+        # Diez columnas: cada una a su contenido (se desplaza si no cabe) para no cortar encabezados.
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.verticalHeader().hide()
+        if length_uom:
+            self.uom.setCurrentText(length_uom)
+            self.uom.setEnabled(False)
+            self.uom.setToolTip("Misma unidad que las estaciones existentes de la trayectoria.")
+        tools = QHBoxLayout()
+        self.import_btn = QPushButton("Importar archivo…")
+        self.import_btn.setToolTip("Excel (.xlsx, .xlsm), CSV o TXT, o XML WITSML 1.4.1.1.")
+        self.compute = QCheckBox("Completar con curvatura mínima")
+        self.compute.setToolTip("Calcula TVD, N/S, E/W, sección vertical y DLS donde estén vacíos. "
+                                "Los valores calculados se muestran en cursiva.")
+        tools.addWidget(self.import_btn)
+        tools.addWidget(self.compute)
+        tools.addStretch(1)
+        self.body.insertLayout(0, tools)
+        self.import_notes = QLabel()
+        self.import_notes.setObjectName("Muted")
+        self.import_notes.setWordWrap(True)
+        self.import_notes.hide()
+        self.body.insertWidget(1, self.import_notes)
+        self.tie_label = QLabel()
+        self.tie_label.setObjectName("Muted")
+        self.tie_label.setWordWrap(True)
+        if tie_in is not None:
+            self.tie_label.setText(
+                f"Punto de enlace: última estación existente {tie_in.uid or ''} (MD {tie_in.md:g}, "
+                f"incl. {tie_in.incl:g}°, azimut {tie_in.azi:g}°"
+                + (f", TVD {tie_in.tvd:g}" if tie_in.tvd is not None else "") + ").")
+        self.tie_label.setVisible(tie_in is not None)
+        self.body.insertWidget(2, self.tie_label)
+        # La tabla pasa a una pestaña; al lado, la vista previa.
+        index = self.body.indexOf(self.table)
+        self.body.removeWidget(self.table)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.table, "Estaciones")
+        self.preview = SurveyPreview()
+        self.tabs.addTab(self.preview, "Vista previa")
+        self.body.insertWidget(index, self.tabs, 1)
+        self.import_btn.clicked.connect(self._choose_file)
+        self.compute.toggled.connect(self._compute_changed)
+        self.table.itemChanged.connect(self._cell_edited)
         self.validate()
 
+    # ---- importar -------------------------------------------------------------
+
+    def _choose_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Importar survey", "",
+                                              "Survey (*.xlsx *.xlsm *.csv *.txt *.xml);;Todos los archivos (*)")
+        if path:
+            self.import_file(path)
+
+    def import_file(self, path) -> None:
+        try:
+            data = read_survey(path)
+        except SurveyFileError as exc:
+            self.import_notes.setObjectName("Error")
+            self.import_notes.setText(f"No se pudo importar: {exc}")
+            self._restyle(self.import_notes)
+            self.import_notes.show()
+            return
+        notes = list(data.notes)
+        invalid = sorted({r.type_station for r in data.rows if r.type_station
+                          and r.type_station not in units.TRAJ_STATION_TYPES})
+        if invalid:
+            notes.append(f"Tipos de estación no válidos en WITSML ({', '.join(invalid)}) se cambiaron a «unknown»; "
+                         "MWD o gyro son herramientas de survey, no tipos de estación.")
+        fmt = lambda v: "" if v is None else format(v, "g")  # noqa: E731
+        rows = []
+        for r in data.rows:
+            kind = r.type_station if r.type_station in units.TRAJ_STATION_TYPES else ("unknown" if r.type_station else "")
+            rows.append([r.uid, fmt(r.md), fmt(r.tvd), fmt(r.incl), fmt(r.azi), kind, fmt(r.ns), fmt(r.ew),
+                         fmt(r.vsec), fmt(r.dls)])
+        if self.uom.isEnabled():
+            self.uom.setCurrentText(data.length_uom)
+        elif data.length_uom != self.uom.currentText():
+            notes.append(f"El archivo está en {data.length_uom} y la trayectoria en {self.uom.currentText()}: "
+                         "revisa las unidades antes de guardar.")
+        self._computed.clear()
+        _fill(self.table, rows)
+        self.import_notes.setObjectName("Muted")
+        self.import_notes.setText(f"{len(rows)} estaciones importadas de «{data.source}». " + " ".join(notes))
+        self._restyle(self.import_notes)
+        self.import_notes.show()
+        self._recompute()
+        self.validate()
+
+    @staticmethod
+    def _restyle(widget) -> None:
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+    def paste_rows(self, text: str) -> None:
+        self._computed.clear()
+        super().paste_rows(text)
+        self._recompute()
+        self.validate()
+
+    # ---- curvatura mínima ---------------------------------------------------------
+
+    def is_computed(self, row: int, col: int) -> bool:
+        return (row, col) in self._computed
+
+    def _survey_rows(self) -> Optional[List[SurveyRow]]:
+        """Filas del survey si todas traen MD, inclinación y azimut numéricos; si no, None."""
+        out = []
+        for r in range(self.table.rowCount()):
+            values = [_cell(self.table, r, c) for c in range(len(self.headers))]
+            if not any(values):
+                continue
+            try:
+                md, incl, azi = float(values[1]), float(values[3]), float(values[4])
+            except ValueError:
+                return None
+            row = SurveyRow(md, incl, azi, uid=values[0], type_station=values[5])
+            for name, col in self._FIELDS.items():
+                if values[col] and (r, col) not in self._computed:
+                    try:
+                        setattr(row, name, float(values[col]))
+                    except ValueError:
+                        return None
+            out.append(row)
+        return out
+
+    def _compute_changed(self) -> None:
+        self._recompute()
+        self.validate()
+
+    def _recompute(self) -> None:
+        self._writing = True
+        self.table.blockSignals(True)
+        for r, c in self._computed:  # se quitan los calculados anteriores
+            item = self.table.item(r, c)
+            if item:
+                item.setText("")
+                font = item.font()
+                font.setItalic(False)
+                item.setFont(font)
+                item.setToolTip("")
+        self._computed.clear()
+        rows = self._survey_rows() if self.compute.isChecked() else None
+        if rows:
+            filled = minimum_curvature(rows, self.uom.currentText(), tie_in=self.tie_in)
+            table_rows = [r for r in range(self.table.rowCount())
+                          if any(_cell(self.table, r, c) for c in range(len(self.headers)))]
+            for r, row in zip(table_rows, filled):
+                for name in row.computed:
+                    col = self._FIELDS[name]
+                    item = self.table.item(r, col)
+                    if item is None:  # solo se inserta si la celda no existe (reinsertar la duplica en Qt)
+                        item = QTableWidgetItem()
+                        self.table.setItem(r, col, item)
+                    item.setText(f"{getattr(row, name):.4f}".rstrip("0").rstrip("."))
+                    font = item.font()
+                    font.setItalic(True)
+                    item.setFont(font)
+                    item.setToolTip("Calculado por curvatura mínima")
+                    self._computed.add((r, col))
+        self.table.blockSignals(False)
+        self._writing = False
+
+    def _cell_edited(self, item: QTableWidgetItem) -> None:
+        if self._writing:
+            return
+        self._computed.discard((item.row(), item.column()))  # lo escrito a mano ya no es calculado
+        if self.compute.isChecked():
+            self._recompute()
+
+    # ---- formulario y revisión --------------------------------------------------------
+
     def form(self) -> TrajectoryForm:
-        rows = [StationRow(*r) for r in self._values()]
+        rows = [StationRow(uid=v[0], md=v[1], tvd=v[2], incl=v[3], azi=v[4], type_traj_station=v[5],
+                           ns=v[6], ew=v[7], vsec=v[8], dls=v[9]) for v in self._values()]
         return TrajectoryForm(self.uid.text().strip(), self.name.text().strip(), rows, self.uom.currentText(),
                               existing_uids=self.existing_uids)
+
+    def _findings(self):
+        rows = self._survey_rows()
+        if not rows:
+            self.preview.set_points([], self.uom.currentText())
+            return [], []
+        unit = self.uom.currentText()
+        filled = minimum_curvature(rows, unit, tie_in=self.tie_in)
+        flagged = flagged_stations(filled, unit)
+        self.preview.warn_color = QColor(palette_named(QApplication.instance().property("theme_name") or "dark").warning_text)
+        pts = [(r.ns or 0.0, r.ew or 0.0, r.tvd or 0.0, r.vsec or 0.0) for r in filled]
+        if self.tie_in is not None and self.tie_in.tvd is not None:
+            t = self.tie_in
+            pts.insert(0, (t.ns or 0.0, t.ew or 0.0, t.tvd, t.vsec or 0.0))
+        self.preview.set_points(pts, unit, flagged)
+        self._mark_rows(filled, flagged, unit)
+        return survey_findings(filled, unit, existing_last_md=self.tie_in.md if self.tie_in else None,
+                               new_trajectory=not self.uid.isReadOnly())
+
+    def _mark_rows(self, filled, flagged, unit: str) -> None:
+        """Resalta la MD de las estaciones con dogleg sospechoso (color y explicación)."""
+        warn = QColor(palette_named(QApplication.instance().property("theme_name") or "dark").warning_text)
+        normal = self.table.palette().color(QPalette.ColorRole.Text)
+        table_rows = [r for r in range(self.table.rowCount())
+                      if any(_cell(self.table, r, c) for c in range(len(self.headers)))]
+        self.table.blockSignals(True)
+        for i, (r, row) in enumerate(zip(table_rows, filled)):
+            item = self.table.item(r, 1)
+            if item is None:
+                continue
+            bad = i in flagged
+            item.setForeground(warn if bad else normal)
+            item.setToolTip(f"DLS de {row.dls:.2f} {dls_uom(unit)}: revisa inclinación y azimut de esta estación "
+                            "y de la anterior." if bad else "")
+        self.table.blockSignals(False)
 
     def current_errors(self) -> List[str]:
         form = self.form()
         if not form.rows and self.uid.isReadOnly():
             return ["Agrega al menos una estación."]
-        return form.errors(self.limits)
+        return form.errors(self.limits) + self._findings()[0]
+
+    def current_warnings(self) -> List[str]:
+        return self._findings()[1]
 
 
 class MudLogDialog(_TableDialog):

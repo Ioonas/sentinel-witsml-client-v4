@@ -161,3 +161,21 @@ def test_dialog_save_is_primary_and_types_use_a_list(app):
     assert save_button(dlg).objectName() == "Primary"
     editor = dlg.curves.itemDelegateForColumn(2).createEditor(dlg.curves, None, dlg.curves.model().index(0, 2))
     assert "date time" in [editor.itemText(i) for i in range(editor.count())]
+
+
+def test_append_reads_last_station_as_tie_in(app):
+    port, controller, panel, wellbore = _connected_panel(app)
+    traj = ObjectId("trajectory", "T1", "Tray", "W", "B")
+    port.scripted = [WmlsResponse(WmlsResult(1), '<trajectorys xmlns="http://www.witsml.org/schemas/1series" '
+                                  'version="1.4.1.1"><trajectory uid="T1">'
+                                  '<trajectoryStation uid="S1"><md uom="ft">0</md><tvd uom="ft">0</tvd>'
+                                  '<incl uom="dega">0</incl><azi uom="dega">0</azi></trajectoryStation>'
+                                  '<trajectoryStation uid="S2"><md uom="ft">1000</md><tvd uom="ft">995</tvd>'
+                                  '<incl uom="dega">8</incl><azi uom="dega">45</azi><dispNs uom="ft">40</dispNs>'
+                                  '<dispEw uom="ft">41</dispEw></trajectoryStation>'
+                                  '</trajectory></trajectorys>')]
+    controller.request_append(traj)
+    settle(app, controller)
+    tie, unit = controller.append_context(traj)
+    assert unit == "ft" and (tie.uid, tie.md, tie.incl, tie.azi, tie.tvd, tie.ns, tie.ew) == \
+        ("S2", 1000, 8, 45, 995, 40, 41)
