@@ -170,3 +170,18 @@ def test_panel_warns_when_frame_time_looks_like_local_time(env):
     now = datetime.now(timezone.utc)
     panel._on_frame("Equipo T", {"0105": now.strftime("%y%m%d"), "0106": now.strftime("%H%M%S"), "0113": "1"})
     assert "zona" not in panel.clock_hint.text() and "Hora de la trama" in panel.clock_hint.text()
+
+
+def test_controller_remembers_last_frame_per_source(env):
+    app, port, wmls, ctrl, transports, store = env
+    assert ctrl.frame_sources() == [] and ctrl.last_frame("Equipo") == {}
+    add_source(ctrl)
+    ctrl.start(ctrl.sources[0].name)
+    spin(app, ctrl, wmls)
+    transports[-1].on_bytes(b"&&\r\n0110 100\r\n0113 5\r\n!!")
+    transports[-1].on_bytes(b"&&\r\n0110 101\r\n0121 9\r\n!!")
+    spin(app, ctrl, wmls)
+    name = ctrl.sources[0].name
+    assert ctrl.frame_sources() == [name]
+    # Se acumulan los códigos vistos y se queda con el último valor de cada uno.
+    assert ctrl.last_frame(name) == {"0110": "101", "0113": "5", "0121": "9"}

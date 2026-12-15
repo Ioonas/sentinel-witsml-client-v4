@@ -54,6 +54,20 @@ class Wits0Controller(QObject):
         self._timer.setInterval(self.config.settings.send_interval_ms or PUMP_INTERVAL_MS)
         self._timer.timeout.connect(self.pump_all)
         self._prepared.connect(self._on_prepared)
+        self._last_frames: Dict[str, Dict[str, str]] = {}
+        self.frame.connect(self._remember_frame)
+
+    # ---- últimas tramas (para el asistente de mapeo) ---------------------------
+
+    def _remember_frame(self, name: str, frame: object) -> None:
+        self._last_frames.setdefault(name, {}).update(frame)
+
+    def last_frame(self, name: str) -> Dict[str, str]:
+        """Último valor recibido de cada código de la fuente (acumula tramas parciales)."""
+        return dict(self._last_frames.get(name, {}))
+
+    def frame_sources(self) -> List[str]:
+        return sorted(self._last_frames)
 
     # ---- preferencias -------------------------------------------------------
 
