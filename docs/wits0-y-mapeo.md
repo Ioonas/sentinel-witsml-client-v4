@@ -139,3 +139,7 @@ El catálogo de 127 códigos y los 12 perfiles de servicio vienen del cliente an
 - **En tu carpeta de documentos** no hay capturas de tus equipos ni la especificación WITS.
 
 **Decisión en el cliente:** fecha y hora en UTC por omisión, con opción de hora local por perfil. Para confirmarlo con tus equipos, el panel *Fuentes WITS0* muestra la hora de cada trama y su diferencia con el reloj del equipo, y avisa cuando la diferencia es casi de horas exactas (señal de otra zona horaria).
+
+## Cola en disco
+
+Desde el 15-dic-2026, las filas de cada destino esperan en una cola en disco con gzip, con alertas de volumen y cuarentena. Ver `docs/cola-de-transmision.md`.

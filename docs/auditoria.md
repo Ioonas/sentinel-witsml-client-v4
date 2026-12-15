@@ -30,3 +30,15 @@ Registro local de todo lo que el cliente escribe en el servidor: altas, actualiz
 **Verificado en vivo:**
 - Alta de pozo y wellbore, un rechazo `-409`, 5 lotes WITS0 (30 filas) y 3 borrados quedaron registrados en orden y en el archivo.
 - Fase 5 (`tests/integration/test_live_audit.py`): la alta correcta trae su ID de correlación y no deja XML; el rechazo `-409` guarda lo enviado y la respuesta con su propio ID.
+
+## Compresión por antigüedad
+
+- Al abrir la app y cada 24 h, las operaciones más viejas que los días configurados (Configuración › Cola de transmisión › «Comprimir la auditoría después de», 7 por defecto) pasan a `audit-AAAA-MM.jsonl.gz`. El XML de los errores pasa a `audit-xml-AAAA-MM.jsonl.gz`.
+- Los `.gz` no se borran solos.
+- Primero se escribe el `.gz` y después el archivo vivo: un corte a medias puede repetir una línea en el `.gz`, nunca perderla. Las líneas ilegibles se quedan en el archivo vivo.
+- En el panel, «Incluir historial comprimido» carga también lo comprimido. El detalle de un error encuentra su XML también en los `.gz`.
+
+## Eventos de la cola de transmisión
+
+Los cambios de nivel de la cola en disco y las decisiones sobre lotes rechazados también quedan aquí: «Cola en aviso», «Cola alta», «Cola crítica», «Cola normal», «Lote a cuarentena» y «Filas descartadas». Ver `docs/cola-de-transmision.md`.
+
