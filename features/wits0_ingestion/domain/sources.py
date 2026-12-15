@@ -1,7 +1,9 @@
 """Configuración de una fuente WITS0. Dominio puro."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import List
+
+from features.wits0_ingestion.domain.destinations import Destination
 
 BAUD_RATES = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200)
 
@@ -39,6 +41,8 @@ class SourceConfig:
     target_wellbore: str = ""
     target_log: str = ""
     target_log_name: str = ""
+    # Envíos: uno o varios logs, cada uno con su servidor. Reemplaza a target_* (se migra al cargar).
+    destinations: List[Destination] = field(default_factory=list)
 
     def errors(self) -> List[str]:
         errors = []

@@ -7,7 +7,7 @@ desplazamiento. `build_row` convierte una trama en una fila del log y
 `RowBatcher` acumula filas en orden y las entrega en lotes que respetan los
 límites del servidor.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from collections import Counter
@@ -59,6 +59,13 @@ class MappingProfile:
 
     def active(self) -> List[ChannelMapping]:
         return [c for c in self.channels if c.enabled]
+
+    def subset(self, mnemonics: Sequence[str]) -> "MappingProfile":
+        """Perfil con solo esos canales (vacío: el perfil completo)."""
+        if not mnemonics:
+            return self
+        wanted = set(mnemonics)
+        return replace(self, channels=[c for c in self.channels if c.mnemonic in wanted])
 
     def mnemonics(self) -> List[str]:
         return [self.index_mnemonic, *[c.mnemonic for c in self.active()]]

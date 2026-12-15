@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import List
 
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource
+from features.wits0_ingestion.domain.destinations import Destination
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
 
 VERSION = 1
@@ -53,7 +54,14 @@ def _profile(d: dict) -> MappingProfile:
 def _source(d: dict) -> SourceConfig:
     d = dict(d)
     d["kind"] = TransportKind(d["kind"])
-    return SourceConfig(**d)
+    d["destinations"] = [Destination(**x) for x in d.get("destinations", [])]
+    source = SourceConfig(**d)
+    if not source.destinations and source.target_log:
+        # Configuración anterior a la fase de varios destinos: un solo log con la conexión del panel.
+        source.destinations = [Destination("Principal", True, well=source.target_well,
+                                           wellbore=source.target_wellbore, log=source.target_log,
+                                           log_name=source.target_log_name)]
+    return source
 
 
 class ConfigStore:

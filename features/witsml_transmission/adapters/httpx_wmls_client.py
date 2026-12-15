@@ -12,10 +12,19 @@ from shared.app_metadata import APP_NAME, APP_VERSION
 USER_AGENT = f"{APP_NAME.replace(' ', '')}/{APP_VERSION}"
 
 
+def _retry_after(value: str) -> Optional[float]:
+    """Retry-After en segundos (no se interpreta la forma de fecha HTTP)."""
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        return None
+
+
 class WmlsHttpError(RuntimeError):
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, retry_after: Optional[float] = None) -> None:
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
+        self.retry_after = retry_after
 
 
 class HttpxWmlsClient:
@@ -54,6 +63,9 @@ class HttpxWmlsClient:
         self.last_content_encoding = response.headers.get("content-encoding", "")
         if response.status_code in (401, 403):
             raise WmlsHttpError(response.status_code, "credenciales rechazadas")
+        if response.status_code in (429, 503):
+            raise WmlsHttpError(response.status_code, "servidor ocupado",
+                                retry_after=_retry_after(response.headers.get("retry-after", "")))
         try:
             # Un SOAP Fault (HTTP 500) con Result también se interpreta como respuesta WMLS.
             return parse_response(response.content)
