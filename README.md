@@ -5,6 +5,8 @@ Cliente WMLS 1.4.1.1 para Sentinel RT&WS WITSML DataStore 1.0.3.
 **Estado:** Fase 1. La capa de servicio cubre la API WMLS completa del DataStore. El panel *Servidor WMLS* permite conectar, explorar `well → wellbore → log / trayectoria / mudLog`, ver resumen y XML, crear y editar pozos y wellbores; crear log (profundidad o tiempo), trayectoria y mudLog con datos pegados desde Excel o CSV; agregar filas, estaciones o intervalos; borrar filas por rango, una curva, estaciones o intervalos; renombrar; y borrar objetos de abajo hacia arriba. Los datos que exige cada objeto están en `docs/datos-de-creacion.md`.
 
 Los paneles *Fuentes WITS0* y *Mapeo de canales* reciben datos WITS nivel 0 por TCP, UDP o serie y los envían a un log del servidor en tiempo real (`docs/wits0-y-mapeo.md`). Para puertos serie instala `pyserial`.
+
+El panel *Auditoría* registra cada escritura en el servidor, incluidos los fallos (`docs/auditoria.md`).
 Ver `docs/verificacion-api-datastore.md` para la cobertura y los defectos encontrados en el servidor.
 
 ## Alcance

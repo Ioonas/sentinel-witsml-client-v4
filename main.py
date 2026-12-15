@@ -6,6 +6,9 @@ from pathlib import Path
 from PySide6.QtCore import QStandardPaths
 from PySide6.QtWidgets import QApplication
 
+from features.audit.adapters.audit_log import AuditLog
+from features.audit.adapters.auditing_port import AuditingWmlsPort
+from features.audit.presentation.audit_panel import AuditPanel
 from features.channel_mapping.presentation.mapping_panel import MappingPanel
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.wits0_ingestion.presentation.sources_panel import SourcesPanel
@@ -24,13 +27,16 @@ def config_path() -> Path:
 
 
 def build_window() -> MainWindow:
-    controller = WitsmlController(lambda url, user, pwd: HttpxWmlsClient(url, user, pwd))
+    audit = AuditLog(config_path().parent / "audit.jsonl")
+    # Toda escritura al servidor (panel WMLS y fuentes WITS0) pasa por la auditoría.
+    controller = WitsmlController(
+        lambda url, user, pwd: AuditingWmlsPort(HttpxWmlsClient(url, user, pwd), audit, server=url))
     wits0 = Wits0Controller(ConfigStore(config_path()), controller)
     sections = [
         ("Servidor WMLS", WitsmlPanel(controller)),
         ("Fuentes WITS0", SourcesPanel(wits0)),
         ("Mapeo de canales", MappingPanel(wits0)),
-        ("Auditoría", placeholder("Auditoría", "Registro local de operaciones enviadas al servidor. Próxima fase.")),
+        ("Auditoría", AuditPanel(audit)),
         ("Configuración", placeholder("Configuración", "Preferencias de la aplicación. Próxima fase.")),
     ]
     window = MainWindow(sections)

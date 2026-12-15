@@ -140,6 +140,8 @@ def test_main_window_has_wits0_sections(app, tmp_path, monkeypatch):
     names = [window.nav.item(i).text() for i in range(window.nav.count())]
     assert names[:3] == ["Servidor WMLS", "Fuentes WITS0", "Mapeo de canales"]
     assert isinstance(window.pages.widget(1), SourcesPanel) and isinstance(window.pages.widget(2), MappingPanel)
+    from features.audit.presentation.audit_panel import AuditPanel
+    assert names[3] == "Auditoría" and isinstance(window.pages.widget(3), AuditPanel)
 
 
 def test_source_list_wraps_instead_of_scrolling(env):
