@@ -21,6 +21,7 @@ class Settings:
     send_interval_ms: int = 1000    # cada cuánto se envían los lotes de las fuentes WITS0
     reconnect_s: int = 3            # espera antes de reconectar una fuente TCP
     theme: str = "dark"
+    dls_warn_per_30m: float = 10.0  # umbral de dogleg sospechoso al revisar un survey (°/30 m)
 
     def errors(self) -> List[str]:
         errors = []
@@ -30,6 +31,8 @@ class Settings:
             errors.append("El intervalo de envío debe estar entre 250 ms y 60 s.")
         if not 1 <= self.reconnect_s <= 300:
             errors.append("La espera para reconectar debe estar entre 1 y 300 segundos.")
+        if not 1 <= self.dls_warn_per_30m <= 50:
+            errors.append("El umbral de dogleg debe estar entre 1 y 50 °/30 m.")
         if self.theme not in THEMES:
             errors.append(f"El tema debe ser uno de: {', '.join(THEMES)}.")
         return errors

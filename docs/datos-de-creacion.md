@@ -65,9 +65,25 @@ En «Nueva trayectoria» o «Agregar datos» de una trayectoria:
   - Si hay títulos antes de la cabecera, se saltan, y se usa la primera hoja con MD, inclinación y azimut.
   - Se avisa de las conversiones (radianes a grados, longitudes a la unidad de la MD, DLS entre °/30 m y °/100 ft).
   - Los tipos de estación no válidos en WITSML (MWD, gyro: son herramientas, no tipos) pasan a «unknown».
-- **Completar con curvatura mínima:** calcula TVD, N/S, E/W, sección vertical (sobre el azimut de cierre) y DLS solo donde faltan. Lo calculado se ve en cursiva y no reemplaza lo importado. Al agregar estaciones, la última existente es el punto de enlace y la unidad queda fija.
+- **Completar con curvatura mínima:** calcula TVD, N/S, E/W, sección vertical y DLS solo donde faltan. Lo calculado se ve en cursiva y no reemplaza lo importado. Al agregar estaciones, la última existente es el punto de enlace y la unidad queda fija.
 - **Revisión antes de enviar:**
   - Errores, que bloquean: MD repetida o que retrocede, inclinación fuera de 0–180°, azimut fuera de 0–360°, TVD mayor que la MD, MD que no supera la última estación existente.
   - Advertencias: DLS mayor que 10°/30 m (≈10.16°/100 ft), TVD importada que difiere más de 1 m de la calculada, salto de MD de más de 150 m, primera estación sin «tie in point».
   - Los doglegs sospechosos se resaltan en la tabla y en la vista previa (planta y perfil).
 - **Campos que se envían:** `md`, `tvd`, `incl`, `azi`, `dispNs`, `dispEw`, `vertSect` y `dls` (dega/30m o dega/100ft), en el orden del XSD `cs_trajectoryStation`.
+
+### Dirección de la sección vertical (investigación, 14-dic-2026)
+
+La sección vertical se calcula sobre una dirección fija tomada del plan del pozo o del objetivo, no sobre el azimut de cierre:
+
+- **Cómo se registra:** los reportes de planeación la dejan en el encabezado («Vertical Section … Direction 184.39°», «Section Plane»), con un origen +N/−S y +E/−W que normalmente es 0.
+- **Cómo se calcula:** VS = desplazamiento · cos(azimut VS − azimut de cierre), donde el azimut de cierre es la dirección del cabezal a cada estación.
+- **En WITSML 1.4.1.1:** va en `aziVertSect` del encabezado de la trayectoria, con `dispNsVertSectOrig` y `dispEwVertSectOrig` como origen (`grp_trajectory.xsd`).
+
+Lo que hace el cliente:
+
+- «Dirección de la sección vertical» se envía en `aziVertSect`.
+- Al agregar estaciones, la dirección se lee de la trayectoria y no se puede editar.
+- Sin dirección, se usa el azimut de cierre de la última estación como respaldo, con una advertencia, porque cambia conforme avanza el pozo.
+
+El umbral de dogleg sospechoso se configura en Configuración → Trayectorias. Por omisión es 10°/30 m; en pies se usa su equivalente por 100 ft.

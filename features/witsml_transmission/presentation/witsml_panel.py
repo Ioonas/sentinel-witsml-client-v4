@@ -570,7 +570,8 @@ class WitsmlPanel(QWidget):
         wb = self._context
         if not wb:
             return
-        dlg = TrajectoryDialog(self, self.c.limits("WMLS_AddToStore", ObjectType.TRAJECTORY))
+        dlg = TrajectoryDialog(self, self.c.limits("WMLS_AddToStore", ObjectType.TRAJECTORY),
+                               dls_per_30m=self._dls_threshold())
         if dlg.exec():
             self.c.create_growing(ObjectType.TRAJECTORY, wb.uid_well, wb.uid, dlg.form(), *self._parent_names(wb))
 
@@ -601,6 +602,10 @@ class WitsmlPanel(QWidget):
             # Primero se leen los UIDs existentes para no reemplazar estaciones o intervalos.
             self.c.request_append(sel)
 
+    def _dls_threshold(self) -> float:
+        settings = getattr(getattr(self._defaults, "config", None), "settings", None)
+        return getattr(settings, "dls_warn_per_30m", 10.0)
+
     def _open_append(self, sel: ObjectId, existing: frozenset) -> None:
         if sel != self._selected:
             return
@@ -609,7 +614,8 @@ class WitsmlPanel(QWidget):
         if object_type == ObjectType.TRAJECTORY:
             tie_in, unit = self.c.append_context(sel)
             dlg = TrajectoryDialog(self, limits, append_to=sel.uid, name=sel.name, existing_uids=existing,
-                                   tie_in=tie_in, length_uom=unit if unit in ("m", "ft") else "")
+                                   tie_in=tie_in, length_uom=unit if unit in ("m", "ft") else "",
+                                   dls_per_30m=self._dls_threshold(), vs_azimuth=self.c.append_vs_azimuth(sel))
             if dlg.exec():
                 self.c.append_stations(sel, dlg.form().stations())
         elif object_type == ObjectType.MUDLOG:

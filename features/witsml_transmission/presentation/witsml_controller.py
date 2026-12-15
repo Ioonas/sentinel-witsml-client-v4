@@ -19,7 +19,7 @@ from features.witsml_transmission.domain import objects as obj
 from features.witsml_transmission.domain.survey import SurveyRow
 from features.witsml_transmission.domain.capabilities import DataObjectCap, ServerCapabilities
 from features.witsml_transmission.domain.models import ObjectType
-from features.witsml_transmission.domain.readers import ObjectId
+from features.witsml_transmission.domain.readers import ObjectId, trajectory_vs_azimuth
 from features.witsml_transmission.ports.wmls_port import WmlsPort
 
 PortFactory = Callable[[str, str, str], WmlsPort]
@@ -119,6 +119,7 @@ class WitsmlController(QObject):
         # Un solo hilo: las llamadas WMLS se serializan y conservan su orden.
         self._pool = pool or QThreadPool()
         self._append_context: dict = {}  # ObjectId → (punto de enlace, unidad de MD) para agregar estaciones
+        self._append_vs: dict = {}       # ObjectId → aziVertSect de la trayectoria
         self._pool.setMaxThreadCount(1)
         self._port: Optional[WmlsPort] = None
         self.store: Optional[StoreClient] = None
@@ -253,6 +254,10 @@ class WitsmlController(QObject):
                 # Estaciones completas: la última sirve de punto de enlace para calcular las nuevas.
                 nodes, _ = store.read_trajectory(item.uid_well, item.uid_wellbore, item.uid)
                 self._append_context[item] = _tie_in(nodes)
+                header = self._port.get_from_store(
+                    ObjectType.TRAJECTORY, obj.query_xml(ObjectType.TRAJECTORY, item.uid_well, item.uid_wellbore,
+                                                         item.uid), "returnElements=header-only")
+                self._append_vs[item] = trajectory_vs_azimuth(header.xml_out) if header.result.ok else None
             elif object_type == ObjectType.MUDLOG:
                 nodes, _ = store.read_mudlog(item.uid_well, item.uid_wellbore, item.uid)
             else:
@@ -260,6 +265,10 @@ class WitsmlController(QObject):
             return frozenset(n.uid for n in nodes)
 
         self._run(work, lambda uids: self.append_ready.emit(item, uids))
+
+    def append_vs_azimuth(self, item: ObjectId) -> Optional[float]:
+        """Dirección de la sección vertical (aziVertSect) de la trayectoria, si la tiene."""
+        return self._append_vs.get(item)
 
     def append_context(self, item: ObjectId):
         """(última estación como SurveyRow o None, unidad de MD) leídos por request_append."""

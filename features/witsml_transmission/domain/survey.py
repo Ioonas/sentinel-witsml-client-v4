@@ -55,8 +55,16 @@ def _dogleg(i1: float, a1: float, i2: float, a2: float) -> float:
 
 
 def minimum_curvature(rows: Sequence[SurveyRow], length_uom: str, *,
-                      tie_in: Optional[SurveyRow] = None) -> List[SurveyRow]:
-    """Copia de las filas con TVD, N/S, E/W, DLS y sección vertical completados donde falten."""
+                      tie_in: Optional[SurveyRow] = None, vs_azimuth: Optional[float] = None,
+                      vs_origin: Tuple[float, float] = (0.0, 0.0)) -> List[SurveyRow]:
+    """
+    Copia de las filas con TVD, N/S, E/W, DLS y sección vertical completados donde falten.
+
+    Sección vertical: proyección del desplazamiento horizontal (desde vs_origin = (N, E)) sobre la
+    dirección vs_azimuth, que en la práctica es la del plan del pozo o el objetivo
+    (VS = desplazamiento · cos(azimut VS − azimut de cierre)). Sin vs_azimuth se usa el azimut de
+    cierre de la última estación como respaldo.
+    """
     out = [replace(r, computed=set(r.computed)) for r in rows]
     prev = tie_in
     for r in out:
@@ -84,25 +92,28 @@ def minimum_curvature(rows: Sequence[SurveyRow], length_uom: str, *,
                 setattr(r, name, value)
                 r.computed.add(name)
         prev = r
-    # Sección vertical sobre el azimut de cierre (de la superficie a la última estación).
     if out:
-        last = out[-1]
-        closure = math.atan2(last.ew or 0.0, last.ns or 0.0)
+        n0, e0 = vs_origin
+        if vs_azimuth is not None:
+            direction = math.radians(vs_azimuth)
+        else:  # respaldo: azimut de cierre de la última estación
+            last = out[-1]
+            direction = math.atan2((last.ew or 0.0) - e0, (last.ns or 0.0) - n0)
         for r in out:
             if r.vsec is None:
-                r.vsec = (r.ns or 0.0) * math.cos(closure) + (r.ew or 0.0) * math.sin(closure)
+                r.vsec = ((r.ns or 0.0) - n0) * math.cos(direction) + ((r.ew or 0.0) - e0) * math.sin(direction)
                 r.computed.add("vsec")
     return out
 
 
 def survey_findings(rows: Sequence[SurveyRow], length_uom: str, *, existing_last_md: Optional[float] = None,
-                    new_trajectory: bool = False, original: Optional[Sequence[SurveyRow]] = None
-                    ) -> Tuple[List[str], List[str]]:
+                    new_trajectory: bool = False, original: Optional[Sequence[SurveyRow]] = None,
+                    dls_per_30m: float = DLS_WARN_PER_30M) -> Tuple[List[str], List[str]]:
     """(errores que bloquean el envío, advertencias). `rows` ya pasadas por minimum_curvature."""
     errors: List[str] = []
     warnings: List[str] = []
     u = length_uom
-    limit = dls_limit(u)
+    limit = dls_limit(u, dls_per_30m)
     if existing_last_md is not None and rows and rows[0].md <= existing_last_md:
         errors.append(f"La primera MD nueva ({rows[0].md:g} {u}) debe superar la última estación existente "
                       f"({existing_last_md:g} {u}).")
@@ -140,12 +151,12 @@ def survey_findings(rows: Sequence[SurveyRow], length_uom: str, *, existing_last
     return errors, warnings
 
 
-def dls_limit(length_uom: str) -> float:
-    """Umbral de dogleg sospechoso: 10°/30 m, o su equivalente por 100 ft (≈10.16)."""
-    return DLS_WARN_PER_30M * (100 * M_PER_FT) / 30.0 if length_uom == "ft" else DLS_WARN_PER_30M
+def dls_limit(length_uom: str, per_30m: float = DLS_WARN_PER_30M) -> float:
+    """Umbral de dogleg sospechoso en la unidad del survey (per_30m en °/30 m; en pies, por 100 ft)."""
+    return per_30m * (100 * M_PER_FT) / 30.0 if length_uom == "ft" else per_30m
 
 
-def flagged_stations(rows: Sequence[SurveyRow], length_uom: str) -> Set[int]:
+def flagged_stations(rows: Sequence[SurveyRow], length_uom: str, per_30m: float = DLS_WARN_PER_30M) -> Set[int]:
     """Índices (desde 0) de las estaciones con DLS por encima del umbral."""
-    limit = dls_limit(length_uom)
+    limit = dls_limit(length_uom, per_30m)
     return {i for i, r in enumerate(rows) if r.dls is not None and r.dls > limit}

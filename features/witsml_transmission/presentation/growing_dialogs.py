@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 from features.witsml_transmission.adapters.survey_files import SurveyFileError, read_survey
 from features.witsml_transmission.domain import units
 from features.witsml_transmission.domain.survey import (
-    SurveyRow, dls_uom, flagged_stations, minimum_curvature, survey_findings,
+    DLS_WARN_PER_30M, SurveyRow, dls_uom, flagged_stations, minimum_curvature, survey_findings,
 )
 from ui.styles.tokens import palette_named
 from features.witsml_transmission.domain.capabilities import DataObjectCap
@@ -432,9 +432,11 @@ class TrajectoryDialog(_TableDialog):
 
     def __init__(self, parent: Optional[QWidget], limits: DataObjectCap, *, append_to: str = "",
                  name: str = "", existing_uids: frozenset = frozenset(), tie_in: Optional[SurveyRow] = None,
-                 length_uom: str = "") -> None:
+                 length_uom: str = "", dls_per_30m: float = DLS_WARN_PER_30M,
+                 vs_azimuth: Optional[float] = None) -> None:
         self.existing_uids = existing_uids
         self.tie_in = tie_in
+        self.dls_per_30m = dls_per_30m
         self._computed: set = set()
         self._writing = False
         title = f"Agregar estaciones a {name or append_to}" if append_to else "Nueva trayectoria"
@@ -444,6 +446,17 @@ class TrajectoryDialog(_TableDialog):
                          "Si no das UID se genera el siguiente libre.",
                          uid=append_to, name=name or append_to, fixed_identity=bool(append_to))
         self.setMinimumWidth(860)
+        # Dirección de la sección vertical: la del plan del pozo u objetivo (WITSML aziVertSect).
+        self.vs_azimuth = QLineEdit("" if vs_azimuth is None else format(vs_azimuth, "g"))
+        self.vs_azimuth.setPlaceholderText("Azimut del plan u objetivo, en grados (p. ej. 184.39)")
+        self.vs_azimuth.setToolTip("La sección vertical proyecta el desplazamiento sobre esta dirección. "
+                                   "Sin ella se usa el azimut de cierre de la última estación, que cambia "
+                                   "conforme avanza el pozo.")
+        if append_to:
+            self.vs_azimuth.setReadOnly(True)
+            self.vs_azimuth.setToolTip("Dirección guardada en la trayectoria (aziVertSect).")
+        self.header.addRow("Dirección de la sección vertical", self.vs_azimuth)
+        self.vs_azimuth.textChanged.connect(self._compute_changed)
         # Diez columnas: cada una a su contenido (se desplaza si no cabe) para no cortar encabezados.
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
@@ -589,7 +602,8 @@ class TrajectoryDialog(_TableDialog):
         self._computed.clear()
         rows = self._survey_rows() if self.compute.isChecked() else None
         if rows:
-            filled = minimum_curvature(rows, self.uom.currentText(), tie_in=self.tie_in)
+            filled = minimum_curvature(rows, self.uom.currentText(), tie_in=self.tie_in,
+                                       vs_azimuth=self._vs_direction())
             table_rows = [r for r in range(self.table.rowCount())
                           if any(_cell(self.table, r, c) for c in range(len(self.headers)))]
             for r, row in zip(table_rows, filled):
@@ -621,7 +635,14 @@ class TrajectoryDialog(_TableDialog):
         rows = [StationRow(uid=v[0], md=v[1], tvd=v[2], incl=v[3], azi=v[4], type_traj_station=v[5],
                            ns=v[6], ew=v[7], vsec=v[8], dls=v[9]) for v in self._values()]
         return TrajectoryForm(self.uid.text().strip(), self.name.text().strip(), rows, self.uom.currentText(),
-                              existing_uids=self.existing_uids)
+                              existing_uids=self.existing_uids, azi_vert_sect=self.vs_azimuth.text().strip())
+
+    def _vs_direction(self) -> Optional[float]:
+        try:
+            value = float(self.vs_azimuth.text().replace(",", "."))
+        except ValueError:
+            return None
+        return value if 0 <= value <= 360 else None
 
     def _findings(self):
         rows = self._survey_rows()
@@ -629,8 +650,8 @@ class TrajectoryDialog(_TableDialog):
             self.preview.set_points([], self.uom.currentText())
             return [], []
         unit = self.uom.currentText()
-        filled = minimum_curvature(rows, unit, tie_in=self.tie_in)
-        flagged = flagged_stations(filled, unit)
+        filled = minimum_curvature(rows, unit, tie_in=self.tie_in, vs_azimuth=self._vs_direction())
+        flagged = flagged_stations(filled, unit, self.dls_per_30m)
         self.preview.warn_color = QColor(palette_named(QApplication.instance().property("theme_name") or "dark").warning_text)
         pts = [(r.ns or 0.0, r.ew or 0.0, r.tvd or 0.0, r.vsec or 0.0) for r in filled]
         if self.tie_in is not None and self.tie_in.tvd is not None:
@@ -638,8 +659,12 @@ class TrajectoryDialog(_TableDialog):
             pts.insert(0, (t.ns or 0.0, t.ew or 0.0, t.tvd, t.vsec or 0.0))
         self.preview.set_points(pts, unit, flagged)
         self._mark_rows(filled, flagged, unit)
-        return survey_findings(filled, unit, existing_last_md=self.tie_in.md if self.tie_in else None,
-                               new_trajectory=not self.uid.isReadOnly())
+        errors, warnings = survey_findings(filled, unit, existing_last_md=self.tie_in.md if self.tie_in else None,
+                                           new_trajectory=not self.uid.isReadOnly(), dls_per_30m=self.dls_per_30m)
+        if self._vs_direction() is None and any("vsec" in r.computed for r in filled):
+            warnings.append("Sin dirección de sección vertical: se usa el azimut de cierre de la última estación. "
+                            "Escribe la dirección del plan para que la sección vertical no cambie al avanzar el pozo.")
+        return errors, warnings
 
     def _mark_rows(self, filled, flagged, unit: str) -> None:
         """Resalta la MD de las estaciones con dogleg sospechoso (color y explicación)."""

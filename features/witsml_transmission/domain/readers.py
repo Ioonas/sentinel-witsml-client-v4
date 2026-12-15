@@ -1,4 +1,5 @@
 """Lectura de XMLout WITSML 1.4.1.1 a estructuras simples. Dominio puro."""
+import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 from xml.etree import ElementTree
@@ -182,3 +183,18 @@ def log_curve_infos(xml_out: str) -> List[tuple]:
         return []
     return [(_child_text(c, "mnemonic"), _child_text(c, "unit"), c.get("uid", ""))
             for c in log if _local(c.tag) == "logCurveInfo"]
+
+
+def trajectory_vs_azimuth(xml_out: str) -> Optional[float]:
+    """aziVertSect del encabezado de una trayectoria (en grados), o None."""
+    root = _root(xml_out)
+    if root is None:
+        return None
+    for el in root.iter():
+        if _local(el.tag) == "aziVertSect" and (el.text or "").strip():
+            try:
+                value = float(el.text)
+            except ValueError:
+                return None
+            return math.degrees(value) if el.get("uom") == "rad" else value
+    return None

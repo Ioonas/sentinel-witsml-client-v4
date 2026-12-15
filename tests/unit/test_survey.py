@@ -97,3 +97,24 @@ def test_flagged_stations_are_the_suspicious_doglegs():
     from features.witsml_transmission.domain.survey import flagged_stations
     data = minimum_curvature(rows((0, 19, 132), (30, 20, 132), (60, 21, 132), (90, 22, 312), (120, 23, 132)), "m")
     assert flagged_stations(data, "m") == {3, 4}
+
+
+def test_vertical_section_uses_the_plan_direction():
+    out = minimum_curvature(rows((0, 0, 0), (100, 30, 90)), "m", vs_azimuth=0.0)
+    assert out[-1].vsec == pytest.approx(out[-1].ns, abs=1e-9)  # dirección norte: VS = N/S
+    out = minimum_curvature(rows((0, 0, 0), (100, 30, 90)), "m", vs_azimuth=90.0)
+    assert out[-1].vsec == pytest.approx(out[-1].ew, abs=1e-9)
+
+
+def test_vertical_section_origin_offset():
+    out = minimum_curvature(rows((0, 0, 0), (100, 30, 90)), "m", vs_azimuth=90.0, vs_origin=(0.0, 5.0))
+    assert out[-1].vsec == pytest.approx(out[-1].ew - 5.0, abs=1e-9)
+
+
+def test_dls_threshold_is_configurable():
+    from features.witsml_transmission.domain.survey import flagged_stations
+    data = minimum_curvature(rows((0, 0, 0), (30, 6, 0)), "m")  # 6°/30 m
+    assert flagged_stations(data, "m") == set()
+    assert flagged_stations(data, "m", per_30m=5.0) == {1}
+    errors, warnings = survey_findings(data, "m", dls_per_30m=5.0)
+    assert any("DLS" in w for w in warnings)

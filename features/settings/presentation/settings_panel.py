@@ -7,6 +7,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QComboBox,
+    QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -81,6 +82,19 @@ class SettingsPanel(QWidget):
         self._row(g, "Reconectar TCP tras", self.reconnect)
         root.addWidget(rt)
 
+        traj = QGroupBox("Trayectorias")
+        tf = QFormLayout(traj)
+        self.dls_threshold = QDoubleSpinBox()
+        self.dls_threshold.setRange(1.0, 50.0)
+        self.dls_threshold.setDecimals(1)
+        self.dls_threshold.setSingleStep(0.5)
+        self.dls_threshold.setSuffix(" °/30 m")
+        self.dls_threshold.setValue(cfg.settings.dls_warn_per_30m)
+        self.dls_threshold.setToolTip("Al revisar un survey, las estaciones con un DLS mayor se marcan como "
+                                      "sospechosas. En pies se aplica el equivalente por 100 ft.")
+        self._row(tf, "Umbral de dogleg sospechoso", self.dls_threshold)
+        root.addWidget(traj)
+
         look = QGroupBox("Apariencia")
         h = QFormLayout(look)
         self.theme = QComboBox()
@@ -122,10 +136,11 @@ class SettingsPanel(QWidget):
         root.addStretch(1)
 
         # Sin flechas: con la hoja de estilo se dibujan casi invisibles; teclado y rueda siguen funcionando.
-        for spin in (self.timeout, self.interval, self.reconnect):
+        for spin in (self.timeout, self.interval, self.reconnect, self.dls_threshold):
             spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         for w in (self.url, self.user):
             w.textChanged.connect(self._validate)
+        self.dls_threshold.valueChanged.connect(self._validate)
         for w in (self.timeout, self.interval, self.reconnect):
             w.valueChanged.connect(self._validate)
         self.theme.currentIndexChanged.connect(self._validate)
@@ -133,7 +148,8 @@ class SettingsPanel(QWidget):
         self._validate()
 
     def _settings(self) -> Settings:
-        return Settings(self.timeout.value(), self.interval.value(), self.reconnect.value(), self.theme.currentData())
+        return Settings(self.timeout.value(), self.interval.value(), self.reconnect.value(), self.theme.currentData(),
+                        dls_warn_per_30m=self.dls_threshold.value())
 
     def _validate(self) -> None:
         self.status.clear()

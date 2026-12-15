@@ -100,3 +100,24 @@ def test_dialog_opens_with_fixed_unit_without_slot_errors(app, capfd):
     TrajectoryDialog(None, LIMITS, append_to="T", name="T", length_uom="ft",
                      tie_in=SurveyRow(100, 1, 1, tvd=99.9, ns=0, ew=0))
     assert "Traceback" not in capfd.readouterr().err
+
+
+def test_vertical_section_direction_and_threshold(app):
+    dlg = new_dialog(dls_per_30m=5.0)
+    dlg.paste_rows("0,0,0,0,tie in point\n30,,6,0\n130,,6,0")
+    assert "DLS" in dlg.warnings.text()            # 6°/30 m supera el umbral de 5
+    assert "azimut de cierre" in dlg.warnings.text()  # sin dirección del plan
+    dlg.vs_azimuth.setText("0")
+    dlg.compute.setChecked(True)
+    assert "azimut de cierre" not in dlg.warnings.text()
+    vs, ns = (dlg.table.item(2, col(dlg, h)).text() for h in ("Sec. vertical", "N/S"))
+    assert vs == ns
+    assert "<aziVertSect" in dlg.form().to_xml("W", "B")
+    dlg.vs_azimuth.setText("400")
+    assert not save(dlg).isEnabled()
+
+
+def test_append_keeps_the_trajectory_direction(app):
+    dlg = new_dialog(append_to="T1", name="Tray", tie_in=SurveyRow(100, 1, 1, tvd=99.9, ns=0, ew=0),
+                     vs_azimuth=184.39)
+    assert dlg.vs_azimuth.text() == "184.39" and dlg.vs_azimuth.isReadOnly()

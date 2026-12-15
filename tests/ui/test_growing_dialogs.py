@@ -179,3 +179,18 @@ def test_append_reads_last_station_as_tie_in(app):
     tie, unit = controller.append_context(traj)
     assert unit == "ft" and (tie.uid, tie.md, tie.incl, tie.azi, tie.tvd, tie.ns, tie.ew) == \
         ("S2", 1000, 8, 45, 995, 40, 41)
+
+
+def test_append_reads_vertical_section_direction(app):
+    port, controller, panel, wellbore = _connected_panel(app)
+    traj = ObjectId("trajectory", "T1", "Tray", "W", "B")
+    ns = 'xmlns="http://www.witsml.org/schemas/1series" version="1.4.1.1"'
+    port.scripted = [
+        WmlsResponse(WmlsResult(1), f'<trajectorys {ns}><trajectory uid="T1"><trajectoryStation uid="S1">'
+                                    '<md uom="m">0</md><incl uom="dega">0</incl><azi uom="dega">0</azi>'
+                                    '</trajectoryStation></trajectory></trajectorys>'),
+        WmlsResponse(WmlsResult(1), f'<trajectorys {ns}><trajectory uid="T1"><name>T</name>'
+                                    '<aziVertSect uom="dega">184.39</aziVertSect></trajectory></trajectorys>')]
+    controller.request_append(traj)
+    settle(app, controller)
+    assert controller.append_vs_azimuth(traj) == 184.39

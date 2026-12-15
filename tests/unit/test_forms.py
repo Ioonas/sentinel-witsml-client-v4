@@ -120,3 +120,14 @@ def test_full_station_xml_follows_schema_order():
     assert order == ["<md", "<tvd", "<incl", "<azi", "<dispNs", "<dispEw", "<vertSect", "<dls"]
     assert sorted(order, key=xml.index) == order
     assert '<dispNs uom="ft">1.0</dispNs>' in xml and '<dls uom="dega/100ft">1.5</dls>' in xml
+
+
+def test_trajectory_header_carries_vertical_section_azimuth():
+    from features.witsml_transmission.domain import objects as o
+    xml = o.trajectory_xml("W", "B", "T", "S", [o.TrajectoryStation("S1", 0.0)], azi_vert_sect=184.39)
+    assert '<aziVertSect uom="dega">184.39</aziVertSect>' in xml
+    assert xml.index("<aziVertSect") < xml.index("<trajectoryStation")
+    form = TrajectoryForm("T", "S", [StationRow("", "0")], azi_vert_sect="184.39")
+    assert "<aziVertSect" in form.to_xml("W", "B") and form.errors(LIMITS) == []
+    assert any("sección vertical" in e for e in TrajectoryForm("T", "S", [StationRow("", "0")],
+                                                               azi_vert_sect="400").errors(LIMITS))

@@ -42,6 +42,7 @@ def test_imported_survey_is_created_and_extended(tmp_path):
             dlg.uid.setText(t)
             dlg.name.setText("SWC survey MWD")
             dlg.import_file(path)
+            dlg.vs_azimuth.setText("132")  # dirección del plan
             dlg.compute.setChecked(True)
             assert dlg.current_errors() == [], dlg.current_errors()
             form = dlg.form()
@@ -49,6 +50,10 @@ def test_imported_survey_is_created_and_extended(tmp_path):
                            form.to_xml(w, b, name_well="SWC survey", name_wellbore="SWC survey wb"), t)
             nodes, _ = store.read_trajectory(w, b, t)
             assert len(nodes) == 16 and nodes[-1].values["md_uom"] == "ft"
+            from features.witsml_transmission.domain.readers import trajectory_vs_azimuth
+            header = port.get_from_store(ObjectType.TRAJECTORY, o.query_xml(ObjectType.TRAJECTORY, w, b, t),
+                                         "returnElements=header-only")
+            assert trajectory_vs_azimuth(header.xml_out) == 132
             last = nodes[-1].values
             assert float(last["tvd"]) < 1425 and float(last["dispEw"]) > 0 and float(last["dispNs"]) < 0
             assert "dls" in last and float(last["dls"]) == pytest.approx(2.0, abs=0.05)

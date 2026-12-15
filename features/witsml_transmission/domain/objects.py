@@ -211,8 +211,10 @@ def _station_xml(s: TrajectoryStation) -> str:
 
 def trajectory_xml(well_uid: str, wellbore_uid: str, uid: str, name: str,
                    stations: Sequence[TrajectoryStation] = (), *,
-                   name_well: str = "", name_wellbore: str = "") -> str:
+                   name_well: str = "", name_wellbore: str = "", azi_vert_sect: Optional[float] = None) -> str:
+    # aziVertSect: dirección de la sección vertical (plan u objetivo); va antes de las estaciones (grp_trajectory).
     body = (_parent_names(well_uid, wellbore_uid, name_well, name_wellbore) + _el("name", name)
+            + _el("aziVertSect", azi_vert_sect, "dega")
             + "".join(_station_xml(s) for s in stations))
     return _wrap(ObjectType.TRAJECTORY,
                  f"<trajectory{_attrs(well_uid, wellbore_uid, uid)}>{body}</trajectory>")

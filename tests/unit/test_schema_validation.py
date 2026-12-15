@@ -30,7 +30,7 @@ CASES = [
         o.TrajectoryStation("S1", 0.0, type_traj_station="tie in point", tvd=0.0, incl=0.0, azi=0.0,
                             disp_ns=0.0, disp_ew=0.0, vert_sect=0.0, dls=0.0),
         o.TrajectoryStation("S2", 100.0, "ft", "unknown", tvd=99.9, incl=2.5, azi=45.0, disp_ns=1.5,
-                            disp_ew=1.5, vert_sect=2.1, dls=2.5, dls_uom="dega/100ft")])),
+                            disp_ew=1.5, vert_sect=2.1, dls=2.5, dls_uom="dega/100ft")], azi_vert_sect=184.39)),
     ("mudLog", lambda: o.mudlog_xml("W1", "B1", "M1", "Mud", [o.GeologyInterval("G1", 100, 110)])),
 ]
 

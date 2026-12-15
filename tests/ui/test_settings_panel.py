@@ -79,3 +79,12 @@ def test_rows_hold_widgets_not_loose_layouts(env):  # noqa: F811
         for row in range(form.rowCount()):
             field = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
             assert field is None or field.layout() is None, f"fila {row} con layout suelto"
+
+
+def test_dls_threshold_is_saved(env):  # noqa: F811
+    app, port, wmls, ctrl, transports, store = env
+    panel = SettingsPanel(ctrl, data_dir=store.path.parent, on_theme=lambda t: None)
+    assert panel.dls_threshold.value() == 10.0 and "30 m" in panel.dls_threshold.suffix()
+    panel.dls_threshold.setValue(6.5)
+    panel.save_btn.click()
+    assert store.load().settings.dls_warn_per_30m == 6.5

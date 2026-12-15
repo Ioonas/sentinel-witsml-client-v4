@@ -191,6 +191,7 @@ class TrajectoryForm:
     md_uom: str = "m"
     # UIDs ya presentes en el servidor: al agregar, un UID repetido reemplazaría esa estación.
     existing_uids: frozenset = frozenset()
+    azi_vert_sect: str = ""  # dirección de la sección vertical en grados (plan u objetivo); vacía: no se envía
 
     def stations(self) -> List[o.TrajectoryStation]:
         num = lambda v: float(v) if v else None  # noqa: E731
@@ -222,12 +223,16 @@ class TrajectoryForm:
             if (r.type_traj_station or "unknown") not in units.TRAJ_STATION_TYPES:
                 errors.append(f"Estación {i}: tipo de estación «{r.type_traj_station}» no válido en WITSML.")
         errors += _length_error("Unidad de profundidad", self.md_uom)
+        if self.azi_vert_sect and (not _is_number(self.azi_vert_sect)
+                                   or not 0 <= float(self.azi_vert_sect) <= 360):
+            errors.append("La dirección de la sección vertical debe ser un azimut entre 0 y 360°.")
         return errors + _nodes_error(len(self.rows), limits)
 
     def to_xml(self, well_uid: str, wellbore_uid: str, *, name_well: str = "",
                name_wellbore: str = "") -> str:
+        azi = float(self.azi_vert_sect) if _is_number(self.azi_vert_sect) else None
         return o.trajectory_xml(well_uid, wellbore_uid, self.uid, self.name, self.stations(),
-                                name_well=name_well, name_wellbore=name_wellbore)
+                                name_well=name_well, name_wellbore=name_wellbore, azi_vert_sect=azi)
 
 
 @dataclass
