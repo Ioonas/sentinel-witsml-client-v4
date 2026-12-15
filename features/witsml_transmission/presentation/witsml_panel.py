@@ -48,6 +48,7 @@ from features.witsml_transmission.presentation.growing_dialogs import (
 )
 from features.witsml_transmission.presentation.summary import pretty_xml, summarize
 from features.witsml_transmission.presentation.witsml_controller import ServerInfo, WitsmlController
+from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from shared.timefmt import local_offset
 
 DEFAULT_URL = "https://www.witsml.sentinel.com.mx/witsml"
@@ -147,9 +148,10 @@ class WellboreDialog(WellDialog):
 
 
 class WitsmlPanel(QWidget):
-    def __init__(self, controller: WitsmlController, defaults=None) -> None:
+    def __init__(self, controller: WitsmlController, defaults=None, gate: Optional[LicenseGate] = None) -> None:
         """defaults: objeto con config.server_url/server_user y remember_server(url, user)."""
         super().__init__()
+        self.gate = gate or AllowAllGate()
         self.c = controller
         self._defaults = defaults
         self._items: Dict[tuple, QTreeWidgetItem] = {}
@@ -510,7 +512,9 @@ class WitsmlPanel(QWidget):
         growing = kind in ("log", "trajectory", "mudLog")
         has_wb = on and self._context is not None
         self.new_log_btn.setEnabled(has_wb)
-        self.new_traj_btn.setEnabled(has_wb)
+        traj_ok = self.gate.allows(Module.TRAJECTORY)
+        self.new_traj_btn.setEnabled(has_wb and traj_ok)
+        self.new_traj_btn.setToolTip("" if traj_ok else requirement_hint(Module.TRAJECTORY))
         self.new_mud_btn.setEnabled(has_wb)
         self.append_btn.setEnabled(on and growing)
         self.delete_data_btn.setEnabled(on and growing)

@@ -51,10 +51,10 @@ def build_window() -> MainWindow:
     wits0 = Wits0Controller(store, controller)
     holder["wits0"] = wits0
     sections = [
-        ("Servidor WMLS", WitsmlPanel(controller, defaults=wits0)),
+        ("Servidor WMLS", WitsmlPanel(controller, defaults=wits0, gate=wits0.gate)),
         ("Fuentes WITS0", SourcesPanel(wits0)),
         ("Mapeo de canales", MappingPanel(wits0)),
-        ("Auditoría", AuditPanel(audit)),
+        ("Auditoría", AuditPanel(audit, gate=wits0.gate)),
         ("Configuración", SettingsPanel(wits0, data_dir=config_path().parent, on_theme=apply_theme)),
     ]
     window = MainWindow(sections)

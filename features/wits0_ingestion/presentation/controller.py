@@ -12,10 +12,11 @@ from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
 from features.channel_mapping.domain.mapping import MappingProfile
 from features.wits0_ingestion.adapters.transports import make_transport
 from features.wits0_ingestion.application.pipeline import Pipeline
-from features.wits0_ingestion.domain.sources import SourceConfig
+from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.presentation.witsml_controller import WitsmlController, describe_error
 from shared.config_store import ConfigStore
+from shared.licensing import AllowAllGate, LicenseDenied, LicenseGate, Module
 
 PUMP_INTERVAL_MS = 1000
 
@@ -55,6 +56,7 @@ class Wits0Controller(QObject):
         self._timer.timeout.connect(self.pump_all)
         self._prepared.connect(self._on_prepared)
         self._last_frames: Dict[str, Dict[str, str]] = {}
+        self.gate: LicenseGate = AllowAllGate()  # la reemplaza el SLA en la fase de licencias
         self.frame.connect(self._remember_frame)
 
     # ---- últimas tramas (para el asistente de mapeo) ---------------------------
@@ -151,6 +153,8 @@ class Wits0Controller(QObject):
         if cfg is None or self.is_running(name):
             return
         problems = cfg.errors()
+        if cfg.kind == TransportKind.SERIAL and not self.gate.allows(Module.SERIAL):
+            problems = [str(LicenseDenied(Module.SERIAL))]
         if problems:
             self.error.emit(name, " ".join(problems))
             return

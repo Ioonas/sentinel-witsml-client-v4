@@ -1,5 +1,6 @@
 """Panel "Auditoría": registro local de lo que el cliente escribió en el servidor."""
 import csv
+from typing import Optional
 from datetime import datetime
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from features.audit.adapters.audit_log import AuditLog
 from features.audit.domain.entry import AuditEntry
+from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import DARK
 
 COLUMNS = ["Hora", "Operación", "Objeto", "UID", "Pozo / wellbore", "Detalle", "Resultado", "Mensaje", "ms"]
@@ -53,8 +55,9 @@ def _cells(e: AuditEntry):
 
 
 class AuditPanel(QWidget):
-    def __init__(self, log: AuditLog) -> None:
+    def __init__(self, log: AuditLog, gate: Optional[LicenseGate] = None) -> None:
         super().__init__()
+        self.gate = gate or AllowAllGate()
         self.log = log
         self._bridge = _Bridge()
         self._bridge.arrived.connect(self._prepend)
@@ -118,6 +121,9 @@ class AuditPanel(QWidget):
         self.operation.currentIndexChanged.connect(self._apply_filter)
         self.only_errors.toggled.connect(self._apply_filter)
         self.export_btn.clicked.connect(self._export)
+        if not self.gate.allows(Module.REPORTING):
+            self.export_btn.setEnabled(False)
+            self.export_btn.setToolTip(requirement_hint(Module.REPORTING))
 
     def _prepend(self, e: AuditEntry) -> None:
         self.table.insertRow(0)

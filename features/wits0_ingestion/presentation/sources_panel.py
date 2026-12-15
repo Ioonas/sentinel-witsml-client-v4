@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from features.channel_mapping.domain.mapping import clock_check
 from features.wits0_ingestion.domain.sources import BAUD_RATES, TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.wits0_ingestion.presentation.controller import Wits0Controller
+from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 
 _KINDS = list(TRANSPORT_LABELS)
 _STATE_TEXT = {
@@ -44,8 +45,9 @@ CONSOLE_LINES = 2000
 
 class SourceDialog(QDialog):
     def __init__(self, parent: Optional[QWidget], profiles, config: Optional[SourceConfig] = None,
-                 existing_names=()) -> None:
+                 existing_names=(), gate: Optional[LicenseGate] = None) -> None:
         super().__init__(parent)
+        self.gate = gate or AllowAllGate()
         self.setWindowTitle("Editar fuente" if config else "Nueva fuente WITS0")
         self.setMinimumWidth(520)
         self._original = config.name if config else ""
@@ -59,6 +61,10 @@ class SourceDialog(QDialog):
         self.kind = QComboBox()
         self.kind.addItems([TRANSPORT_LABELS[k] for k in _KINDS])
         self.kind.setCurrentIndex(_KINDS.index(cfg.kind))
+        if not self.gate.allows(Module.SERIAL):
+            item = self.kind.model().item(_KINDS.index(TransportKind.SERIAL))
+            item.setEnabled(False)
+            item.setToolTip(requirement_hint(Module.SERIAL))
         self.host = QLineEdit(cfg.host)
         self.bind_host = QLineEdit(cfg.bind_host)
         self.bind_host.setToolTip("0.0.0.0 escucha en todas las interfaces de red del equipo.")
@@ -375,7 +381,8 @@ class SourcesPanel(QWidget):
     # ---- acciones ----------------------------------------------------------
 
     def _dialog(self, cfg: Optional[SourceConfig] = None) -> Optional[SourceConfig]:
-        dlg = SourceDialog(self, [p.name for p in self.c.profiles], cfg, [s.name for s in self.c.sources])
+        dlg = SourceDialog(self, [p.name for p in self.c.profiles], cfg, [s.name for s in self.c.sources],
+                           gate=self.c.gate)
         return dlg.config() if dlg.exec() else None
 
     def _new(self) -> None:
