@@ -41,17 +41,36 @@ class Wits0Controller(QObject):
     _prepared = Signal(str, object)   # interno: el log destino está listo (vuelve al hilo de la interfaz)
 
     def __init__(self, store: ConfigStore, wmls: WitsmlController, *,
-                 transport_factory=make_transport) -> None:
+                 transport_factory=None) -> None:
         super().__init__()
-        self.store, self.wmls, self._factory = store, wmls, transport_factory
+        self.store, self.wmls = store, wmls
         self.config = store.load()
+        self._factory = transport_factory or (
+            lambda cfg: make_transport(cfg, reconnect_seconds=self.config.settings.reconnect_s))
         self._pipelines: Dict[str, Pipeline] = {}
         self._pool = QThreadPool()
         self._pool.setMaxThreadCount(1)  # envíos en orden, uno a la vez
         self._timer = QTimer(self)
-        self._timer.setInterval(PUMP_INTERVAL_MS)
+        self._timer.setInterval(self.config.settings.send_interval_ms or PUMP_INTERVAL_MS)
         self._timer.timeout.connect(self.pump_all)
         self._prepared.connect(self._on_prepared)
+
+    # ---- preferencias -------------------------------------------------------
+
+    def save_settings(self, settings, server_url: str, server_user: str) -> None:
+        problems = settings.errors()
+        if problems:
+            raise ValueError(" ".join(problems))
+        self.config.settings = settings
+        self.config.server_url, self.config.server_user = server_url, server_user
+        self.store.save(self.config)
+        self._timer.setInterval(settings.send_interval_ms)
+
+    def remember_server(self, url: str, user: str) -> None:
+        """Recuerda la última URL y cuenta usadas (nunca el secreto)."""
+        if (url, user) != (self.config.server_url, self.config.server_user):
+            self.config.server_url, self.config.server_user = url, user
+            self.store.save(self.config)
 
     # ---- perfiles -----------------------------------------------------------
 

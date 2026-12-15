@@ -204,9 +204,9 @@ class SerialTransport(_Transport):
             self._port = None
 
 
-def make_transport(config: SourceConfig) -> _Transport:
+def make_transport(config: SourceConfig, reconnect_seconds: float = 3.0) -> _Transport:
     if config.kind == TransportKind.TCP_CLIENT:
-        return TcpClientTransport(config.host, config.port)
+        return TcpClientTransport(config.host, config.port, reconnect_seconds=reconnect_seconds)
     if config.kind == TransportKind.TCP_SERVER:
         return TcpServerTransport(config.bind_host, config.port)
     if config.kind == TransportKind.UDP:

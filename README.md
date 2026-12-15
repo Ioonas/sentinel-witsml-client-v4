@@ -6,7 +6,7 @@ Cliente WMLS 1.4.1.1 para Sentinel RT&WS WITSML DataStore 1.0.3.
 
 Los paneles *Fuentes WITS0* y *Mapeo de canales* reciben datos WITS nivel 0 por TCP, UDP o serie y los envían a un log del servidor en tiempo real (`docs/wits0-y-mapeo.md`). Para puertos serie instala `pyserial`.
 
-El panel *Auditoría* registra cada escritura en el servidor, incluidos los fallos (`docs/auditoria.md`).
+El panel *Auditoría* registra cada escritura en el servidor, incluidos los fallos (`docs/auditoria.md`). El panel *Configuración* guarda las preferencias (`docs/configuracion.md`).
 Ver `docs/verificacion-api-datastore.md` para la cobertura y los defectos encontrados en el servidor.
 
 ## Alcance

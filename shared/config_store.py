@@ -11,6 +11,27 @@ from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfi
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
 
 VERSION = 1
+THEMES = ("dark", "light")
+
+
+@dataclass
+class Settings:
+    request_timeout_s: int = 60     # tiempo de espera de cada solicitud WMLS
+    send_interval_ms: int = 1000    # cada cuánto se envían los lotes de las fuentes WITS0
+    reconnect_s: int = 3            # espera antes de reconectar una fuente TCP
+    theme: str = "dark"
+
+    def errors(self) -> List[str]:
+        errors = []
+        if not 5 <= self.request_timeout_s <= 600:
+            errors.append("El tiempo de espera debe estar entre 5 y 600 segundos.")
+        if not 250 <= self.send_interval_ms <= 60000:
+            errors.append("El intervalo de envío debe estar entre 250 ms y 60 s.")
+        if not 1 <= self.reconnect_s <= 300:
+            errors.append("La espera para reconectar debe estar entre 1 y 300 segundos.")
+        if self.theme not in THEMES:
+            errors.append(f"El tema debe ser uno de: {', '.join(THEMES)}.")
+        return errors
 
 
 @dataclass
@@ -19,6 +40,7 @@ class AppConfig:
     profiles: List[MappingProfile] = field(default_factory=list)
     server_url: str = ""
     server_user: str = ""
+    settings: Settings = field(default_factory=Settings)
 
 
 def _profile(d: dict) -> MappingProfile:
@@ -48,6 +70,7 @@ class ConfigStore:
                 profiles=[_profile(p) for p in data.get("profiles", [])],
                 server_url=data.get("server_url", ""),
                 server_user=data.get("server_user", ""),
+                settings=Settings(**data.get("settings", {})),
             )
         except (ValueError, TypeError, KeyError):
             # Archivo dañado: se aparta para revisarlo y se arranca con valores por omisión.

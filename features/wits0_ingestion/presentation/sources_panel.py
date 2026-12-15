@@ -4,6 +4,7 @@ from typing import Dict, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -64,6 +65,7 @@ class SourceDialog(QDialog):
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
         self.port.setValue(cfg.port)
+        self.port.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         self.serial_port = QLineEdit(cfg.serial_port)
         self.serial_port.setPlaceholderText("COM3")
         self.baudrate = QComboBox()

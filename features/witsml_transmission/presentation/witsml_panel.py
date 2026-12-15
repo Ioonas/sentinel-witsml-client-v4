@@ -146,9 +146,11 @@ class WellboreDialog(WellDialog):
 
 
 class WitsmlPanel(QWidget):
-    def __init__(self, controller: WitsmlController) -> None:
+    def __init__(self, controller: WitsmlController, defaults=None) -> None:
+        """defaults: objeto con config.server_url/server_user y remember_server(url, user)."""
         super().__init__()
         self.c = controller
+        self._defaults = defaults
         self._items: Dict[tuple, QTreeWidgetItem] = {}
         self._selected: Optional[ObjectId] = None
         self._context: Optional[ObjectId] = None
@@ -157,6 +159,11 @@ class WitsmlPanel(QWidget):
         self._build()
         self._wire()
         self._update_actions()
+        if defaults is not None:
+            cfg = defaults.config
+            if cfg.server_url:
+                self.url.setText(cfg.server_url)
+            self.user.setText(cfg.server_user)
 
     # ---- construcción ----------------------------------------------------
 
@@ -307,6 +314,8 @@ class WitsmlPanel(QWidget):
     def _on_connected(self, info: ServerInfo) -> None:
         caps = info.capabilities
         self.password.clear()  # el secreto no se conserva en la interfaz
+        if self._defaults is not None:
+            self._defaults.remember_server(info.url, self.user.text().strip())
         _set_badge(self.badge, "Conectado", "ok")
         self.connect_btn.setText("Desconectar")
         self.connect_btn.setObjectName("")
