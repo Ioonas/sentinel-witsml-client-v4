@@ -94,3 +94,9 @@ def test_suspicious_stations_are_marked_in_table_and_preview(app):
     assert "DLS" in dlg.table.item(3, 1).toolTip()
     from PySide6.QtWidgets import QHeaderView
     assert dlg.table.horizontalHeader().sectionResizeMode(5) == QHeaderView.ResizeMode.ResizeToContents
+
+
+def test_dialog_opens_with_fixed_unit_without_slot_errors(app, capfd):
+    TrajectoryDialog(None, LIMITS, append_to="T", name="T", length_uom="ft",
+                     tie_in=SurveyRow(100, 1, 1, tvd=99.9, ns=0, ew=0))
+    assert "Traceback" not in capfd.readouterr().err

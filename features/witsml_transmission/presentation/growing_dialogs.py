@@ -448,10 +448,6 @@ class TrajectoryDialog(_TableDialog):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().hide()
-        if length_uom:
-            self.uom.setCurrentText(length_uom)
-            self.uom.setEnabled(False)
-            self.uom.setToolTip("Misma unidad que las estaciones existentes de la trayectoria.")
         tools = QHBoxLayout()
         self.import_btn = QPushButton("Importar archivo…")
         self.import_btn.setToolTip("Excel (.xlsx, .xlsm), CSV o TXT, o XML WITSML 1.4.1.1.")
@@ -485,6 +481,11 @@ class TrajectoryDialog(_TableDialog):
         self.preview = SurveyPreview()
         self.tabs.addTab(self.preview, "Vista previa")
         self.body.insertWidget(index, self.tabs, 1)
+        # La unidad se fija después de crear la vista previa: cambiarla dispara la validación.
+        if length_uom:
+            self.uom.setCurrentText(length_uom)
+            self.uom.setEnabled(False)
+            self.uom.setToolTip("Misma unidad que las estaciones existentes de la trayectoria.")
         self.import_btn.clicked.connect(self._choose_file)
         self.compute.toggled.connect(self._compute_changed)
         self.table.itemChanged.connect(self._cell_edited)

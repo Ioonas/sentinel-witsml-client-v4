@@ -53,3 +53,21 @@ Los diez escenarios (incluidas las variantes aceptadas) son pruebas de integraci
 **Por qué no hay advertencia en el caso 1:** en `AddToStore`, `SuppMsgOut` lleva el UID y muchos clientes lo leen completo como UID; una advertencia ahí los rompería.
 
 **Reinicio del servidor:** el DataStore se reinició con la base vacía alrededor de las 18:17. Las pruebas de lectura crean sus propios datos `SWC-TEST` si el servidor está vacío.
+
+
+## Trayectorias: importar el survey (fase 2)
+
+En «Nueva trayectoria» o «Agregar datos» de una trayectoria:
+
+- **Importar archivo…:** acepta Excel (.xlsx, .xlsm), CSV o TXT, y XML WITSML 1.4.1.1.
+  - Las columnas se reconocen por alias en español e inglés (MD, Inc/Inclinación, Azi/Azimut, TVD, N/S, E/W, VS, DLS, Tipo).
+  - La unidad se toma de la cabecera, por ejemplo «MD (ft)», «Inc (rad)», «DLS (°/100ft)».
+  - Si hay títulos antes de la cabecera, se saltan, y se usa la primera hoja con MD, inclinación y azimut.
+  - Se avisa de las conversiones (radianes a grados, longitudes a la unidad de la MD, DLS entre °/30 m y °/100 ft).
+  - Los tipos de estación no válidos en WITSML (MWD, gyro: son herramientas, no tipos) pasan a «unknown».
+- **Completar con curvatura mínima:** calcula TVD, N/S, E/W, sección vertical (sobre el azimut de cierre) y DLS solo donde faltan. Lo calculado se ve en cursiva y no reemplaza lo importado. Al agregar estaciones, la última existente es el punto de enlace y la unidad queda fija.
+- **Revisión antes de enviar:**
+  - Errores, que bloquean: MD repetida o que retrocede, inclinación fuera de 0–180°, azimut fuera de 0–360°, TVD mayor que la MD, MD que no supera la última estación existente.
+  - Advertencias: DLS mayor que 10°/30 m (≈10.16°/100 ft), TVD importada que difiere más de 1 m de la calculada, salto de MD de más de 150 m, primera estación sin «tie in point».
+  - Los doglegs sospechosos se resaltan en la tabla y en la vista previa (planta y perfil).
+- **Campos que se envían:** `md`, `tvd`, `incl`, `azi`, `dispNs`, `dispEw`, `vertSect` y `dls` (dega/30m o dega/100ft), en el orden del XSD `cs_trajectoryStation`.
