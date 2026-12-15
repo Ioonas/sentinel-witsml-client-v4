@@ -144,3 +144,15 @@ def test_theme_styles_check_indicators():
     from ui.styles.theme import stylesheet
     css = stylesheet()
     assert "::indicator" in css and "QRadioButton::indicator" in css
+
+
+def test_log_dialog_shows_unit_warning_without_blocking_save(app):
+    from features.witsml_transmission.presentation.growing_dialogs import LogDialog
+    dlg = LogDialog(None, LIMITS)
+    dlg.uid.setText("L")
+    dlg.name.setText("n")
+    dlg.set_curves([("MD", "m", "double"), ("ROP", "ft/hr", "double")])
+    assert save_button(dlg).isEnabled()
+    assert "ft/hr" in dlg.warnings.text() and not dlg.warnings.isHidden()
+    dlg.set_curves([("MD", "m", "double"), ("ROP", "m/h", "double")])
+    assert dlg.warnings.isHidden()

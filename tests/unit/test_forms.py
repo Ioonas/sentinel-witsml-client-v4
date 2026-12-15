@@ -85,6 +85,7 @@ def test_trajectory_station_uids_are_generated_when_empty():
 def test_mudlog_interval_top_must_be_above_bottom():
     assert MudLogForm("M", "Mud", [IntervalRow("G1", "100", "110")]).errors(LIMITS) == []
     assert MudLogForm("M", "Mud", [IntervalRow("G1", "110", "100")]).errors(LIMITS)
+    assert MudLogForm("M", "Mud", [IntervalRow("G1", "100", "100")]).errors(LIMITS) == []
 
 
 def test_generated_station_uids_skip_existing_ones():

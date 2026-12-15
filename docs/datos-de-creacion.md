@@ -35,15 +35,21 @@ Las unidades vienen de `ancillary/witsmlUnitDict.xml`: 1290 unidades, de las cua
 - **Mnemónicos con espacios:** el UID de la curva se genera sin espacios. Antes el servidor respondía `-409`.
 - **Zona horaria del pozo:** se valida el formato.
 
-## Reglas del servidor para altas inválidas (verificado el 14-dic-2026, 18:18)
+## Reglas del servidor para altas (decisión del 14-dic-2026)
 
-| Caso | Respuesta actual | Estado |
-|---|---|---|
-| `unitList` distinta a las unidades de las curvas | `-452` | Rechazado |
-| Filas de `logData` fuera de orden de índice | `-1056` | Rechazado |
-| Curva índice de profundidad con `typeLogData=string` | `-1057` | Rechazado |
-| `geologyInterval` con tope mayor que la base | Negativo | Rechazado |
-| `logCurveInfo/unit` fuera del diccionario (`metros`, `ft/hr`) | `1`; la unidad se guarda tal cual | **Pendiente**. El XSD define `uomString` como "un acrónimo del archivo de unidades POSC" y el spec v0.9 exige validarla (`-443`) |
-| Log sin curvas (solo `indexCurve`) | `1` | **Pendiente**. Con una curva que no coincide responde `-409`; sin curvas debería responder igual |
+Los códigos menores que -1000 son propios del DataStore: el Apéndice A del Store API los reserva para condiciones que el estándar no codifica.
 
-Los siete casos están en `tests/integration` (`test_server_rejects_invalid_creation`). Los tres pendientes van marcados `xfail(strict=True)`: cuando el servidor los rechace, la prueba avisará como XPASS para quitar la marca. El cliente ya impide los siete.
+| # | Caso | Servidor | Fuente | Cliente |
+|---|---|---|---|---|
+| 1 | Unidad de curva fuera del diccionario o deprecada | Se acepta, sin error ni advertencia | Store API §8.2: el diccionario solo se recomienda para la unidad de curva | Aviso que no bloquea Guardar. La unidad de la **curva índice** sí debe ser válida porque viaja en el atributo `uom` de `startIndex`/`endIndex` (`-443`) |
+| 2 | `unitList` distinta a `logCurveInfo` | `-452` | XSD `cs_logData` | El cliente arma `unitList` desde las curvas |
+| 3 | Filas fuera de orden (en un log decreciente, el orden inverso); en alta y actualización | `-1056` | §6.6.4.3 y §14.2.5.1 | Valida índice estrictamente creciente |
+| 4 | Curva índice de tipo texto | `-1057`; se acepta `unknown` | — | Profundidad: numérica o `unknown`; tiempo: `date time` o `unknown` |
+| 5 | Intervalo con tope (`mdTop`) mayor que la base (`mdBottom`), en la misma unidad | `-1058`; tope igual a la base es válido (intervalo puntual) | — | Rechaza tope > base; acepta tope = base |
+| 6 | Log con filas y sin curvas | `-1059`; sin filas se acepta (el XSD permite `logCurveInfo` vacío) | — | Siempre envía al menos la curva índice |
+
+Los diez escenarios (incluidas las variantes aceptadas) son pruebas de integración en `test_server_creation_rules`, verificadas contra la instancia de pruebas.
+
+**Por qué no hay advertencia en el caso 1:** en `AddToStore`, `SuppMsgOut` lleva el UID y muchos clientes lo leen completo como UID; una advertencia ahí los rompería.
+
+**Reinicio del servidor:** el DataStore se reinició con la base vacía alrededor de las 18:17. Las pruebas de lectura crean sus propios datos `SWC-TEST` si el servidor está vacío.

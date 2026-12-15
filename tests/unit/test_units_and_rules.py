@@ -34,10 +34,18 @@ def test_depth_index_unit_must_be_a_length_unit():
     assert any("longitud" in e for e in form.errors(LIMITS))
 
 
-def test_curve_units_must_exist_in_dictionary():
-    form = LogForm("L", "n", [Curve("MD", "m"), Curve("ROP", "ft/hr")], [])
-    assert any("ft/hr" in e for e in form.errors(LIMITS))
-    assert LogForm("L", "n", [Curve("MD", "m"), Curve("FLAG", "", "string")], []).errors(LIMITS) == []
+def test_curve_unit_outside_dictionary_is_a_warning_not_an_error():
+    """Store API §8.2: el diccionario solo se recomienda para la unidad de curva (caso 1)."""
+    form = LogForm("L", "n", [Curve("MD", "m"), Curve("ROP", "ft/hr"), Curve("X", "cu ft")], [])
+    assert form.errors(LIMITS) == []
+    warnings = " ".join(form.warnings())
+    assert "ft/hr" in warnings and "cu ft" in warnings
+    assert LogForm("L", "n", [Curve("MD", "m"), Curve("ROP", "m/h")], []).warnings() == []
+
+
+def test_index_curve_unit_still_must_be_valid():
+    """La unidad de la curva índice viaja en el atributo uom de startIndex (-443)."""
+    assert LogForm("L", "n", [Curve("MD", "metros")], []).errors(LIMITS)
 
 
 def test_index_curve_type_matches_index_kind():
@@ -46,6 +54,11 @@ def test_index_curve_type_matches_index_kind():
     time = LogForm("L", "n", [Curve("TIME", "", "double")], [], time_index=True)
     assert any("date time" in e for e in time.errors(LIMITS))
     assert LogForm("L", "n", [Curve("TIME", "", "date time")], [], time_index=True).errors(LIMITS) == []
+
+
+def test_index_curve_type_unknown_is_accepted():
+    assert LogForm("L", "n", [Curve("MD", "m", "unknown")], []).errors(LIMITS) == []
+    assert LogForm("L", "n", [Curve("TIME", "", "unknown")], [], time_index=True).errors(LIMITS) == []
 
 
 def test_mnemonic_with_space_gets_a_valid_curve_uid():
@@ -70,3 +83,8 @@ def test_mudlog_lithology_source():
     assert "<typeLithology>cuttings</typeLithology>" in form.to_xml("W", "B")
     bad = MudLogForm("M", "m", [IntervalRow("", "1", "2", source="lab")])
     assert any("fuente" in e for e in bad.errors(LIMITS))
+
+
+def test_point_interval_is_valid_but_inverted_is_not():
+    assert MudLogForm("M", "m", [IntervalRow("", "100", "100")]).errors(LIMITS) == []
+    assert any("tope" in e for e in MudLogForm("M", "m", [IntervalRow("", "110", "100")]).errors(LIMITS))

@@ -20,6 +20,6 @@ def test_text_pairs_meet_aa(p):
     pairs = [(p.text_primary, p.bg_canvas), (p.text_primary, p.bg_surface), (p.text_secondary, p.bg_surface),
              (p.on_accent, p.accent_primary), (p.on_accent, p.success), (p.on_accent, p.warning),
              (p.on_accent, p.danger), (p.danger_text, p.bg_canvas), (p.danger_text, p.bg_surface),
-             (p.danger_text, p.bg_elevated)]
+             (p.danger_text, p.bg_elevated), (p.warning_text, p.bg_canvas), (p.warning_text, p.bg_surface)]
     low = [(a, b, round(ratio(a, b), 2)) for a, b in pairs if ratio(a, b) < 4.5]
     assert not low, low

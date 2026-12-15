@@ -19,6 +19,7 @@ class Palette:
     warning: str = "#9A6B1F"
     danger: str = "#A8413B"
     danger_text: str = "#F09A93"
+    warning_text: str = "#E6C07B"
     on_accent: str = "#FFFFFF"
 
 
@@ -52,4 +53,5 @@ LIGHT = Palette(
     warning="#9A6B1F",
     danger="#A8413B",
     danger_text="#A8413B",
+    warning_text="#7A5414",
 )

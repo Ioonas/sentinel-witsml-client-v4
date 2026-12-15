@@ -331,45 +331,52 @@ def _lci(m, u, t="double"):
 
 
 _DEPTH = "<indexType>measured depth</indexType><indexCurve>MD</indexCurve>"
-_REJECTED_LOGS = {
-    "unidad de curva fuera del diccionario": _DEPTH + _lci("MD", "m") + _lci("ROP", "metros"),
-    "unidad de curva deprecada o inexistente": _DEPTH + _lci("MD", "m") + _lci("ROP", "ft/hr"),
-    "unitList distinta a las curvas": _DEPTH + _lci("MD", "m") + _lci("ROP", "m/h")
-    + "<logData><mnemonicList>MD,ROP</mnemonicList><unitList>ft,m/h</unitList><data>1,1</data></logData>",
-    "filas fuera de orden": _DEPTH + _lci("MD", "m") + _lci("ROP", "m/h")
-    + "<logData><mnemonicList>MD,ROP</mnemonicList><unitList>m,m/h</unitList>"
-      "<data>2,1</data><data>1,1</data></logData>",
-    "curva índice de profundidad tipo string": _DEPTH + _lci("MD", "m", "string"),
-    "log sin curvas": _DEPTH,
+_ROWS = "<logData><mnemonicList>MD,ROP</mnemonicList><unitList>m,m/h</unitList>"
+
+
+def _interval(top, bottom):
+    return (f'<geologyInterval uid="G1"><typeLithology>interpreted</typeLithology>'
+            f'<mdTop uom="m">{top}</mdTop><mdBottom uom="m">{bottom}</mdBottom></geologyInterval>')
+
+
+# Decisiones del 14-dic-2026 (docs/datos-de-creacion.md). Código esperado; None = se acepta.
+_CREATION_RULES = {
+    "1 unidad de curva fuera del diccionario (Store API §8.2)":
+        ("log", _DEPTH + _lci("MD", "m") + _lci("ROP", "metros"), None),
+    "1 unidad de curva deprecada": ("log", _DEPTH + _lci("MD", "m") + _lci("ROP", "cu ft"), None),
+    "2 unitList distinta a logCurveInfo":
+        ("log", _DEPTH + _lci("MD", "m") + _lci("ROP", "m/h")
+         + "<logData><mnemonicList>MD,ROP</mnemonicList><unitList>ft,m/h</unitList><data>1,1</data></logData>", -452),
+    "3 filas fuera de orden":
+        ("log", _DEPTH + _lci("MD", "m") + _lci("ROP", "m/h") + _ROWS + "<data>2,1</data><data>1,1</data></logData>",
+         -1056),
+    "4 curva índice de profundidad tipo string": ("log", _DEPTH + _lci("MD", "m", "string"), -1057),
+    "4 curva índice tipo unknown": ("log", _DEPTH + _lci("MD", "m", "unknown"), None),
+    "5 intervalo con tope mayor que la base": ("mudLog", _interval(5, 2), -1058),
+    "5 intervalo puntual (tope igual a la base)": ("mudLog", _interval(2, 2), None),
+    "6 log con filas y sin curvas": ("log", _DEPTH + _ROWS + "<data>1,1</data></logData>", -1059),
+    "6 log sin filas y sin curvas": ("log", _DEPTH, None),
 }
 
 
-_PENDING = pytest.mark.xfail(strict=True, reason="El DataStore aún acepta este caso (14-dic-2026, 18:18)")
-_CASES = [pytest.param(c, marks=_PENDING) if c in (
-    "unidad de curva fuera del diccionario", "unidad de curva deprecada o inexistente", "log sin curvas") else c
-    for c in _REJECTED_LOGS] + ["intervalo con tope mayor que la base"]
-
-
 @writes
-@pytest.mark.parametrize("case", _CASES)
-def test_server_rejects_invalid_creation(port, case):
+@pytest.mark.parametrize("case", list(_CREATION_RULES))
+def test_server_creation_rules(port, case):
+    kind, body, expected = _CREATION_RULES[case]
     w, b, uid = f"SWC-TEST-W-V{TS}", f"SWC-TEST-B-V{TS}", f"SWC-TEST-X-{abs(hash(case)) % 10**6}"
     port.add_to_store(ObjectType.WELL, o.well_xml(w, "reglas"))
     port.add_to_store(ObjectType.WELLBORE, o.wellbore_xml(w, b, "reglas", name_well="reglas"))
-    head = f'uidWell="{w}" uidWellbore="{b}" uid="{uid}"><nameWell>reglas</nameWell><nameWellbore>reglas</nameWellbore><name>x</name>'
+    head = (f'uidWell="{w}" uidWellbore="{b}" uid="{uid}"><nameWell>reglas</nameWell>'
+            f'<nameWellbore>reglas</nameWellbore><name>x</name>')
+    object_type = ObjectType.LOG if kind == "log" else ObjectType.MUDLOG
+    tag = object_type.value
     try:
-        if case in _REJECTED_LOGS:
-            object_type = ObjectType.LOG
-            xml = f"<logs {_NS}><log {head}{_REJECTED_LOGS[case]}</log></logs>"
+        result = port.add_to_store(object_type, f"<{tag}s {_NS}><{tag} {head}{body}</{tag}></{tag}s>").result
+        if expected is None:
+            assert result.ok, f"{case}: se esperaba aceptación y respondió {result.code} {result.supp_msg}"
         else:
-            object_type = ObjectType.MUDLOG
-            xml = (f"<mudLogs {_NS}><mudLog {head}<geologyInterval uid=\"G1\"><typeLithology>interpreted"
-                   "</typeLithology><mdTop uom=\"m\">5</mdTop><mdBottom uom=\"m\">2</mdBottom></geologyInterval>"
-                   "</mudLog></mudLogs>")
-        result = port.add_to_store(object_type, xml).result
-        assert not result.ok, f"{case}: el servidor aceptó ({result.code})"
+            assert result.code == expected, f"{case}: se esperaba {expected} y respondió {result.code}"
     finally:
-        for t in (ObjectType.LOG, ObjectType.MUDLOG):
-            port.delete_from_store(t, o.query_xml(t, w, b, uid))
+        port.delete_from_store(object_type, o.query_xml(object_type, w, b, uid))
         port.delete_from_store(ObjectType.WELLBORE, o.query_xml(ObjectType.WELLBORE, w, uid=b))
         port.delete_from_store(ObjectType.WELL, o.query_xml(ObjectType.WELL, uid=w))

@@ -16,6 +16,8 @@ _SPLIT = re.compile(r"[,;\t]")
 # Patrón del tipo timeZone de WITSML 1.4.1.1.
 _TIME_ZONE = re.compile(r"^(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$")
 _NUMERIC_TYPES = {"double", "float", "long", "int", "short", "byte"}
+# El DataStore acepta "unknown" como tipo de la curva índice (decisión del 14-dic-2026).
+_INDEX_ANY = "unknown"
 
 
 def time_zone_error(value: str) -> str:
@@ -105,12 +107,10 @@ class LogForm:
                     errors.append(f"Curva índice {c.mnemonic}: la unidad de longitud es obligatoria (m o ft).")
                 else:
                     errors += _length_error(f"Curva índice {c.mnemonic}", c.unit)
-                if c.type_log_data not in _NUMERIC_TYPES:
+                if c.type_log_data not in _NUMERIC_TYPES | {_INDEX_ANY}:
                     errors.append(f"Curva índice {c.mnemonic}: en un log de profundidad debe ser numérica.")
-            elif i == 0 and c.type_log_data != "date time":
+            elif i == 0 and c.type_log_data not in ("date time", _INDEX_ANY):
                 errors.append(f"Curva índice {c.mnemonic}: en un log de tiempo su tipo debe ser «date time».")
-            elif c.unit:
-                errors += _unit_error(f"Curva {c.mnemonic}", c.unit)
         width = len(self.curves)
         previous: Optional[object] = None
         for i, row in enumerate(self.rows, start=1):
@@ -136,6 +136,20 @@ class LogForm:
         if limits.max_data_points and points > limits.max_data_points:
             errors.append(f"{points} puntos superan el maxDataPoints del servidor ({limits.max_data_points}).")
         return errors
+
+    def warnings(self) -> List[str]:
+        """
+        Avisos que no bloquean el envío. Store API §8.2: el diccionario de unidades
+        es obligatorio en los atributos uom, pero para la unidad de una curva de
+        datos solo se recomienda; el DataStore la acepta tal cual.
+        """
+        out = []
+        for c in self.curves[1:]:
+            if c.unit and not units.is_valid(c.unit):
+                state = "está deprecada" if units.is_deprecated(c.unit) else "no está en el diccionario WITSML"
+                out.append(f"Curva {c.mnemonic}: la unidad «{c.unit}» {state}. "
+                           "Se enviará tal cual; otros sistemas podrían no reconocerla.")
+        return out
 
     def to_xml(self, well_uid: str, wellbore_uid: str, *, name_well: str = "",
                name_wellbore: str = "") -> str:
@@ -240,8 +254,9 @@ class MudLogForm:
             seen.add(r.uid)
             if not (_is_number(r.top) and _is_number(r.bottom)):
                 errors.append(f"Intervalo {i}: tope y base son obligatorios y numéricos.")
-            elif float(r.top) >= float(r.bottom):
-                errors.append(f"Intervalo {i}: el tope debe ser menor que la base.")
+            elif float(r.top) > float(r.bottom):
+                # Tope igual a la base es válido: intervalo puntual (decisión del 14-dic-2026).
+                errors.append(f"Intervalo {i}: el tope no puede ser mayor que la base.")
             if (r.source or "interpreted") not in units.LITHOLOGY_SOURCES:
                 errors.append(f"Intervalo {i}: fuente de litología «{r.source}» no válida "
                               f"({', '.join(units.LITHOLOGY_SOURCES)}).")

@@ -70,6 +70,11 @@ class _FormDialog(QDialog):
         self.errors.setObjectName("Error")
         self.errors.setWordWrap(True)
         self.root.addWidget(self.errors)
+        self.warnings = QLabel()
+        self.warnings.setObjectName("Warning")
+        self.warnings.setWordWrap(True)
+        self.warnings.hide()
+        self.root.addWidget(self.warnings)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("Guardar")
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName("Primary")
@@ -83,6 +88,9 @@ class _FormDialog(QDialog):
     def current_errors(self) -> List[str]:  # pragma: no cover - lo definen las subclases
         raise NotImplementedError
 
+    def current_warnings(self) -> List[str]:
+        return []
+
     def validate(self) -> None:
         try:
             errors = self.current_errors()
@@ -93,6 +101,12 @@ class _FormDialog(QDialog):
             shown.append(f"… y {len(errors) - len(shown)} más.")
         self.errors.setText("\n".join(f"• {e}" for e in shown))
         self.errors.setVisible(bool(errors))
+        try:
+            warnings = self.current_warnings()
+        except ValueError:
+            warnings = []
+        self.warnings.setText("\n".join(f"• {w}" for w in warnings))
+        self.warnings.setVisible(bool(warnings))
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(not errors)
 
 
@@ -250,6 +264,9 @@ class LogDialog(_FormDialog):
         return LogForm(self.uid.text().strip(), self.name.text().strip(), self._curves(),
                        parse_table(self.data.toPlainText()), time_index=self.index_type.currentIndex() == 1)
 
+    def current_warnings(self) -> List[str]:
+        return self.form().warnings()
+
     def current_errors(self) -> List[str]:
         form = self.form()
         self.preview.setText(f"{len(form.rows)} filas · {len(form.rows) * len(form.curves)} puntos")
@@ -366,7 +383,7 @@ class MudLogDialog(_TableDialog):
         self.existing_uids = existing_uids
         title = f"Agregar intervalos a {name or append_to}" if append_to else "Nuevo mudLog"
         super().__init__(parent, limits, title,
-                         "Intervalos de geología: tope menor que la base; fuente por omisión «interpreted». "
+                         "Intervalos de geología: tope menor o igual que la base; fuente por omisión «interpreted». "
                          "Si no das UID se genera el siguiente libre (G1, G2…).",
                          uid=append_to, name=name or append_to, fixed_identity=bool(append_to))
         self.validate()
