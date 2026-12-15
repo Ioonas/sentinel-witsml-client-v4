@@ -5,10 +5,11 @@ y la URL y cuenta del servidor. Nunca guarda el secreto de la cuenta WMLS.
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import List
 
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource
-from features.wits0_ingestion.domain.destinations import Destination
+from features.wits0_ingestion.domain.destinations import Destination, ServerConfig
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
 
 VERSION = 1
@@ -58,6 +59,7 @@ class AppConfig:
     server_url: str = ""
     server_user: str = ""
     settings: Settings = field(default_factory=Settings)
+    servers: List[ServerConfig] = field(default_factory=list)  # catálogo de servidores de destino
 
 
 def _profile(d: dict) -> MappingProfile:
@@ -74,6 +76,27 @@ def _source(d: dict) -> SourceConfig:
     return SourceConfig(**d)  # migra target_* a un destino «Principal» si hace falta
 
 
+def link_servers(config: AppConfig) -> int:
+    """Enlaza al catálogo los destinos con URL propia que aún no lo están (crea la entrada si falta)."""
+    linked = 0
+    for source in config.sources:
+        for d in source.destinations:
+            if d.use_panel_connection or d.server:
+                continue
+            match = next((s for s in config.servers if s.url == d.url and s.user == d.user), None)
+            if match is None:
+                base = urlparse(d.url).hostname or d.url or "servidor"
+                names = {s.name for s in config.servers}
+                name, n = base, 2
+                while name in names:
+                    name, n = f"{base} ({n})", n + 1
+                match = ServerConfig(name, d.url, d.user)
+                config.servers.append(match)
+            d.server = match.name
+            linked += 1
+    return linked
+
+
 class ConfigStore:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -83,13 +106,16 @@ class ConfigStore:
             return AppConfig()
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            return AppConfig(
+            config = AppConfig(
                 sources=[_source(s) for s in data.get("sources", [])],
                 profiles=[_profile(p) for p in data.get("profiles", [])],
                 server_url=data.get("server_url", ""),
                 server_user=data.get("server_user", ""),
                 settings=Settings(**data.get("settings", {})),
+                servers=[ServerConfig(**x) for x in data.get("servers", [])],
             )
+            link_servers(config)
+            return config
         except (ValueError, TypeError, KeyError):
             # Archivo dañado: se aparta para revisarlo y se arranca con valores por omisión.
             self.path.replace(self.path.with_name(self.path.name + ".corrupto"))

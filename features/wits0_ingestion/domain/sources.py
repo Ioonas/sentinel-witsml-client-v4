@@ -44,6 +44,8 @@ class SourceConfig:
     target_log_name: str = ""
     # Envíos: uno o varios logs, cada uno con su servidor. Reemplaza a target_* (se migra al cargar).
     destinations: List[Destination] = field(default_factory=list)
+    # Canales que transmite la fuente (módulo Transmisión); vacía: todos los del perfil.
+    channels: List[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.destinations and self.target_log:

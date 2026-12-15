@@ -72,7 +72,8 @@ def test_destinations_round_trip_without_passwords(tmp_path):
     store.save(cfg)
     text = (tmp_path / "config.json").read_text(encoding="utf-8")
     assert "password" not in text.lower()
-    assert store.load().sources[0].destinations == [dest(channels=["ROPA"], depth_offset=1.5)]
+    # Al cargar, el destino queda enlazado al catálogo de servidores (entrada con el nombre del host).
+    assert store.load().sources[0].destinations == [dest(channels=["ROPA"], depth_offset=1.5, server="otro")]
 
 
 def test_policy_classifies_failures():

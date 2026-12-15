@@ -29,6 +29,7 @@ class Destination:
     channels: List[str] = field(default_factory=list)  # vacía: todos los del perfil
     depth_offset: float = 0.0
     enabled: bool = True
+    server: str = ""  # nombre en el catálogo de servidores; vacío con use_panel_connection: el panel
 
     def server_label(self) -> str:
         if self.use_panel_connection:
@@ -59,6 +60,38 @@ class Destination:
             if self.depth_offset and profile.is_time:
                 errors.append("El desplazamiento de profundidad solo aplica a logs de profundidad.")
         return errors
+
+
+@dataclass
+class ServerConfig:
+    """Servidor del catálogo (Configuración › Servidores). La contraseña va en el SecretStore."""
+    name: str
+    url: str
+    user: str
+
+    @property
+    def secret_key(self) -> str:
+        return f"{self.url}|{self.user}"
+
+    def label(self) -> str:
+        return f"{self.name} · {self.user} @ {urlparse(self.url).hostname or self.url}"
+
+    def errors(self) -> List[str]:
+        errors = []
+        if not self.name.strip():
+            errors.append("El servidor necesita un nombre.")
+        if urlparse(self.url).scheme != "https" or not urlparse(self.url).hostname:
+            errors.append("La URL debe empezar con https:// (el DataStore rechaza HTTP sin TLS).")
+        if not self.user.strip():
+            errors.append("Indica el usuario de la cuenta de servicio.")
+        return errors
+
+
+def effective_channels(source, dest: Destination, profile: MappingProfile) -> List[str]:
+    """Canales que recibe el destino: los suyos; si no, los de la transmisión; si no, todos (sin el índice)."""
+    known = [c.mnemonic for c in profile.active()]
+    chosen = dest.channels or getattr(source, "channels", []) or known
+    return [m for m in known if m in set(chosen)]
 
 
 @dataclass(frozen=True)
