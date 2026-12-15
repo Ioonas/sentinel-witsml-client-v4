@@ -69,23 +69,54 @@ def test_response_is_gzip(client, port):
 
 # ---- lectura sobre el dataset existente ----------------------------------------
 
+DS = {k: f"SWC-TEST-DS-{k}-{TS}" for k in ("W", "B", "L", "T", "M")}
+
+
+@pytest.fixture(scope="module")
+def dataset(client):
+    """
+    Objetos para las pruebas de lectura. Si el servidor está vacío (por ejemplo,
+    tras reiniciar la base) y las escrituras están autorizadas, crea un conjunto
+    SWC-TEST propio y lo borra al terminar. Sin escrituras, usa lo que exista.
+    """
+    created = []
+    if os.environ.get("WMLS_ALLOW_WRITES") == "1":
+        w, b = DS["W"], DS["B"]
+        client.add(ObjectType.WELL, o.well_xml(w, "SWC dataset de lectura"))
+        client.add(ObjectType.WELLBORE, o.wellbore_xml(w, b, "SWC wellbore de lectura", name_well="SWC dataset de lectura"))
+        client.add(ObjectType.LOG, o.log_xml(w, b, DS["L"], "SWC log de lectura", ("MD", "m"),
+                                             [("MD", "m"), ("ROP", "m/h")],
+                                             [[str(100 + i), str(i)] for i in range(25)]))
+        client.add(ObjectType.TRAJECTORY, o.trajectory_xml(w, b, DS["T"], "SWC tray de lectura", [
+            o.TrajectoryStation(f"S{i}", 100.0 * i, incl=float(i), azi=10.0 * i) for i in range(1, 6)]))
+        client.add(ObjectType.MUDLOG, o.mudlog_xml(w, b, DS["M"], "SWC mud de lectura", [
+            o.GeologyInterval("G1", 100, 110), o.GeologyInterval("G2", 110, 120)]))
+        created = [(ObjectType.LOG, DS["L"]), (ObjectType.TRAJECTORY, DS["T"]), (ObjectType.MUDLOG, DS["M"])]
+    yield
+    for object_type, uid in created:
+        client.delete(object_type, o.query_xml(object_type, DS["W"], DS["B"], uid))
+    if created:
+        client.delete(ObjectType.WELLBORE, o.query_xml(ObjectType.WELLBORE, DS["W"], uid=DS["B"]))
+        client.delete(ObjectType.WELL, o.query_xml(ObjectType.WELL, uid=DS["W"]))
+
+
 def _first_with_data(client, object_type):
     ids = client.list_ids(object_type)
+    ours = [i for i in ids if i.uid in DS.values()]
     if not ids:
         pytest.skip(f"no hay {object_type.value} en el servidor")
-    return ids[0]
+    return (ours or ids)[0]
 
 
-def test_sq001_to_sq009_ids_and_details(client):
-    wells = client.list_ids(ObjectType.WELL)
-    assert wells
-    assert client.get_details(ObjectType.WELL, uid=wells[0].uid).xml_out
-    wbs = client.list_ids(ObjectType.WELLBORE, wells[0].uid)
+def test_sq001_to_sq009_ids_and_details(client, dataset):
+    well = _first_with_data(client, ObjectType.WELL)
+    assert client.get_details(ObjectType.WELL, uid=well.uid).xml_out
+    wbs = client.list_ids(ObjectType.WELLBORE, well.uid)
     for wb in wbs[:1]:
         assert client.get_details(ObjectType.WELLBORE, wb.uid_well, uid=wb.uid).xml_out
 
 
-def test_sq010_header_and_sq015_log_read_in_chunks(client):
+def test_sq010_header_and_sq015_log_read_in_chunks(client, dataset):
     log = _first_with_data(client, ObjectType.LOG)
     header = client.get_header(ObjectType.LOG, log.uid_well, log.uid_wellbore, log.uid)
     assert "logData" not in header.xml_out
@@ -96,13 +127,13 @@ def test_sq010_header_and_sq015_log_read_in_chunks(client):
         assert small_info.partial_responses > 0, "el servidor no respondió +2 con maxReturnNodes"
 
 
-def test_request_latest_values(client):
+def test_request_latest_values(client, dataset):
     log = _first_with_data(client, ObjectType.LOG)
     latest = client.latest_values(log.uid_well, log.uid_wellbore, log.uid, 1)
     assert latest.mnemonics
 
 
-def test_sq012_sq013_trajectory(client):
+def test_sq012_sq013_trajectory(client, dataset):
     t = _first_with_data(client, ObjectType.TRAJECTORY)
     all_st, _ = client.read_trajectory(t.uid_well, t.uid_wellbore, t.uid)
     loc, info = client.read_trajectory(t.uid_well, t.uid_wellbore, t.uid, location_only=True,
@@ -110,7 +141,7 @@ def test_sq012_sq013_trajectory(client):
     assert [s.uid for s in loc] == [s.uid for s in all_st]
 
 
-def test_mudlog_read(client):
+def test_mudlog_read(client, dataset):
     m = _first_with_data(client, ObjectType.MUDLOG)
     assert client.get_header(ObjectType.MUDLOG, m.uid_well, m.uid_wellbore, m.uid).xml_out
     client.read_mudlog(m.uid_well, m.uid_wellbore, m.uid)
@@ -236,7 +267,7 @@ def test_server_rejects_unknown_option(port):
     assert code in (-440, -442)
 
 
-def test_server_open_ended_log_range(client, port):
+def test_server_open_ended_log_range(client, port, dataset):
     """§6.6.4/§6.5.4.1: con solo el mínimo se devuelven todos los nodos >= mínimo."""
     log = _first_with_data(client, ObjectType.LOG)
     full, _ = client.read_log(log.uid_well, log.uid_wellbore, log.uid)
