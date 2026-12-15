@@ -5,7 +5,7 @@ Servidor WMLS u otro servidor) con su propio emisor en paralelo. No crea widgets
 """
 import time
 from datetime import datetime
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Callable, Dict, List, Optional
 
 import shutil
@@ -24,7 +24,8 @@ from features.transmission_queue.application.spool_buffer import SpoolBuffer
 from features.transmission_queue.domain.volume import NORMAL, QueueLimits, VolumeReport, assess, describe
 from features.wits0_ingestion.application.fanout import DestinationSender
 from features.wits0_ingestion.application.pipeline import Pipeline
-from features.wits0_ingestion.domain.destinations import Destination
+from features.wits0_ingestion.domain.destinations import Destination, ServerConfig, effective_channels
+from shared.timefmt import local_offset
 from features.audit.domain.entry import AuditEntry
 from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.witsml_transmission.domain.capabilities import DataObjectCap
@@ -94,6 +95,7 @@ class _Job(QRunnable):
 class Wits0Controller(QObject):
     profiles_changed = Signal()
     sources_changed = Signal()
+    servers_changed = Signal()            # catálogo de servidores (Configuración › Servidores)
     raw = Signal(str, str)            # fuente, texto recibido
     frame = Signal(str, object)       # fuente, {código: valor}
     status = Signal(str, str, str)    # fuente, estado del transporte, detalle
@@ -239,6 +241,107 @@ class Wits0Controller(QObject):
 
     def is_running(self, name: str) -> bool:
         return name in self._pipelines
+
+    # ---- transmisión: perfil y canales de una fuente ------------------------------
+
+    def _update_source(self, name: str, **changes) -> bool:
+        """Guarda cambios de la transmisión aun con la fuente recibiendo. True: aplican al reiniciarla."""
+        for i, s in enumerate(self.config.sources):
+            if s.name == name:
+                self.config.sources[i] = replace(s, **changes)
+                self.store.save(self.config)
+                self.sources_changed.emit()
+                return self.is_running(name)
+        raise ValueError(f"No existe la fuente «{name}».")
+
+    def set_profile(self, source: str, profile: str) -> bool:
+        return self._update_source(source, profile_name=profile)
+
+    def set_channels(self, source: str, channels: List[str]) -> bool:
+        return self._update_source(source, channels=list(channels))
+
+    def set_destinations(self, source: str, destinations: List[Destination]) -> bool:
+        return self._update_source(source, destinations=list(destinations))
+
+    # ---- catálogo de servidores ---------------------------------------------------
+
+    @property
+    def servers(self) -> List[ServerConfig]:
+        return list(self.config.servers)
+
+    def server(self, name: str) -> Optional[ServerConfig]:
+        return next((s for s in self.config.servers if s.name == name), None)
+
+    def put_server(self, server: ServerConfig, previous_name: str = "") -> None:
+        problems = server.errors()
+        old = previous_name or server.name
+        if any(s.name == server.name and s.name != old for s in self.config.servers):
+            problems.append(f"Ya hay un servidor llamado «{server.name}».")
+        if problems:
+            raise ValueError(" ".join(problems))
+        self.config.servers = [s for s in self.config.servers if s.name != old] + [server]
+        for src in self.config.sources:  # los destinos que lo usan siguen al servidor
+            for d in src.destinations:
+                if not d.use_panel_connection and d.server == old:
+                    d.server, d.url, d.user = server.name, server.url, server.user
+        self.store.save(self.config)
+        self.servers_changed.emit()
+        self.sources_changed.emit()
+
+    def server_users(self, name: str) -> List[str]:
+        return [f"{src.name} › {d.name}" for src in self.config.sources for d in src.destinations
+                if not d.use_panel_connection and d.server == name]
+
+    def delete_server(self, name: str) -> None:
+        users = self.server_users(name)
+        if users:
+            raise ValueError(f"No se puede quitar «{name}»: lo usan {', '.join(users)}.")
+        self.config.servers = [s for s in self.config.servers if s.name != name]
+        self.store.save(self.config)
+        self.servers_changed.emit()
+
+    def _browse_port(self, server: str):
+        if not server:
+            if self.wmls._port is None:
+                raise PanelDisconnected("El panel Servidor WMLS no está conectado: conéctalo o elige un servidor "
+                                        "del catálogo.")
+            return self.wmls._port
+        entry = self.server(server)
+        if entry is None:
+            raise ValueError(f"El servidor «{server}» no está en el catálogo.")
+        return self._port_factory(entry.url, entry.user, self.password_for(entry) or "")
+
+    def _background(self, work: Callable[[], object], done: Callable[[object], None]) -> None:
+        """Ejecuta en el pool; done recibe el resultado o el texto del error, en el hilo de la interfaz."""
+        def job() -> None:
+            try:
+                result = work()
+            except Exception as exc:  # noqa: BLE001 - se muestra al usuario
+                result = describe_error(exc)
+            self._done.emit(done, result)
+        self._pool.start(_Job(job))
+
+    def browse(self, server: str, kind: str, parents: tuple, done: Callable[[object], None]) -> None:
+        """Lista (uid, nombre) de pozos, wellbores o logs del servidor; done recibe la lista o un error."""
+        def work():
+            ids = StoreClient(self._browse_port(server)).list_ids(ObjectType(kind), *parents)
+            return [(i.uid, i.name) for i in ids]
+        self._background(work, done)
+
+    def create_well(self, server: str, uid: str, name: str, done: Callable[[object], None]) -> None:
+        def work():
+            StoreClient(self._browse_port(server)).add(ObjectType.WELL, o.well_xml(uid, name,
+                                                                                  time_zone=local_offset()))
+            return True
+        self._background(work, done)
+
+    def create_wellbore(self, server: str, well: str, uid: str, name: str, name_well: str,
+                        done: Callable[[object], None]) -> None:
+        def work():
+            StoreClient(self._browse_port(server)).add(ObjectType.WELLBORE,
+                                                       o.wellbore_xml(well, uid, name, name_well=name_well))
+            return True
+        self._background(work, done)
 
     # ---- contraseñas de otros servidores -------------------------------------
 
@@ -387,7 +490,9 @@ class Wits0Controller(QObject):
         if self.spool is not None:
             buffer = SpoolBuffer(self.spool, self.queue_key(source, dest), time_index=profile.is_time)
             buffer.accepting = self._accepting
-        feeder = LogFeeder(port, profile.subset(dest.channels), target, DataObjectCap(),
+        cfg = self.source(source)
+        channels = effective_channels(cfg, dest, profile) if cfg else dest.channels
+        feeder = LogFeeder(port, profile.subset(channels), target, DataObjectCap(),
                            index_offset=dest.depth_offset, buffer=buffer)
 
         def load_limits() -> None:  # límites de envío del servidor de este destino (GetCap)
