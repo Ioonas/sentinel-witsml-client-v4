@@ -88,6 +88,26 @@ Si el perfil es nuevo, se agrega a la lista. Si se agregaron canales al perfil a
 
 El asistente calcula `factor` y `desplazamiento` con `y = a·(x + calibración) + b`. La calibración está en la unidad de origen. La fila del log sigue siendo `valor × factor + desplazamiento`. Requiere el módulo `uom_conversion`.
 
+## Exportar, importar y migrar perfiles (fase 4)
+
+Botones «Importar…» y «Exportar» del panel de Mapeo.
+
+- **Exportar.** «Este perfil…» o «Todos los perfiles…» a un JSON con `format: "sentinel-witsml-client-v4/mapping-profiles"` y `version: 1`. No lleva contraseñas ni datos de conexión.
+- **Importar.** Acepta:
+  - el JSON de v4;
+  - el JSON «2.0» y el CSV (`channel,source_channel,mnemonic,uom,description,index_role,offset`) del cliente anterior;
+  - la base `sentinel_store.db` del cliente anterior, abierta en solo lectura. Cada pestaña de una conexión se vuelve un perfil y cada conexión una fuente WITS0 (TCP cliente o servidor, UDP o serie).
+- **Resumen antes de importar.** Se marca qué perfiles y fuentes entran. Cada perfil muestra «listo» o el primer problema en la misma fila. Las notas explican las conversiones:
+  - unidades heredadas corregidas, como `unitless` → `Euc` o `ft/hr` → `ft/h`;
+  - índices de tiempo con el código 0199;
+  - conexiones con varias pestañas.
+- **Nombres repetidos.** Un perfil que ya existe no se sobrescribe; entra como «(importado)» o «(importado N)».
+- **Fuentes importadas.** Entran sin destinos (solo monitoreo). Los destinos y sus contraseñas se agregan en «Fuentes WITS0».
+
+## Tendencia por código
+
+La tabla «Última trama» de cada fuente tiene la columna Tendencia: una micrográfica con los últimos 60 valores numéricos de cada código. El tooltip da mínimo, máximo y cantidad. Los valores de texto no se grafican. El historial se lleva para todas las fuentes, aunque no estén seleccionadas.
+
 ## Catálogo heredado
 
 El catálogo de 127 códigos y los 12 perfiles de servicio vienen del cliente anterior, con estas correcciones:
