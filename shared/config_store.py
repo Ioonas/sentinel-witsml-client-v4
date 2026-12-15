@@ -29,7 +29,6 @@ class Settings:
     queue_critical_pct: int = 90
     queue_reserve_gb: float = 2.0   # espacio libre que nunca usa la cola
     audit_compress_days: int = 7    # la auditoría más vieja pasa a .gz mensuales
-    audit_include_archive: bool = False
 
     def errors(self) -> List[str]:
         errors = []

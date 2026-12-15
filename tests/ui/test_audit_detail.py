@@ -105,3 +105,15 @@ def test_dialog_is_never_smaller_than_its_facts(env):
     assert dlg.height() >= dlg.layout().minimumSize().height()
     assert dlg.width() >= dlg.layout().minimumSize().width()
     dlg.close()
+
+
+def test_include_archive_shows_compressed_entries(env):
+    from datetime import datetime, timedelta, timezone
+    log, xml = env
+    old = dataclasses.replace(rich(1), time="2026-10-01T10:00:00-06:00", correlation_id="viejo-1234")
+    log.append(old)
+    log.compress(7, datetime(2026, 12, 15, tzinfo=timezone(timedelta(hours=-6))))
+    panel = AuditPanel(AuditLog(log.path), xml_store=xml)
+    assert panel.table.rowCount() == 0
+    panel.include_archive.setChecked(True)
+    assert panel.table.rowCount() == 1 and panel.entry_at(0).correlation_id == "viejo-1234"

@@ -58,7 +58,13 @@ class AuditPanel(QWidget):
         self._bridge.arrived.connect(self._prepend)
         log.subscribe(self._bridge.arrived.emit)
         self._build()
-        for e in reversed(log.recent()):
+        self._reload()
+
+    def _reload(self) -> None:
+        """Reconstruye la tabla: lo comprimido (si se pidió), luego lo reciente; lo más nuevo arriba."""
+        self.table.setRowCount(0)
+        older = self.log.archived() if self.include_archive.isChecked() and hasattr(self.log, "archived") else []
+        for e in older + list(reversed(self.log.recent())):
             self._prepend(e)
         self._apply_filter()
 
@@ -83,6 +89,9 @@ class AuditPanel(QWidget):
         for key, label in _OPERATIONS.items():
             self.operation.addItem(label, label)
         self.only_errors = QCheckBox("Solo errores")
+        self.include_archive = QCheckBox("Incluir historial comprimido")
+        self.include_archive.setToolTip("Las operaciones más viejas que el límite de Configuración se guardan en "
+                                        "archivos .gz mensuales; márcalo para buscar también en ellas.")
         self.export_btn = QPushButton("Exportar CSV…")
         self.detail_btn = QPushButton("Ver detalle")
         self.detail_btn.setEnabled(False)
@@ -90,6 +99,7 @@ class AuditPanel(QWidget):
         bar.addWidget(self.search, 1)
         bar.addWidget(self.operation)
         bar.addWidget(self.only_errors)
+        bar.addWidget(self.include_archive)
         bar.addWidget(self.detail_btn)
         bar.addWidget(self.export_btn)
         root.addLayout(bar)
@@ -119,6 +129,7 @@ class AuditPanel(QWidget):
         self.search.textChanged.connect(self._apply_filter)
         self.operation.currentIndexChanged.connect(self._apply_filter)
         self.only_errors.toggled.connect(self._apply_filter)
+        self.include_archive.toggled.connect(self._reload)
         self.export_btn.clicked.connect(self._export)
         self.detail_btn.clicked.connect(self._open_selected)
         self.table.cellDoubleClicked.connect(lambda r, _c: self.open_detail(r).open())

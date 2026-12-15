@@ -1,11 +1,13 @@
 """Punto de entrada y composición raíz de Sentinel WITSML Client v4."""
+import logging
 import sys
+from datetime import datetime
 
 from pathlib import Path
 
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QStandardPaths
+from PySide6.QtCore import QStandardPaths, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication
 
@@ -70,6 +72,20 @@ def build_window() -> MainWindow:
         ("Configuración", SettingsPanel(wits0, data_dir=config_path().parent, on_theme=apply_theme)),
     ]
     window = MainWindow(sections)
+
+    def compress_audit() -> None:  # la auditoría vieja pasa a .gz mensuales (al abrir y cada 24 h)
+        days, now = wits0.config.settings.audit_compress_days, datetime.now().astimezone()
+        try:
+            audit.compress(days, now)
+            audit_xml.compress(days, now)
+        except OSError as exc:  # p. ej. archivo abierto por otro programa: se reintenta mañana
+            logging.getLogger(__name__).warning("No se pudo comprimir la auditoría: %s", exc)
+
+    compress_audit()
+    window._audit_timer = QTimer(window)
+    window._audit_timer.setInterval(24 * 3600 * 1000)
+    window._audit_timer.timeout.connect(compress_audit)
+    window._audit_timer.start()
     window.running_sources = lambda: wits0.running_names()
     window.queued_rows = lambda: sum(wits0.queued(s.name) for s in wits0.sources)
     _wire_status(window, controller, wits0)

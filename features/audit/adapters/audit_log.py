@@ -6,9 +6,11 @@ import json
 import threading
 from collections import deque
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Deque, List
 
+from features.audit.adapters.archive import compress_older_than, read_archives
 from features.audit.adapters.rotation import rotate
 from features.audit.domain.entry import AuditEntry
 
@@ -54,6 +56,21 @@ class AuditLog:
 
     def _rotate(self) -> None:
         rotate(self.path, self.keep)
+
+    def compress(self, days: int, now: datetime) -> int:
+        """Pasa a .gz mensuales lo más viejo que `days` (ver archive.py). Devuelve cuántas entradas."""
+        with self._lock:
+            return compress_older_than(self.path, days, now, self.path.stem)
+
+    def archived(self) -> List[AuditEntry]:
+        """Entradas ya comprimidas, de la más vieja a la más nueva."""
+        out = []
+        for d in read_archives(self.path.parent, self.path.stem):
+            try:
+                out.append(AuditEntry(**d))
+            except TypeError:
+                continue
+        return out
 
     def recent(self, limit: int = MEMORY) -> List[AuditEntry]:
         """Las más recientes primero."""

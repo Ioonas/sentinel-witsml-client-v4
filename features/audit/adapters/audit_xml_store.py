@@ -5,9 +5,11 @@ XML nunca desplace el historial. Las operaciones correctas no se guardan aquí.
 """
 import json
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from features.audit.adapters.archive import compress_older_than, read_archives
 from features.audit.adapters.rotation import files_newest_first, rotate
 
 MAX_BYTES = 20 * 1024 * 1024
@@ -20,8 +22,10 @@ class AuditXmlStore:
         self.max_bytes, self.keep = max_bytes, keep
         self._lock = threading.Lock()
 
-    def put(self, entry_id: str, *, xml_in: str, options_in: str, response: str, error: str) -> None:
-        line = json.dumps({"id": entry_id, "xml_in": xml_in, "options_in": options_in,
+    def put(self, entry_id: str, *, xml_in: str, options_in: str, response: str, error: str,
+            time: Optional[datetime] = None) -> None:
+        when = (time or datetime.now().astimezone()).isoformat(timespec="seconds")
+        line = json.dumps({"id": entry_id, "time": when, "xml_in": xml_in, "options_in": options_in,
                            "response": response, "error": error}, ensure_ascii=False) + "\n"
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -45,4 +49,11 @@ class AuditXmlStore:
                                 return json.loads(line)
                             except ValueError:
                                 return None
+        for d in read_archives(self.path.parent, self.path.stem):  # errores ya comprimidos
+            if d.get("id") == entry_id:
+                return d
         return None
+
+    def compress(self, days: int, now: datetime) -> int:
+        with self._lock:
+            return compress_older_than(self.path, days, now, self.path.stem)
