@@ -19,10 +19,29 @@ Fuente WITS0 (TCP cliente, TCP servidor, UDP o serie) → ensamblador de tramas 
 |---|---|
 | Índice de profundidad | Código de 4 dígitos y unidad de longitud del diccionario WITSML |
 | Índice de tiempo | Hora de recepción del equipo, código con segundos desde 1970 (UTC), o códigos de fecha `AAMMDD` y hora `HHMMSS` (UTC por omisión, como dice WITS; hora local como opción) |
-| Canales | Código de 4 dígitos, único y distinto del índice; mnemónico único sin `' " < > / \ & ,` ni espacios; factor y desplazamiento numéricos (`valor × factor + desplazamiento`) |
+| Canales | Código de 4 dígitos distinto del índice; un mismo código puede alimentar varias curvas con aviso (módulo `advanced_routing`; sin él es error); mnemónico único sin `' " < > / \ & ,` ni espacios; factor y desplazamiento numéricos (`valor × factor + desplazamiento`) |
 | Unidades de canal | Fuera del diccionario: aviso que no bloquea (Store API §8.2) |
 
 Al escribir un código conocido en la tabla, el mnemónico, la unidad y la descripción se completan desde el catálogo.
+
+## Asistente de mapeo
+
+Botón «Asistente…» del panel de Mapeo. Tres pasos:
+
+1. **Origen.** Crear un perfil nuevo o agregar canales al perfil abierto. Los canales salen de una plantilla de servicio, de lo que está llegando de una fuente (última trama de cada código) o del catálogo WITS0 completo.
+2. **Canales.** El índice está arriba (tipo, código, mnemónico y unidad). Cada fila muestra:
+   - unidad de origen y unidad destino; solo se ofrecen las unidades convertibles;
+   - calibración, valor en vivo y valor que se enviará;
+   - estado: Índice, ✓ correcto, ⚠ revisar o ✗ error, con el motivo.
+
+   Los códigos que ya están en el perfil abierto se ocultan y no se duplican.
+3. **Revisión.** Hallazgos por severidad. Al hacer doble clic en uno, el asistente vuelve a su fila. Aplicar se habilita cuando no quedan errores.
+
+Si el perfil es nuevo, se agrega a la lista. Si se agregaron canales al perfil abierto, queda con cambios sin guardar para que lo revises.
+
+**Conversión de unidades.** Los factores salen de `ancillary/witsmlUnitDict.xml` (WITSML 1.4.1.1), generados con `tools/gen_conversions.py` en `features/channel_mapping/domain/witsml_conversions.json`. Se incluyen el factor, la fracción y las fórmulas lineales, por ejemplo la temperatura; no se incluyen las unidades obsoletas.
+
+El asistente calcula `factor` y `desplazamiento` con `y = a·(x + calibración) + b`. La calibración está en la unidad de origen. La fila del log sigue siendo `valor × factor + desplazamiento`. Requiere el módulo `uom_conversion`.
 
 ## Catálogo heredado
 
