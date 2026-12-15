@@ -14,6 +14,9 @@ def stylesheet(p: Palette = DARK) -> str:
         border-left: 3px solid {p.accent_primary}; }}
     QLabel#Title {{ font-size: 14pt; font-weight: 600; }}
     QLabel#Muted {{ color: {p.text_secondary}; }}
+    QLabel#Subtitle {{ font-size: 12pt; font-weight: 600; }}
+    QGroupBox {{ border: 1px solid {p.border_default}; border-radius: 6px; margin-top: 14px; padding: 10px 8px 8px 8px; }}
+    QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {p.text_secondary}; }}
     QLabel#Mono, QPlainTextEdit {{ font-family: {FONT_MONO}; font-size: 9pt; }}
     QLineEdit, QComboBox, QSpinBox {{ background: {p.bg_surface}; border: 1px solid {p.border_default};
         border-radius: 4px; padding: 5px 8px; selection-background-color: {p.accent_primary}; }}
@@ -31,7 +34,8 @@ def stylesheet(p: Palette = DARK) -> str:
         width: 14px; height: 14px; border: 1px solid {p.text_secondary}; background: {p.bg_surface}; }}
     QCheckBox::indicator, QListWidget::indicator, QTableWidget::indicator {{ border-radius: 3px; }}
     QRadioButton::indicator {{ border-radius: 8px; }}
-    QCheckBox::indicator:checked, QListWidget::indicator:checked, QRadioButton::indicator:checked {{
+    QCheckBox::indicator:checked, QListWidget::indicator:checked, QTableWidget::indicator:checked,
+    QRadioButton::indicator:checked {{
         background: {p.accent_primary}; border-color: {p.focus}; }}
     QMenu {{ background: {p.bg_surface}; border: 1px solid {p.border_default}; padding: 4px; }}
     QMenu::item {{ padding: 6px 24px 6px 16px; border-radius: 3px; }}

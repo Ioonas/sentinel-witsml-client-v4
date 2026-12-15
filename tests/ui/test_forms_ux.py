@@ -156,3 +156,9 @@ def test_log_dialog_shows_unit_warning_without_blocking_save(app):
     assert "ft/hr" in dlg.warnings.text() and not dlg.warnings.isHidden()
     dlg.set_curves([("MD", "m", "double"), ("ROP", "m/h", "double")])
     assert dlg.warnings.isHidden()
+
+
+def test_checked_indicators_are_styled_for_tables_and_lists():
+    from ui.styles.theme import stylesheet
+    css = stylesheet()
+    assert "QTableWidget::indicator:checked" in css and "QListWidget::indicator:checked" in css

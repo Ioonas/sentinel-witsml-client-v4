@@ -518,3 +518,8 @@ class DeleteNodesDialog(_ConfirmDialog):
     def checked(self) -> List[str]:
         return [self.items.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.items.count())
                 if self.items.item(i).checkState() == Qt.CheckState.Checked]
+
+
+# Delegados reutilizables en otros paneles.
+UnitDelegate = _UnitDelegate
+ChoiceDelegate = _ChoiceDelegate

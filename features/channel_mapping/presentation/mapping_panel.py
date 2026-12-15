@@ -1,0 +1,383 @@
+"""Panel "Mapeo de canales": perfiles que convierten códigos WITS0 en curvas de log."""
+from typing import List, Optional
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG
+from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, profile_from_service
+from features.wits0_ingestion.presentation.controller import Wits0Controller
+from features.witsml_transmission.domain import units
+from features.witsml_transmission.presentation.growing_dialogs import UnitDelegate
+
+COLUMNS = ["Activo", "Código", "Mnemónico", "Unidad", "Factor", "Desplazamiento", "Descripción"]
+_TIME_SOURCES = [
+    (TimeSource.CLOCK, "Hora de recepción en este equipo"),
+    (TimeSource.EPOCH_CODE, "Código WITS0 con segundos desde 1970 (UTC)"),
+    (TimeSource.DATE_TIME_CODES, "Códigos de fecha (AAMMDD) y hora (HHMMSS) locales"),
+]
+
+
+def _num(text: str, default: float) -> float:
+    try:
+        return float(text)
+    except ValueError:
+        return default
+
+
+class TemplateDialog(QDialog):
+    """Elige la plantilla de servicio y su código índice."""
+
+    def __init__(self, parent: Optional[QWidget]) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Nuevo perfil desde plantilla")
+        form = QFormLayout(self)
+        self.service = QComboBox()
+        self.service.addItems([n for n, items in SERVICE_PROFILES.items() if items])
+        self.index = QComboBox()
+        form.addRow("Plantilla de servicio", self.service)
+        form.addRow("Canal índice", self.index)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Crear")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.service.currentTextChanged.connect(self._fill)
+        self._fill(self.service.currentText())
+
+    def _fill(self, service: str) -> None:
+        self.index.clear()
+        items = SERVICE_PROFILES.get(service, [])
+        # Primero los candidatos naturales a índice: longitud o tiempo.
+        ranked = sorted(items, key=lambda i: units.quantity(i[2]) not in ("length", "time"))
+        for code, mnemonic, unit, desc in ranked:
+            self.index.addItem(f"{code} · {mnemonic} ({unit or 'sin unidad'})", code)
+
+
+class MappingPanel(QWidget):
+    def __init__(self, controller: Wits0Controller) -> None:
+        super().__init__()
+        self.c = controller
+        self._current: Optional[str] = None
+        self._loading = False
+        self._build()
+        self._reload_list()
+
+    # ---- construcción -------------------------------------------------------
+
+    def _build(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        title = QLabel("Mapeo de canales")
+        title.setObjectName("Title")
+        hint = QLabel("Un perfil convierte los códigos WITS0 de una fuente en las curvas de un log. "
+                      "Una fuente usa un perfil y envía a un log del servidor.")
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        root.addWidget(title)
+        root.addWidget(hint)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        self.profiles = QListWidget()
+        self.profiles.setWordWrap(True)
+        self.profiles.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        lv.addWidget(self.profiles, 1)
+        row = QHBoxLayout()
+        self.from_template_btn = QPushButton("Desde plantilla…")
+        self.from_template_btn.setObjectName("Primary")
+        self.blank_btn = QPushButton("En blanco")
+        self.duplicate_btn = QPushButton("Duplicar")
+        self.delete_btn = QPushButton("Eliminar")
+        self.delete_btn.setObjectName("Danger")
+        for b in (self.from_template_btn, self.blank_btn, self.duplicate_btn, self.delete_btn):
+            row.addWidget(b)
+        lv.addLayout(row)
+        split.addWidget(left)
+
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        form = QFormLayout()
+        self.name = QLineEdit()
+        self.index_kind = QComboBox()
+        self.index_kind.addItems(["Profundidad", "Tiempo"])
+        self.time_source = QComboBox()
+        for value, label in _TIME_SOURCES:
+            self.time_source.addItem(label, value)
+        self.index_code = QLineEdit()
+        self.index_code.setPlaceholderText("4 dígitos, p. ej. 0110")
+        self.date_code = QLineEdit()
+        self.date_code.setPlaceholderText("4 dígitos, p. ej. 0105")
+        self.index_mnemonic = QLineEdit()
+        self.index_unit = QComboBox()
+        self.index_unit.setEditable(True)
+        self.index_unit.addItems(units.length_units())
+        form.addRow("Nombre", self.name)
+        form.addRow("Índice", self.index_kind)
+        form.addRow("Hora del índice", self.time_source)
+        form.addRow("Código del índice", self.index_code)
+        form.addRow("Código de fecha", self.date_code)
+        form.addRow("Mnemónico del índice", self.index_mnemonic)
+        form.addRow("Unidad del índice", self.index_unit)
+        self.form = form
+        rv.addLayout(form)
+
+        self.channels = QTableWidget(0, len(COLUMNS))
+        self.channels.setHorizontalHeaderLabels(COLUMNS)
+        header = self.channels.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        self.channels.verticalHeader().hide()
+        self._units = UnitDelegate(self.channels)
+        self.channels.setItemDelegateForColumn(3, self._units)
+        rv.addWidget(self.channels, 1)
+        bar = QHBoxLayout()
+        self.add_channel_btn = QPushButton("Agregar canal")
+        self.remove_channel_btn = QPushButton("Quitar seleccionados")
+        bar.addWidget(self.add_channel_btn)
+        bar.addWidget(self.remove_channel_btn)
+        bar.addStretch(1)
+        self.save_btn = QPushButton("Guardar perfil")
+        self.save_btn.setObjectName("Primary")
+        bar.addWidget(self.save_btn)
+        rv.addLayout(bar)
+        self.errors = QLabel()
+        self.errors.setObjectName("Error")
+        self.errors.setWordWrap(True)
+        self.warnings = QLabel()
+        self.warnings.setObjectName("Warning")
+        self.warnings.setWordWrap(True)
+        rv.addWidget(self.errors)
+        rv.addWidget(self.warnings)
+        split.addWidget(right)
+        split.setSizes([260, 900])
+        root.addWidget(split, 1)
+        self.editor = right
+
+        self.profiles.currentTextChanged.connect(self._select)
+        self.from_template_btn.clicked.connect(self._from_template)
+        self.blank_btn.clicked.connect(self._blank)
+        self.duplicate_btn.clicked.connect(self._duplicate)
+        self.delete_btn.clicked.connect(self._delete)
+        self.add_channel_btn.clicked.connect(self._add_row)
+        self.remove_channel_btn.clicked.connect(self._remove_rows)
+        self.save_btn.clicked.connect(self._save)
+        self.channels.itemChanged.connect(self._item_changed)
+        for w in (self.name, self.index_code, self.date_code, self.index_mnemonic):
+            w.textChanged.connect(self._validate)
+        self.index_unit.currentTextChanged.connect(self._validate)
+        self.index_kind.currentIndexChanged.connect(self._kind_changed)
+        self.time_source.currentIndexChanged.connect(self._kind_changed)
+
+    # ---- lista de perfiles --------------------------------------------------
+
+    def _reload_list(self, select: str = "") -> None:
+        self.profiles.blockSignals(True)
+        self.profiles.clear()
+        self.profiles.addItems([p.name for p in self.c.profiles])
+        self.profiles.blockSignals(False)
+        target = select or self._current
+        matches = self.profiles.findItems(target, Qt.MatchFlag.MatchExactly) if target else []
+        if matches:
+            self.profiles.setCurrentItem(matches[0])
+        elif self.profiles.count():
+            self.profiles.setCurrentRow(0)
+        else:
+            self._select("")
+
+    def _unique(self, base: str) -> str:
+        name, n = base, 2
+        while self.c.profile(name):
+            name, n = f"{base} ({n})", n + 1
+        return name
+
+    def create_from_service(self, service: str, index_code: str) -> None:
+        profile = profile_from_service(service, index_code)
+        profile.name = self._unique(service)
+        self.c.put_profile(profile)
+        self._reload_list(profile.name)
+
+    def create_blank(self, name: str) -> None:
+        profile = MappingProfile(self._unique(name), "depth", "0110", "DMEA", "m", [])
+        self.c.put_profile(profile)
+        self._reload_list(profile.name)
+
+    def _from_template(self) -> None:
+        dlg = TemplateDialog(self)
+        if dlg.exec():
+            self.create_from_service(dlg.service.currentText(), dlg.index.currentData())
+
+    def _blank(self) -> None:
+        name, ok = QInputDialog.getText(self, "Perfil en blanco", "Nombre del perfil:")
+        if ok and name.strip():
+            self.create_blank(name.strip())
+
+    def _duplicate(self) -> None:
+        if not self._current:
+            return
+        copy = self._read_form()
+        copy.name = self._unique(f"{self._current} copia")
+        self.c.put_profile(copy)
+        self._reload_list(copy.name)
+
+    def _delete(self) -> None:
+        if not self._current:
+            return
+        users = [s.name for s in self.c.sources if s.profile_name == self._current]
+        if users:
+            QMessageBox.information(self, "Perfil en uso",
+                                    f"Lo usan las fuentes: {', '.join(users)}. Cámbiales el perfil primero.")
+            return
+        if QMessageBox.question(self, "Eliminar perfil", f"¿Eliminar el perfil «{self._current}»?") \
+                == QMessageBox.StandardButton.Yes:
+            self.c.delete_profile(self._current)
+            self._current = None
+            self._reload_list()
+
+    # ---- editor -------------------------------------------------------------
+
+    def _select(self, name: str) -> None:
+        profile = self.c.profile(name) if name else None
+        self._current = profile.name if profile else None
+        self.editor.setEnabled(profile is not None)
+        if profile is None:
+            self.channels.setRowCount(0)
+            self.errors.clear()
+            self.warnings.clear()
+            return
+        self._loading = True
+        self.name.setText(profile.name)
+        self.index_kind.setCurrentIndex(1 if profile.is_time else 0)
+        self.time_source.setCurrentIndex([v for v, _ in _TIME_SOURCES].index(profile.time_source))
+        self.index_code.setText(profile.index_code)
+        self.date_code.setText(profile.date_code)
+        self.index_mnemonic.setText(profile.index_mnemonic)
+        self.index_unit.setCurrentText(profile.index_unit)
+        self.channels.setRowCount(0)
+        for ch in profile.channels:
+            self._append_row(ch)
+        self._loading = False
+        self._kind_changed()
+
+    def _append_row(self, ch: ChannelMapping) -> None:
+        r = self.channels.rowCount()
+        self.channels.insertRow(r)
+        active = QTableWidgetItem()
+        active.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+        active.setCheckState(Qt.CheckState.Checked if ch.enabled else Qt.CheckState.Unchecked)
+        self.channels.setItem(r, 0, active)
+        values = [ch.code, ch.mnemonic, ch.unit, format(ch.factor, "g"), format(ch.offset, "g"), ch.description]
+        for c, v in enumerate(values, start=1):
+            self.channels.setItem(r, c, QTableWidgetItem(v))
+
+    def _add_row(self) -> None:
+        self._append_row(ChannelMapping("", "", ""))
+        self.channels.scrollToBottom()
+        self._validate()
+
+    def _remove_rows(self) -> None:
+        for r in sorted({i.row() for i in self.channels.selectedIndexes()}, reverse=True):
+            self.channels.removeRow(r)
+        self._validate()
+
+    def _cell(self, r: int, c: int) -> str:
+        item = self.channels.item(r, c)
+        return item.text().strip() if item else ""
+
+    def _item_changed(self, item: QTableWidgetItem) -> None:
+        if self._loading:
+            return
+        if item.column() == 1:
+            # Al escribir un código conocido se completan mnemónico, unidad y descripción vacíos.
+            known = WITS0_CATALOG.get(item.text().strip())
+            if known:
+                self._loading = True
+                for col, value in ((2, known[0]), (3, known[1]), (6, known[2])):
+                    if not self._cell(item.row(), col):
+                        self.channels.setItem(item.row(), col, QTableWidgetItem(value))
+                self._loading = False
+        self._validate()
+
+    def _kind_changed(self) -> None:
+        is_time = self.index_kind.currentIndex() == 1
+        source = self.time_source.currentData()
+        self.form.setRowVisible(self.time_source, is_time)
+        self.form.setRowVisible(self.index_code, not is_time or source != TimeSource.CLOCK)
+        self.form.setRowVisible(self.date_code, is_time and source == TimeSource.DATE_TIME_CODES)
+        self.form.setRowVisible(self.index_unit, not is_time)
+        self._validate()
+
+    def _read_form(self) -> MappingProfile:
+        is_time = self.index_kind.currentIndex() == 1
+        channels: List[ChannelMapping] = []
+        for r in range(self.channels.rowCount()):
+            active = self.channels.item(r, 0)
+            channels.append(ChannelMapping(
+                code=self._cell(r, 1), mnemonic=self._cell(r, 2), unit=self._cell(r, 3),
+                factor=_num(self._cell(r, 4), 1.0), offset=_num(self._cell(r, 5), 0.0),
+                enabled=bool(active) and active.checkState() == Qt.CheckState.Checked,
+                description=self._cell(r, 6)))
+        return MappingProfile(
+            name=self.name.text().strip(), index_kind="time" if is_time else "depth",
+            index_code=self.index_code.text().strip(), index_mnemonic=self.index_mnemonic.text().strip(),
+            index_unit="" if is_time else self.index_unit.currentText().strip(), channels=channels,
+            time_source=self.time_source.currentData() if is_time else TimeSource.CLOCK,
+            date_code=self.date_code.text().strip())
+
+    def _number_errors(self) -> List[str]:
+        out = []
+        for r in range(self.channels.rowCount()):
+            for col, label in ((4, "factor"), (5, "desplazamiento")):
+                text = self._cell(r, col)
+                try:
+                    float(text or "0")
+                except ValueError:
+                    out.append(f"Fila {r + 1}: el {label} «{text}» no es numérico.")
+        return out
+
+    def _validate(self) -> None:
+        if self._loading or self._current is None:
+            return
+        profile = self._read_form()
+        errors = self._number_errors() + profile.errors()
+        if profile.name != self._current and self.c.profile(profile.name):
+            errors.insert(0, f"Ya existe un perfil llamado «{profile.name}».")
+        self.errors.setText("\n".join(f"• {e}" for e in errors[:8]))
+        self.errors.setVisible(bool(errors))
+        warnings = profile.warnings()
+        self.warnings.setText("\n".join(f"• {w}" for w in warnings[:4]))
+        self.warnings.setVisible(bool(warnings))
+        self.save_btn.setEnabled(not errors)
+
+    def _save(self) -> None:
+        profile = self._read_form()
+        old = self._current or profile.name
+        for s in self.c.sources:  # las fuentes siguen al perfil si se renombra
+            if s.profile_name == old and old != profile.name:
+                s.profile_name = profile.name
+        self.c.put_profile(profile, previous_name=old)
+        self.c.save_profile_by_name(profile.name)
+        self._current = profile.name
+        self._reload_list(profile.name)
