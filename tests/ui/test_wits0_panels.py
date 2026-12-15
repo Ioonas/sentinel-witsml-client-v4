@@ -138,10 +138,11 @@ def test_main_window_has_wits0_sections(app, tmp_path, monkeypatch):
     monkeypatch.setattr(main, "config_path", lambda: tmp_path / "c.json")
     window = main.build_window()
     names = [window.nav.item(i).text() for i in range(window.nav.count())]
-    assert names[:3] == ["Servidor WMLS", "Fuentes WITS0", "Mapeo de canales"]
-    assert isinstance(window.pages.widget(1), SourcesPanel) and isinstance(window.pages.widget(2), MappingPanel)
+    assert names[:4] == ["Servidor WMLS", "Transmisión", "Fuentes WITS0", "Mapeo de canales"]
+    assert isinstance(window.page("Fuentes WITS0"), SourcesPanel)
+    assert isinstance(window.page("Mapeo de canales"), MappingPanel)
     from features.audit.presentation.audit_panel import AuditPanel
-    assert names[3] == "Auditoría" and isinstance(window.pages.widget(3), AuditPanel)
+    assert names[4] == "Auditoría" and isinstance(window.page("Auditoría"), AuditPanel)
 
 
 def test_source_list_wraps_instead_of_scrolling(env):

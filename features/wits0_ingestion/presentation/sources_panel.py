@@ -93,8 +93,11 @@ class SourceDialog(QDialog):
                  profile_lookup: Callable[[str], Optional[MappingProfile]] = lambda name: None,
                  has_password: Callable[[Destination], bool] = lambda d: False,
                  tester=None, link_tester=None, port_lister=None, serial_detector=None,
-                 queued: Callable[[Destination], int] = lambda d: 0) -> None:
+                 queued: Callable[[Destination], int] = lambda d: 0, connection_only: bool = False) -> None:
         super().__init__(parent)
+        # connection_only: solo la conexión; perfil, canales y destinos se editan en la sección Transmisión.
+        self._connection_only = connection_only
+        self._base = config
         self._queued = queued
         self.discarded: List[Destination] = []  # destinos quitados con datos en cola: se descartan al guardar
         self.gate = gate or AllowAllGate()
@@ -191,6 +194,7 @@ class SourceDialog(QDialog):
         root.addWidget(conn)
 
         dest = QGroupBox("Envío al servidor (opcional)")
+        self.send_box = dest
         d = QVBoxLayout(dest)
         pf = QFormLayout()
         self.profile = QComboBox()
@@ -220,6 +224,12 @@ class SourceDialog(QDialog):
         db.addLayout(drow)
         d.addWidget(self.destinations_box)
         root.addWidget(dest)
+        if self._connection_only:
+            dest.hide()
+            note = QLabel("El perfil, los canales y los destinos se configuran en la sección Transmisión.")
+            note.setObjectName("Muted")
+            note.setWordWrap(True)
+            root.addWidget(note)
         self._destinations: List[Destination] = list(cfg.destinations)
         self.pending_passwords: Dict[str, Tuple[Destination, str, bool]] = {}
         self._refresh_destinations()
@@ -262,7 +272,8 @@ class SourceDialog(QDialog):
             auto_baud=self._auto_baud(),
             bytesize=int(fr[0]), parity=fr[1], stopbits=int(fr[2]),
             profile_name=self.profile.currentData() or "",
-            destinations=list(self._destinations) if self.profile.currentData() else [])
+            destinations=list(self._destinations) if self.profile.currentData() else [],
+            channels=list(self._base.channels) if self._base else [])
 
     def _validate(self) -> None:
         kind = _KINDS[self.kind.currentIndex()]
@@ -748,7 +759,8 @@ class SourcesPanel(QWidget):
                            has_password=lambda d: bool(self.c.password_for(d)), tester=self.c.test_destination,
                            link_tester=self.c.test_link, port_lister=serial_ports,
                            serial_detector=self.c.detect_serial,
-                           queued=lambda d: self.c.queued(cfg.name, d.name) if cfg else 0)
+                           queued=lambda d: self.c.queued(cfg.name, d.name) if cfg else 0,
+                           connection_only=True)
         if not dlg.exec():
             return None
         for dest in dlg.discarded:

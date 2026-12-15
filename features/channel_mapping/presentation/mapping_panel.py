@@ -301,6 +301,11 @@ class MappingPanel(QWidget):
         self._select(name)
         self._select_in_list(name)
 
+    def show_profile(self, name: str) -> None:
+        """Abre el perfil (lo usa Transmisión con «Editar en Mapeo»)."""
+        self._select_in_list(name)
+        self._select(name)
+
     def _select_in_list(self, name: Optional[str]) -> None:
         self.profiles.blockSignals(True)
         matches = self.profiles.findItems(name, Qt.MatchFlag.MatchExactly) if name else []

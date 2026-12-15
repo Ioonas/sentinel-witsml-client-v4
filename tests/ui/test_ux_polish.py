@@ -201,6 +201,6 @@ def test_label_columns_fit_their_text(app, tmp_path, monkeypatch):
     window = main.build_window()
     assert window.nav.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
     assert window.nav.width() >= window.nav.sizeHintForColumn(0)
-    wmls, sources = window.pages.widget(0), window.pages.widget(1)
+    wmls, sources = window.page("Servidor WMLS"), window.page("Fuentes WITS0")
     assert wmls.summary.horizontalHeader().sectionResizeMode(0) == QHeaderView.ResizeMode.ResizeToContents
     assert sources.frame_table.horizontalHeader().sectionResizeMode(1) == QHeaderView.ResizeMode.ResizeToContents

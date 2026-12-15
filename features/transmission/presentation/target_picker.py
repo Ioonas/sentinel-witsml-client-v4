@@ -48,6 +48,9 @@ class TargetPicker(QDialog):
         root.addWidget(where)
         grid = QGridLayout()
         self.wells, self.wellbores, self.logs = QListWidget(), QListWidget(), QListWidget()
+        for lst in (self.wells, self.wellbores, self.logs):  # nombres largos: se ajustan, no se desplazan
+            lst.setWordWrap(True)
+            lst.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.new_well_btn, self.new_wellbore_btn = QPushButton("Nuevo pozo…"), QPushButton("Nuevo wellbore…")
         for col, (title, lst, btn) in enumerate((("Pozos", self.wells, self.new_well_btn),
                                                   ("Wellbores", self.wellbores, self.new_wellbore_btn),

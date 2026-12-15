@@ -1,0 +1,619 @@
+"""
+Sección «Transmisión»: el recorrido completo de una fuente en una página.
+
+① Fuente (conexión y recepción) → ② Mapeo (perfil) → ③ Canales que se transmiten
+→ ④ Destinos (servidores del catálogo o el panel), con el estado en vivo de cada
+destino y su cola en disco debajo. Los cambios se guardan al momento; con la
+fuente recibiendo aplican al reiniciarla.
+"""
+from typing import Dict, List, Optional
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from features.wits0_ingestion.domain.destinations import effective_channels
+from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
+from features.wits0_ingestion.presentation.sources_panel import _DEST_STATE, _queue_text
+from features.wits0_ingestion.presentation.sparkline import SparklineDelegate, TrendHistory
+
+CHANNEL_COLUMNS = ["Enviar", "Código", "Mnemónico", "Unidad", "Último valor", "Tendencia"]
+# Lo que se vigila primero (estado y cola) a la izquierda; la ubicación al final, recortada al centro si no cabe.
+DEST_COLUMNS = ["Destino", "Estado", "Enviadas", "En cola", "Canales", "Servidor", "Ubicación"]
+_STATE_COL = 1
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+class StepCard(QFrame):
+    """Tarjeta de un paso: número y título, valor principal, detalle y una acción."""
+
+    def __init__(self, number: int, title: str, button: str = "") -> None:
+        super().__init__()
+        self.setObjectName("Surface")  # mismo fondo y borde que tablas y paneles
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(4)
+        head = QLabel(f"{number}  {title.upper()}")
+        head.setObjectName("SectionTitle")
+        lay.addWidget(head)
+        self.value = QLabel()
+        self.value.setObjectName("Subtitle")
+        self.value.setWordWrap(True)
+        lay.addWidget(self.value)
+        self.detail = QLabel()
+        self.detail.setObjectName("Muted")
+        self.detail.setWordWrap(True)
+        lay.addWidget(self.detail)
+        self.body = QVBoxLayout()
+        lay.addLayout(self.body)
+        lay.addStretch(1)
+        self.button = QPushButton(button) if button else None
+        if self.button:
+            lay.addWidget(self.button, 0, Qt.AlignmentFlag.AlignLeft)
+
+
+class TransmissionPanel(QWidget):
+    open_profile = Signal(str)
+
+    def __init__(self, controller) -> None:
+        super().__init__()
+        self.c = controller
+        self.trend = TrendHistory()
+        self._live: Dict[str, List[dict]] = {}
+        self._loading = False
+        root = QVBoxLayout(self)
+        title = QLabel("Transmisión")
+        title.setObjectName("Title")
+        root.addWidget(title)
+        hint = QLabel("Fuente WITS0 → perfil de mapeo → canales → servidores de destino, en un solo lugar.")
+        hint.setObjectName("Muted")
+        root.addWidget(hint)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        self.sources = QListWidget()
+        self.sources.setWordWrap(True)
+        self.sources.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        lv.addWidget(self.sources, 1)
+        self.new_source_btn = QPushButton("Nueva fuente…")
+        lv.addWidget(self.new_source_btn)
+        split.addWidget(left)
+
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(8, 0, 0, 0)
+        head = QHBoxLayout()
+        self.name_label = QLabel()
+        self.name_label.setObjectName("Subtitle")
+        self.badge = QLabel()
+        self.badge.setObjectName("Badge")
+        self.start_btn, self.stop_btn = QPushButton("Iniciar"), QPushButton("Detener")
+        self.start_btn.setObjectName("Primary")
+        head.addWidget(self.name_label)
+        head.addStretch(1)
+        head.addWidget(self.badge)
+        head.addWidget(self.start_btn)
+        head.addWidget(self.stop_btn)
+        rv.addLayout(head)
+        self.applies_note = QLabel()
+        self.applies_note.setObjectName("Warning")
+        self.applies_note.setWordWrap(True)
+        self.applies_note.hide()
+        rv.addWidget(self.applies_note)
+
+        self.cards = {
+            "fuente": StepCard(1, "Fuente", "Editar conexión…"),
+            "mapeo": StepCard(2, "Mapeo", "Editar en Mapeo"),
+            "canales": StepCard(3, "Canales", "Elegir canales"),
+            "destinos": StepCard(4, "Destinos", "Agregar destino…"),
+        }
+        mapping = self.cards["mapeo"]
+        mapping.combo = QComboBox()
+        mapping.body.insertWidget(0, mapping.combo)
+        self.card_grid = QGridLayout()
+        self.card_grid.setSpacing(8)
+        for i, card in enumerate(self.cards.values()):
+            self.card_grid.addWidget(card, 0, i)
+            self.card_grid.setColumnStretch(i, 1)
+        rv.addLayout(self.card_grid)
+
+        self.tabs = QTabWidget()
+        # Canales
+        ch = QWidget()
+        cv = QVBoxLayout(ch)
+        cbar = QHBoxLayout()
+        self.all_btn, self.none_btn = QPushButton("Todos"), QPushButton("Ninguno")
+        self.with_data_btn = QPushButton("Solo con datos")
+        self.with_data_btn.setToolTip("Marca solo los canales que llegaron en la última trama recibida.")
+        for b in (self.all_btn, self.none_btn, self.with_data_btn):
+            cbar.addWidget(b)
+        cbar.addStretch(1)
+        cv.addLayout(cbar)
+        self.channel_warning = QLabel()
+        self.channel_warning.setObjectName("Warning")
+        self.channel_warning.setWordWrap(True)
+        self.channel_warning.hide()
+        cv.addWidget(self.channel_warning)
+        self.channel_table = QTableWidget(0, len(CHANNEL_COLUMNS))
+        self.channel_table.setHorizontalHeaderLabels(CHANNEL_COLUMNS)
+        self.channel_table.verticalHeader().hide()
+        self.channel_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.channel_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        hh = self.channel_table.horizontalHeader()
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        self.channel_table.setItemDelegateForColumn(5, SparklineDelegate(self.channel_table))
+        cv.addWidget(self.channel_table, 1)
+        self.tabs.addTab(ch, "Canales")
+        # Destinos
+        de = QWidget()
+        dv = QVBoxLayout(de)
+        dbar = QHBoxLayout()
+        self.add_dest_btn, self.edit_dest_btn = QPushButton("Agregar…"), QPushButton("Editar…")
+        self.remove_dest_btn, self.retry_btn = QPushButton("Quitar"), QPushButton("Reintentar")
+        self.remove_dest_btn.setObjectName("Danger")
+        for b in (self.add_dest_btn, self.edit_dest_btn, self.remove_dest_btn):
+            dbar.addWidget(b)
+        dbar.addStretch(1)
+        dbar.addWidget(self.retry_btn)
+        dv.addLayout(dbar)
+        self.rejection_bar = QFrame()
+        self.rejection_bar.setObjectName("Message")
+        self.rejection_bar.setProperty("kind", "error")
+        rb = QHBoxLayout(self.rejection_bar)
+        rb.setContentsMargins(10, 6, 6, 6)
+        self.rejection_text = QLabel()
+        self.rejection_text.setWordWrap(True)
+        self.set_aside_btn, self.discard_btn = QPushButton("Apartar y continuar"), QPushButton("Descartar lote…")
+        rb.addWidget(self.rejection_text, 1)
+        rb.addWidget(self.set_aside_btn)
+        rb.addWidget(self.discard_btn)
+        self.rejection_bar.hide()
+        dv.addWidget(self.rejection_bar)
+        self.dest_table = QTableWidget(0, len(DEST_COLUMNS))
+        self.dest_table.setHorizontalHeaderLabels(DEST_COLUMNS)
+        self.dest_table.verticalHeader().hide()
+        self.dest_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.dest_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.dest_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        dh = self.dest_table.horizontalHeader()
+        dh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        dh.setSectionResizeMode(len(DEST_COLUMNS) - 1, QHeaderView.ResizeMode.Stretch)  # ubicación: el resto
+        self.dest_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        dv.addWidget(self.dest_table, 1)
+        self.tabs.addTab(de, "Destinos")
+        rv.addWidget(self.tabs, 1)
+        self.empty = QLabel("Crea una fuente WITS0 para empezar a transmitir.")
+        self.empty.setObjectName("EmptyState")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        rv.addWidget(self.empty, 1)
+        split.addWidget(right)
+        split.setStretchFactor(1, 1)
+        split.setSizes([260, 900])
+        root.addWidget(split, 1)
+
+        # señales
+        self.sources.currentItemChanged.connect(lambda *_: self._show())
+        self.new_source_btn.clicked.connect(self._new_source)
+        self.cards["fuente"].button.clicked.connect(self._edit_connection)
+        mapping.button.clicked.connect(lambda: self.open_profile.emit(self._source().profile_name)
+                                       if self._source() and self._source().profile_name else None)
+        mapping.combo.currentIndexChanged.connect(self._profile_changed)
+        self.cards["canales"].button.clicked.connect(lambda: self.tabs.setCurrentIndex(0))
+        self.cards["destinos"].button.clicked.connect(self.add_destination)
+        self.all_btn.clicked.connect(self.check_all)
+        self.none_btn.clicked.connect(self.check_none)
+        self.with_data_btn.clicked.connect(self.check_with_data)
+        self.channel_table.itemChanged.connect(self._channel_toggled)
+        self.add_dest_btn.clicked.connect(self.add_destination)
+        self.edit_dest_btn.clicked.connect(self.edit_destination)
+        self.dest_table.cellDoubleClicked.connect(lambda *_: self.edit_destination())
+        self.remove_dest_btn.clicked.connect(self.remove_destination)
+        self.retry_btn.clicked.connect(self._retry)
+        self.set_aside_btn.clicked.connect(self._set_aside)
+        self.discard_btn.clicked.connect(self._discard)
+        self.dest_table.itemSelectionChanged.connect(self._update_dest_actions)
+        self.start_btn.clicked.connect(lambda: self.c.start(self.selected()) if self.selected() else None)
+        self.stop_btn.clicked.connect(lambda: self.c.stop(self.selected()) if self.selected() else None)
+        self.c.sources_changed.connect(self._reload)
+        self.c.running_changed.connect(lambda *_: self._reload())
+        self.c.frame.connect(self._on_frame)
+        self.c.send_state.connect(self._on_send_state)
+        self._reload()
+
+    # ---- lista -----------------------------------------------------------------------
+
+    def selected(self) -> str:
+        item = self.sources.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else ""
+
+    def _source(self) -> Optional[SourceConfig]:
+        return self.c.source(self.selected()) if self.selected() else None
+
+    def select(self, name: str) -> None:
+        for i in range(self.sources.count()):
+            if self.sources.item(i).data(Qt.ItemDataRole.UserRole) == name:
+                self.sources.setCurrentRow(i)
+                self._show()
+                return
+
+    def _reload(self) -> None:
+        keep = self.selected()
+        self.sources.blockSignals(True)
+        self.sources.clear()
+        for s in self.c.sources:
+            running = "● " if self.c.is_running(s.name) else "○ "
+            if s.profile_name:
+                detail = f"{s.profile_name} → {_plural(len(s.destinations), 'destino', 'destinos')}"
+            else:
+                detail = "Sin transmisión (solo monitoreo)"
+            item = QListWidgetItem(f"{running}{s.name}\n   {detail}")
+            item.setData(Qt.ItemDataRole.UserRole, s.name)
+            self.sources.addItem(item)
+        self.sources.blockSignals(False)
+        names = [s.name for s in self.c.sources]
+        if names:
+            self.sources.setCurrentRow(names.index(keep) if keep in names else 0)
+        self._show()
+
+    # ---- detalle ----------------------------------------------------------------------
+
+    def _show(self) -> None:
+        cfg = self._source()
+        for w in (self.tabs, self.name_label, self.badge, self.start_btn, self.stop_btn):
+            w.setVisible(cfg is not None)
+        for card in self.cards.values():
+            card.setVisible(cfg is not None)
+        self.empty.setVisible(cfg is None)
+        if cfg is None:
+            return
+        self._loading = True
+        running = self.c.is_running(cfg.name)
+        self.name_label.setText(cfg.name)
+        self.badge.setText("Recibiendo" if running else "Detenida")
+        self.badge.setProperty("state", "ok" if running else "idle")
+        self.badge.style().unpolish(self.badge)
+        self.badge.style().polish(self.badge)
+        self.start_btn.setEnabled(not running)
+        self.stop_btn.setEnabled(running)
+        f = self.cards["fuente"]
+        f.value.setText(TRANSPORT_LABELS[cfg.kind])
+        f.detail.setText(self._address(cfg))
+        m = self.cards["mapeo"]
+        m.combo.blockSignals(True)
+        m.combo.clear()
+        m.combo.addItem("Sin perfil (solo monitoreo)", "")
+        for p in self.c.profiles:
+            m.combo.addItem(p.name, p.name)
+        m.combo.setCurrentIndex(max(0, m.combo.findData(cfg.profile_name)))
+        m.combo.blockSignals(False)
+        profile = self.c.profile(cfg.profile_name)
+        m.value.hide()  # el combo ya muestra el perfil
+        m.detail.setText(f"Índice {profile.index_mnemonic} ({profile.index_unit or 'tiempo'}) · "
+                         f"{_plural(len(profile.active()), 'curva', 'curvas')}" if profile else
+                         "Elige un perfil para transmitir; sin perfil la fuente solo se monitorea.")
+        m.button.setEnabled(profile is not None)
+        self._fill_channels(cfg, profile)
+        self._fill_destinations(cfg)
+        for key in ("canales", "destinos"):
+            self.cards[key].setEnabled(profile is not None)
+        self.tabs.setEnabled(profile is not None)
+        self._loading = False
+
+    @staticmethod
+    def _address(cfg: SourceConfig) -> str:
+        if cfg.kind == TransportKind.SERIAL:
+            speed = "velocidad automática" if cfg.auto_baud else f"{cfg.baudrate} {cfg.bytesize}{cfg.parity}{cfg.stopbits}"
+            return f"{cfg.serial_port} · {speed}"
+        if cfg.kind == TransportKind.TCP_CLIENT:
+            return f"{cfg.host}:{cfg.port}"
+        return f"Escucha en {cfg.bind_host}:{cfg.port}"
+
+    # ---- canales ----------------------------------------------------------------------
+
+    def _fill_channels(self, cfg: SourceConfig, profile) -> None:
+        t = self.channel_table
+        t.blockSignals(True)
+        rows = []
+        if profile:
+            rows.append((profile.index_code, profile.index_mnemonic, profile.index_unit or "", True))
+            chosen = set(cfg.channels) if cfg.channels else None
+            for ch in profile.active():
+                rows.append((ch.code, ch.mnemonic, ch.unit, chosen is None or ch.mnemonic in chosen))
+        t.setRowCount(len(rows))
+        frame = self.c.last_frame(cfg.name)
+        for r, (code, mnemonic, unit, on) in enumerate(rows):
+            check = QTableWidgetItem()
+            check.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            check.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            if r == 0:  # la curva índice siempre va
+                check.setFlags(Qt.ItemFlag.ItemIsUserCheckable)
+                check.setToolTip("La curva índice siempre se transmite.")
+            t.setItem(r, 0, check)
+            for c, v in enumerate([code, mnemonic, unit, frame.get(code, "—")], start=1):
+                t.setItem(r, c, QTableWidgetItem(v))
+            trend = QTableWidgetItem()
+            trend.setData(Qt.ItemDataRole.UserRole, self.trend.values(cfg.name, code))
+            trend.setToolTip(self.trend.summary(cfg.name, code))
+            t.setItem(r, 5, trend)
+        t.blockSignals(False)
+        self._update_channel_summary(cfg, profile)
+
+    def _checked(self) -> List[str]:
+        t = self.channel_table
+        return [t.item(r, 2).text() for r in range(1, t.rowCount())
+                if t.item(r, 0).checkState() == Qt.CheckState.Checked]
+
+    def _update_channel_summary(self, cfg: SourceConfig, profile) -> None:
+        card = self.cards["canales"]
+        if not profile:
+            card.value.setText("—")
+            card.detail.setText("Sin perfil")
+            self.channel_warning.hide()
+            return
+        total, on = len(profile.active()), len(self._checked())
+        card.value.setText(f"{on} de {total} canales")
+        card.detail.setText(f"Más la curva índice {profile.index_mnemonic}.")
+        selected = set(self._checked())
+        conflicts = [f"«{d.name}» ({', '.join(x for x in d.channels if x not in selected)})"
+                     for d in cfg.destinations if d.channels and any(x not in selected for x in d.channels)]
+        self.channel_warning.setText("Estos destinos tienen canales propios que la transmisión ya no envía: "
+                                     + "; ".join(conflicts) + ". Revísalos en Destinos." if conflicts else "")
+        self.channel_warning.setVisible(bool(conflicts))
+
+    def _save_channels(self) -> None:
+        cfg = self._source()
+        profile = self.c.profile(cfg.profile_name) if cfg else None
+        if not cfg or not profile:
+            return
+        checked = self._checked()
+        if not checked:  # vacío significa «todos»: sin ningún canal no se guarda, se avisa
+            self._update_channel_summary(cfg, profile)
+            self.channel_warning.setText("Marca al menos un canal: la transmisión no puede enviar solo el índice.")
+            self.channel_warning.show()
+            return
+        channels = [] if len(checked) == len(profile.active()) else checked
+        self._note(self.c.set_channels(cfg.name, channels))
+
+    def _channel_toggled(self, item: QTableWidgetItem) -> None:
+        if self._loading or item.column() != 0:
+            return
+        self._save_channels()
+
+    def _set_all(self, on) -> None:
+        t = self.channel_table
+        t.blockSignals(True)
+        for r in range(1, t.rowCount()):
+            t.item(r, 0).setCheckState(Qt.CheckState.Checked if on(t.item(r, 1).text()) else Qt.CheckState.Unchecked)
+        t.blockSignals(False)
+        self._save_channels()
+
+    def check_all(self) -> None:
+        self._set_all(lambda code: True)
+
+    def check_none(self) -> None:
+        self._set_all(lambda code: False)
+
+    def check_with_data(self) -> None:
+        frame = self.c.last_frame(self.selected())
+        self._set_all(lambda code: bool(frame.get(code, "").strip()))
+
+    def set_checked(self, mnemonic: str, on: bool) -> None:
+        t = self.channel_table
+        for r in range(1, t.rowCount()):
+            if t.item(r, 2).text() == mnemonic:
+                t.item(r, 0).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+
+    def _on_frame(self, name: str, frame: dict) -> None:
+        self.trend.add(name, frame)
+        if name != self.selected():
+            return
+        t = self.channel_table
+        for r in range(t.rowCount()):
+            code = t.item(r, 1).text()
+            if code in frame:
+                t.item(r, 4).setText(frame[code])
+                t.item(r, 5).setData(Qt.ItemDataRole.UserRole, self.trend.values(name, code))
+                t.item(r, 5).setToolTip(self.trend.summary(name, code))
+
+    # ---- perfil -----------------------------------------------------------------------
+
+    def _profile_changed(self) -> None:
+        cfg = self._source()
+        if self._loading or not cfg:
+            return
+        profile = self.cards["mapeo"].combo.currentData() or ""
+        if profile != cfg.profile_name:
+            # Otro perfil tiene otras curvas: la selección de canales vuelve a «todos».
+            self._note(self.c._update_source(cfg.name, profile_name=profile, channels=[]))
+
+    def _note(self, applies_on_restart: bool) -> None:
+        self.applies_note.setText("La fuente está recibiendo: los cambios aplican al detenerla y volver a iniciarla.")
+        self.applies_note.setVisible(applies_on_restart)
+
+    # ---- destinos ---------------------------------------------------------------------
+
+    def _fill_destinations(self, cfg: SourceConfig) -> None:
+        live = {d["name"]: d for d in self._live.get(cfg.name, [])}
+        profile = self.c.profile(cfg.profile_name)
+        total = len(profile.active()) if profile else 0
+        t = self.dest_table
+        keep = t.currentRow()
+        t.setRowCount(len(cfg.destinations))
+        states = []
+        for r, d in enumerate(cfg.destinations):
+            s = live.get(d.name, {})
+            state = s.get("state") or ("stopped" if d.enabled else "paused")
+            states.append(state)
+            text, color = _DEST_STATE.get(state, (state, ""))
+            channels = effective_channels(cfg, d, profile) if profile else []
+            where = " › ".join([d.well, d.wellbore, d.log_name or d.log])
+            queued = _queue_text(s) if s else self._stored(cfg, d)
+            server = d.server if not d.use_panel_connection else "Panel Servidor WMLS"
+            cells = [d.name, text, "—" if s.get("sent_rows") is None else str(s["sent_rows"]), queued,
+                     f"{len(channels)}/{total}" + (" · propios" if d.channels else ""), server, where]
+            tips = {6: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
+                    1: s.get("message") or text,
+                    2: f"Último índice enviado: {s.get('last_index') or '—'}"}
+            for c, v in enumerate(cells):
+                item = QTableWidgetItem(v)
+                item.setToolTip(tips.get(c, v))
+                if c == _STATE_COL:
+                    item.setData(Qt.ItemDataRole.UserRole, state)
+                    if color:
+                        item.setForeground(QColor(getattr(self._palette(), color)))
+                t.setItem(r, c, item)
+        if 0 <= keep < t.rowCount():
+            t.selectRow(keep)
+        card = self.cards["destinos"]
+        card.value.setText(_plural(len(cfg.destinations), "destino", "destinos"))
+        problems = sum(1 for s in states if s in ("auth", "data_error", "waiting"))
+        card.detail.setText("Sin destinos: agrega uno para transmitir." if not cfg.destinations else
+                            f"{problems} con problemas" if problems else
+                            "Todos al día" if self.c.is_running(cfg.name) else "Detenidos")
+        self._update_dest_actions()
+
+    def _stored(self, cfg: SourceConfig, d) -> str:
+        spool = getattr(self.c, "spool", None)
+        if spool is None:
+            return "—"
+        q = spool.summary(self.c.queue_key(cfg.name, d))
+        return _queue_text({"queued_rows": q.rows, "queued_bytes": q.bytes, "oldest": q.oldest})
+
+    @staticmethod
+    def _palette():
+        from PySide6.QtWidgets import QApplication
+
+        from ui.styles.tokens import palette_named
+        return palette_named(QApplication.instance().property("theme_name") or "dark")
+
+    def _on_send_state(self, name: str, state: dict) -> None:
+        self._live[name] = state.get("destinations", [])
+        cfg = self._source()
+        if cfg and cfg.name == name:
+            self._fill_destinations(cfg)
+
+    def _current_destination(self):
+        cfg = self._source()
+        row = self.dest_table.currentRow()
+        return cfg.destinations[row] if cfg and 0 <= row < len(cfg.destinations) else None
+
+    def _update_dest_actions(self) -> None:
+        dest = self._current_destination()
+        for b in (self.edit_dest_btn, self.remove_dest_btn):
+            b.setEnabled(dest is not None)
+        item = self.dest_table.item(self.dest_table.currentRow(), _STATE_COL) if dest else None
+        state = item.data(Qt.ItemDataRole.UserRole) if item else ""
+        running = self.c.is_running(self.selected())
+        self.retry_btn.setEnabled(running and state in ("auth", "data_error", "waiting"))
+        rejected = running and state == "data_error"
+        if rejected:
+            self.rejection_text.setText(f"«{dest.name}»: el servidor rechazó un lote. {item.toolTip()}")
+        self.rejection_bar.setVisible(rejected)
+
+    def _editor(self, dest=None):
+        from features.transmission.presentation.destination_editor import DestinationEditor
+        return DestinationEditor(self, self.c, self._source(), dest)
+
+    def add_destination(self) -> None:
+        cfg = self._source()
+        if not cfg or not cfg.profile_name:
+            return
+        dlg = self._editor()
+        if dlg.exec():
+            self._note(self.c.set_destinations(cfg.name, [*cfg.destinations, dlg.destination()]))
+            self.tabs.setCurrentIndex(1)
+
+    def edit_destination(self) -> None:
+        cfg, dest = self._source(), self._current_destination()
+        if not cfg or dest is None:
+            return
+        dlg = self._editor(dest)
+        if dlg.exec():
+            new = dlg.destination()
+            self._note(self.c.set_destinations(cfg.name, [new if d is dest else d for d in cfg.destinations]))
+
+    def remove_destination(self) -> None:
+        cfg, dest = self._source(), self._current_destination()
+        if not cfg or dest is None:
+            return
+        queued = self.c.queued(cfg.name, dest.name)
+        text = f"¿Quitar el destino «{dest.name}» de esta transmisión?"
+        if queued:
+            text += (f"\n\nTiene {queued:,} filas en cola sin enviar; se descartarán y quedará registrado en "
+                     "Auditoría.").replace(",", " ")
+        if QMessageBox.question(self, "Quitar destino", text) != QMessageBox.StandardButton.Yes:
+            return
+        if queued:
+            self.c.discard_queue(cfg.name, dest.name)
+        self._note(self.c.set_destinations(cfg.name, [d for d in cfg.destinations if d is not dest]))
+
+    def _retry(self) -> None:
+        dest = self._current_destination()
+        if dest:
+            self.c.retry_destination(self.selected(), dest.name)
+
+    def _set_aside(self) -> None:
+        dest = self._current_destination()
+        if dest:
+            self.c.set_aside(self.selected(), dest.name)
+
+    def _discard(self) -> None:
+        dest = self._current_destination()
+        if dest and QMessageBox.question(
+                self, "Descartar lote",
+                f"¿Descartar el lote rechazado de «{dest.name}»? Esas filas no se enviarán y quedará registrado "
+                "en Auditoría.") == QMessageBox.StandardButton.Yes:
+            self.c.discard_next(self.selected(), dest.name)
+
+    # ---- fuente -----------------------------------------------------------------------
+
+    def _source_dialog(self, cfg=None):
+        from features.wits0_ingestion.adapters.serial_tools import serial_ports
+        from features.wits0_ingestion.presentation.sources_panel import SourceDialog
+        return SourceDialog(self, [p.name for p in self.c.profiles], cfg,
+                            [s.name for s in self.c.sources if not cfg or s.name != cfg.name],
+                            gate=self.c.gate, profile_lookup=self.c.profile, link_tester=self.c.test_link,
+                            port_lister=serial_ports, serial_detector=self.c.detect_serial, connection_only=True)
+
+    def _new_source(self) -> None:
+        dlg = self._source_dialog()
+        if dlg.exec():
+            cfg = dlg.config()
+            self.c.save_source(cfg)
+            self.select(cfg.name)
+
+    def _edit_connection(self) -> None:
+        cfg = self._source()
+        if not cfg:
+            return
+        if self.c.is_running(cfg.name):
+            QMessageBox.information(self, "Editar conexión", "Detén la fuente antes de cambiar su conexión.")
+            return
+        dlg = self._source_dialog(cfg)
+        if dlg.exec():
+            new = dlg.config()
+            self.c.save_source(new, previous_name=cfg.name)
+            self.select(new.name)

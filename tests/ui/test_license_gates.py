@@ -55,6 +55,6 @@ def test_main_window_shares_one_gate(app, tmp_path, monkeypatch):
     import main
     monkeypatch.setattr(main, "config_path", lambda: tmp_path / "c.json")
     window = main.build_window()
-    wmls_panel, audit_panel = window.pages.widget(0), window.pages.widget(3)
+    wmls_panel, audit_panel = window.page("Servidor WMLS"), window.page("Auditoría")
     assert isinstance(window._wits0.gate, AllowAllGate)
     assert wmls_panel.gate is window._wits0.gate is audit_panel.gate

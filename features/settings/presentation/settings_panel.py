@@ -6,6 +6,7 @@ from typing import Callable
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QScrollArea,
     QFileDialog,
     QAbstractSpinBox,
     QComboBox,
@@ -44,7 +45,16 @@ class SettingsPanel(QWidget):
         self.c, self.data_dir, self._on_theme = controller, Path(data_dir), on_theme
         self.form_labels = []
         cfg = controller.config
-        root = QVBoxLayout(self)
+        # La página crece (servidores, cola…): va dentro de un área con desplazamiento.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        page = QWidget()
+        scroll.setWidget(page)
+        outer.addWidget(scroll)
+        root = QVBoxLayout(page)
         root.setContentsMargins(16, 16, 16, 16)
         title = QLabel("Configuración")
         title.setObjectName("Title")

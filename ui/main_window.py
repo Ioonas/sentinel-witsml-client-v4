@@ -64,6 +64,13 @@ class MainWindow(QMainWindow):
         self.running_sources = lambda: []  # lo reemplaza la composición raíz
         self.queued_rows = lambda: 0
 
+    def page(self, title: str):
+        """Sección por su título en la barra lateral."""
+        for i in range(self.nav.count()):
+            if self.nav.item(i).text() == title:
+                return self.pages.widget(i)
+        raise KeyError(title)
+
     def set_queue(self, text: str, level: str) -> None:
         self.queue_label.setText(text)
         self.queue_label.setObjectName({"normal": "Muted", "aviso": "Warning", "alto": "Warning"}.get(level, "Error"))

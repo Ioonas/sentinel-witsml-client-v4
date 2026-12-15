@@ -87,6 +87,7 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
     QFrame#Message[kind="error"] {{ background: {p.danger}; }}
     QFrame#Message[kind="info"] {{ background: {p.bg_elevated}; }}
     QFrame#Message QLabel {{ background: transparent; color: {p.text_primary}; }}
+    QFrame#Surface QLabel {{ background: transparent; }}
     QFrame#Message[kind="error"] QLabel {{ color: {p.on_accent}; }}
     QStatusBar {{ background: {p.bg_surface}; border-top: 1px solid {p.border_default}; color: {p.text_secondary}; }}
     """

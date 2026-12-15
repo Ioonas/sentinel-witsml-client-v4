@@ -40,6 +40,7 @@ class DestinationEditor(QDialog):
         self.setWindowTitle("Editar destino" if dest else "Nuevo destino")
         self.setMinimumWidth(560)
         root = QVBoxLayout(self)
+        root.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)  # con letra grande no se corta
 
         top = QFormLayout()
         self.name = QLineEdit(d.name)
@@ -75,8 +76,7 @@ class DestinationEditor(QDialog):
         where = QGroupBox("Pozo, wellbore y log")
         wf = QVBoxLayout(where)
         row = QHBoxLayout()
-        self.location = QLabel()
-        self.location.setWordWrap(True)
+        self.location = QLabel()  # dos líneas cortas, sin ajuste: el diálogo se ensancha si hace falta
         self.pick_btn = QPushButton("Elegir en el servidor…")
         self.pick_btn.setObjectName("Primary")
         row.addWidget(self.location, 1)
@@ -122,7 +122,8 @@ class DestinationEditor(QDialog):
         crow.addStretch(1)
         cf.addLayout(crow)
         self.channel_list = QListWidget()
-        self.channel_list.setMaximumHeight(150)
+        self.channel_list.setMinimumHeight(130)
+        self.channel_list.setMaximumHeight(180)
         for ch in (self.profile.active() if self.profile else []):
             item = QListWidgetItem(f"{ch.mnemonic}  ({ch.unit})  ·  {ch.code}")
             item.setData(Qt.ItemDataRole.UserRole, ch.mnemonic)
