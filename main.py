@@ -3,7 +3,10 @@ import sys
 
 from pathlib import Path
 
+from urllib.parse import urlparse
+
 from PySide6.QtCore import QStandardPaths
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication
 
 from features.audit.adapters.audit_log import AuditLog
@@ -31,7 +34,9 @@ def config_path() -> Path:
 def apply_theme(theme: str) -> None:
     app = QApplication.instance()
     if app is not None:
-        app.setStyleSheet(stylesheet(LIGHT if theme == "light" else DARK))
+        base = app.property("system_font_pt") or app.font().pointSizeF()
+        app.setProperty("system_font_pt", base)  # se toma una vez, antes de aplicar la hoja de estilo
+        app.setStyleSheet(stylesheet(LIGHT if theme == "light" else DARK, base_pt=base))
 
 
 def build_window() -> MainWindow:
@@ -52,9 +57,57 @@ def build_window() -> MainWindow:
         ("Configuración", SettingsPanel(wits0, data_dir=config_path().parent, on_theme=apply_theme)),
     ]
     window = MainWindow(sections)
+    window.running_sources = lambda: wits0.running_names()
+    _wire_status(window, controller, wits0)
+    _wire_shortcuts(window)
     window._controller = controller  # mantiene vivos los controladores
     window._wits0 = wits0
     return window
+
+
+def plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _wire_status(window: MainWindow, controller: WitsmlController, wits0: Wits0Controller) -> None:
+    """Barra inferior: conexión al servidor y fuentes activas, visibles desde cualquier sección."""
+    state = {"server": "Sin conexión al servidor"}
+
+    def refresh(*_) -> None:
+        sending, running = wits0.sending_names(), wits0.running_names()
+        parts = [state["server"]]
+        if sending:
+            parts.append(plural(len(sending), "fuente enviando", "fuentes enviando"))
+        if len(running) > len(sending):
+            parts.append(plural(len(running) - len(sending), "fuente monitoreando", "fuentes monitoreando"))
+        window.set_status("  ·  ".join(parts))
+
+    def connected(info) -> None:
+        state["server"] = f"● Conectado a {urlparse(info.url).hostname or info.url}"
+        refresh()
+
+    def disconnected() -> None:
+        state["server"] = "Sin conexión al servidor"
+        refresh()
+
+    controller.connected.connect(connected)
+    controller.disconnected.connect(disconnected)
+    wits0.running_changed.connect(refresh)
+    refresh()
+
+
+def _wire_shortcuts(window: MainWindow) -> None:
+    """F5 actualiza, Ctrl+F busca y Ctrl+S guarda en la sección visible."""
+    def act(attr: str, method: str) -> None:
+        page = window.pages.currentWidget()
+        target = getattr(page, attr, None)
+        if target is not None and target.isEnabled() and target.isVisible():
+            getattr(target, method)()
+
+    for key, attr, method in (("F5", "refresh_btn", "click"), ("Ctrl+F", "search", "setFocus"),
+                              ("Ctrl+S", "save_btn", "click"), ("Ctrl+N", "new_btn", "click")):
+        shortcut = QShortcut(QKeySequence(key), window)
+        shortcut.activated.connect(lambda a=attr, m=method: act(a, m))
 
 
 def main() -> int:

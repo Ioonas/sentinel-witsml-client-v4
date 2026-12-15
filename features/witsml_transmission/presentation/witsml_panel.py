@@ -4,6 +4,7 @@ from typing import Dict, List, Optional
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QStackedLayout,
     QDialog,
     QMenu,
     QToolButton,
@@ -159,6 +160,7 @@ class WitsmlPanel(QWidget):
         self._build()
         self._wire()
         self._update_actions()
+        self._update_empty_states()
         if defaults is not None:
             cfg = defaults.config
             if cfg.server_url:
@@ -187,15 +189,18 @@ class WitsmlPanel(QWidget):
         self.user = QLineEdit()
         self.user.setPlaceholderText("Cuenta de servicio")
         self.password = QLineEdit()
-        self.password.setPlaceholderText("Secreto")
+        self.password.setPlaceholderText("Contraseña")
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        fm = self.password.fontMetrics()
+        for w, text in ((self.user, "Cuenta de servicio"), (self.password, "Contraseña")):
+            w.setMinimumWidth(fm.horizontalAdvance(text) + 28)  # el texto de ayuda no se corta con letra grande
         self.connect_btn = QPushButton("Conectar")
         self.connect_btn.setObjectName("Primary")
         conn.addWidget(QLabel("URL"))
         conn.addWidget(self.url, 3)
         conn.addWidget(QLabel("Usuario"))
         conn.addWidget(self.user, 1)
-        conn.addWidget(QLabel("Secreto"))
+        conn.addWidget(QLabel("Contraseña"))
         conn.addWidget(self.password, 1)
         conn.addWidget(self.connect_btn)
         root.addLayout(conn)
@@ -210,6 +215,7 @@ class WitsmlPanel(QWidget):
 
         actions = QHBoxLayout()
         self.refresh_btn = QPushButton("Actualizar")
+        self.refresh_btn.setToolTip("Volver a leer los pozos del servidor (F5)")
         # "Nuevo ▾": una sola entrada para crear; cada opción se habilita según la selección.
         self.new_menu = QMenu(self)
         self.new_well_btn = QAction("Pozo", self)
@@ -250,11 +256,20 @@ class WitsmlPanel(QWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Objeto"])
         self.tree.setHeaderHidden(True)
-        split.addWidget(self.tree)
+        self.tree_empty = QLabel()
+        self.tree_empty.setObjectName("EmptyState")
+        self.tree_empty.setWordWrap(True)
+        self.tree_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        left = QWidget()
+        self._tree_stack = QStackedLayout(left)
+        self._tree_stack.addWidget(self.tree_empty)
+        self._tree_stack.addWidget(self.tree)
+        split.addWidget(left)
 
         self.tabs = QTabWidget()
         self.summary = QTableWidget(0, 2)
         self.summary.setHorizontalHeaderLabels(["Campo", "Valor"])
+        self.summary.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.summary.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.summary.verticalHeader().hide()
         self.summary.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -263,7 +278,15 @@ class WitsmlPanel(QWidget):
         self.xml.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.tabs.addTab(self.summary, "Resumen")
         self.tabs.addTab(self.xml, "XML")
-        split.addWidget(self.tabs)
+        self.detail_empty = QLabel()
+        self.detail_empty.setObjectName("EmptyState")
+        self.detail_empty.setWordWrap(True)
+        self.detail_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        right = QWidget()
+        self._detail_stack = QStackedLayout(right)
+        self._detail_stack.addWidget(self.detail_empty)
+        self._detail_stack.addWidget(self.tabs)
+        split.addWidget(right)
         split.setSizes([380, 620])
         root.addWidget(split, 1)
 
@@ -292,7 +315,7 @@ class WitsmlPanel(QWidget):
         self.c.deleted.connect(self._on_deleted)
         self.c.append_ready.connect(self._open_append)
         self.c.subnodes_ready.connect(self._open_delete_nodes)
-        self.c.error.connect(lambda m: self.message.show_message(m, "error"))
+        self.c.error.connect(self._on_error)
 
     # ---- conexión --------------------------------------------------------
 
@@ -309,7 +332,15 @@ class WitsmlPanel(QWidget):
             return
         self.message.hide()
         _set_badge(self.badge, "Conectando…", "busy")
+        self._lock_connection(True)
         self.c.connect_to(url, user, self.password.text())
+
+    def _lock_connection(self, locked: bool) -> None:
+        """Mientras conecta no se puede editar ni volver a pulsar Conectar (evita conexiones dobles)."""
+        for w in (self.url, self.user, self.password, self.connect_btn):
+            w.setEnabled(not locked)
+        self.connect_btn.setText("Conectando…" if locked else
+                                 ("Desconectar" if self.c.is_connected else "Conectar"))
 
     def _on_connected(self, info: ServerInfo) -> None:
         caps = info.capabilities
@@ -321,6 +352,7 @@ class WitsmlPanel(QWidget):
         self.connect_btn.setObjectName("")
         self.connect_btn.style().unpolish(self.connect_btn)
         self.connect_btn.style().polish(self.connect_btn)
+        self._lock_connection(False)
         for w in (self.url, self.user, self.password):
             w.setEnabled(False)
         log = caps.limits("WMLS_GetFromStore", "log")
@@ -328,7 +360,14 @@ class WitsmlPanel(QWidget):
             f"{caps.name} {caps.version} · esquema {caps.schema_version} · API {caps.api_version} · "
             f"log: {log.max_data_nodes or '—'} nodos / {log.max_data_points or '—'} puntos por solicitud · "
             f"últimos valores hasta {caps.max_request_latest_values or '—'}")
+        self._update_actions()  # con un servidor vacío no hay cambio de selección que lo dispare
         self._refresh()
+
+    def _on_error(self, message: str) -> None:
+        if not self.c.is_connected and not self.connect_btn.isEnabled():
+            self._lock_connection(False)  # falló la conexión: se puede corregir y reintentar
+            _set_badge(self.badge, "Sin conexión", "error")
+        self.message.show_message(message, "error")
 
     def _on_disconnected(self) -> None:
         _set_badge(self.badge, "Sin conexión", "idle")
@@ -343,6 +382,7 @@ class WitsmlPanel(QWidget):
         self._show_details(None, "")
         self.server_info.setText("Conéctate para ver la versión, las capacidades y los objetos del servidor.")
         self._update_actions()
+        self._update_empty_states()
 
     def _busy(self, busy: bool) -> None:
         self.setCursor(Qt.CursorShape.BusyCursor if busy else Qt.CursorShape.ArrowCursor)
@@ -371,6 +411,23 @@ class WitsmlPanel(QWidget):
             self._items[key] = item
         return item
 
+    def _update_empty_states(self) -> None:
+        connected = self.c.is_connected
+        has_wells = self.tree.topLevelItemCount() > 0
+        if not connected:
+            self.tree_empty.setText("Conéctate al servidor para explorar sus pozos, wellbores, logs, "
+                                    "trayectorias y mudLogs.")
+        elif not has_wells:
+            self.tree_empty.setText("El servidor no tiene pozos visibles para esta cuenta.\n"
+                                    "Crea el primero con Nuevo ▸ Pozo.")
+        self._tree_stack.setCurrentWidget(self.tree if connected and has_wells else self.tree_empty)
+        if self._selected is None:
+            self.detail_empty.setText("Selecciona un objeto del árbol para ver su resumen y su XML."
+                                      if connected else "Sin datos: conéctate al servidor.")
+            self._detail_stack.setCurrentWidget(self.detail_empty)
+        else:
+            self._detail_stack.setCurrentWidget(self.tabs)
+
     def _on_children(self, key: tuple, items: List[ObjectId]) -> None:
         parent = self._items.get(key)
         if parent is None:
@@ -394,8 +451,8 @@ class WitsmlPanel(QWidget):
                                ("group", object_type.value, it.uid_well, it.uid))
             else:
                 self._node(parent, it.name or it.uid, it.uid, data, None)
-        if key[0] == "root" and not items:
-            self.message.show_message("El servidor no tiene pozos visibles para esta cuenta.", "info")
+        if key[0] == "root":
+            self._update_empty_states()
 
     def _expand(self, item: QTreeWidgetItem) -> None:
         key = item.data(0, _ROLE + 2)
@@ -408,6 +465,7 @@ class WitsmlPanel(QWidget):
         self._context = self._wellbore_context(data)
         self._detail_xml = ""
         self._update_actions()
+        self._update_empty_states()
         if self._selected:
             self.c.load_details(self._selected)
         else:

@@ -78,6 +78,7 @@ class AuditPanel(QWidget):
 
         bar = QHBoxLayout()
         self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("Buscar por UID, objeto, detalle o mensaje")
         self.operation = QComboBox()
         self.operation.addItem("Todas las operaciones", "")
@@ -105,9 +106,10 @@ class AuditPanel(QWidget):
         self.empty_hint = QLabel("Aún no hay operaciones registradas. Aparecerán aquí al crear, actualizar o "
                                  "borrar objetos, o al enviar datos desde una fuente WITS0.")
         self.empty_hint.setObjectName("Muted")
+        self.empty_hint.setObjectName("EmptyState")
         self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_hint.setWordWrap(True)
-        root.addWidget(self.empty_hint)
+        root.addWidget(self.empty_hint, 1)  # ocupa el lugar de la tabla: el encabezado queda arriba
         self.count = QLabel()
         self.count.setObjectName("Muted")
         root.addWidget(self.count)

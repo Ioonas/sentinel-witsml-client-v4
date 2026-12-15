@@ -1,7 +1,9 @@
 """Ventana principal: navegación lateral y secciones de la aplicación."""
 from typing import List, Tuple
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QMessageBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -41,14 +43,53 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
         self.nav = QListWidget()
         self.nav.setObjectName("Nav")
-        self.nav.setFixedWidth(200)
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.pages = QStackedWidget()
         for name, widget in sections:
             self.nav.addItem(name)
             self.pages.addWidget(widget)
-        self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
+        # Ancho según el texto: con letra grande del sistema no se corta ni aparece barra horizontal.
+        self.nav.setFixedWidth(max(200, self.nav.sizeHintForColumn(0) + 48))
+        self.nav.currentRowChanged.connect(self._navigate)
         self.nav.setCurrentRow(0)
         layout.addWidget(self.nav)
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(central)
-        self.statusBar().showMessage(f"Hora local del equipo: UTC{local_offset()}")
+        self.status_label = QLabel()
+        self.statusBar().addWidget(self.status_label, 1)
+        self.set_status("Sin conexión al servidor")
+        self.running_sources = lambda: []  # lo reemplaza la composición raíz
+
+    def set_status(self, text: str) -> None:
+        self.status_label.setText(f"{text}  ·  Hora local UTC{local_offset()}")
+
+    def _navigate(self, row: int) -> None:
+        """Cambia de sección salvo que la actual tenga cambios sin guardar y la persona se quede."""
+        current = self.pages.currentWidget()
+        if row != self.pages.currentIndex() and hasattr(current, "can_leave") and not current.can_leave():
+            self.nav.blockSignals(True)
+            self.nav.setCurrentRow(self.pages.currentIndex())
+            self.nav.blockSignals(False)
+            return
+        self.pages.setCurrentIndex(row)
+
+    def confirm_close(self) -> bool:
+        current = self.pages.currentWidget()
+        if hasattr(current, "can_leave") and not current.can_leave():
+            return False
+        names = self.running_sources()
+        if not names:
+            return True
+        answer = QMessageBox.question(
+            self, "Fuentes activas",
+            (f"La fuente {names[0]} está recibiendo datos.\n\n" if len(names) == 1 else
+             f"Hay {len(names)} fuentes recibiendo datos: {', '.join(names)}.\n\n") +
+            "Al cerrar, la recepción se detiene y lo que esté en cola se envía antes de salir. ¿Cerrar de todos modos?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def closeEvent(self, event) -> None:  # noqa: N802 (API de Qt)
+        if self.confirm_close():
+            event.accept()
+        else:
+            event.ignore()

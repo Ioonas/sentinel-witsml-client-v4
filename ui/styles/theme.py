@@ -2,9 +2,15 @@
 from ui.styles.tokens import DARK, FONT_MONO, FONT_UI, Palette
 
 
-def stylesheet(p: Palette = DARK) -> str:
+def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
+    """base_pt: tamaño de letra del sistema; respeta "Aumentar el tamaño del texto" de Windows."""
+    b = max(10.0, base_pt)
+
+    def pt(factor: float) -> str:
+        return f"{round(b * factor, 1):g}pt"
+
     return f"""
-    QWidget {{ background: {p.bg_canvas}; color: {p.text_primary}; font-family: {FONT_UI}; font-size: 10pt; }}
+    QWidget {{ background: {p.bg_canvas}; color: {p.text_primary}; font-family: {FONT_UI}; font-size: {pt(1)}; }}
     QFrame#Surface, QTreeWidget, QTabWidget::pane, QPlainTextEdit, QTableWidget {{
         background: {p.bg_surface}; border: 1px solid {p.border_default}; border-radius: 6px; }}
     QListWidget#Nav {{ background: {p.bg_surface}; border: none; border-right: 1px solid {p.border_default};
@@ -12,12 +18,17 @@ def stylesheet(p: Palette = DARK) -> str:
     QListWidget#Nav::item {{ padding: 10px 16px; color: {p.text_secondary}; border-left: 3px solid transparent; }}
     QListWidget#Nav::item:selected {{ background: {p.bg_elevated}; color: {p.text_primary};
         border-left: 3px solid {p.accent_primary}; }}
-    QLabel#Title {{ font-size: 14pt; font-weight: 600; }}
+    QLabel#Title {{ font-size: {pt(1.4)}; font-weight: 600; }}
     QLabel#Muted {{ color: {p.text_secondary}; }}
-    QLabel#Subtitle {{ font-size: 12pt; font-weight: 600; }}
+    QLabel#EmptyState {{ color: {p.text_secondary}; font-size: {pt(1.1)}; padding: 24px;
+        border: 1px dashed {p.border_default}; border-radius: 6px; }}
+    QLabel#SectionTitle {{ color: {p.text_secondary}; font-weight: 600; text-transform: uppercase;
+        letter-spacing: 1px; font-size: {pt(0.9)}; padding: 4px 0; }}
+    QLabel#Dirty {{ color: {p.warning_text}; }}
+    QLabel#Subtitle {{ font-size: {pt(1.2)}; font-weight: 600; }}
     QGroupBox {{ border: 1px solid {p.border_default}; border-radius: 6px; margin-top: 14px; padding: 10px 8px 8px 8px; }}
     QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {p.text_secondary}; }}
-    QLabel#Mono, QPlainTextEdit {{ font-family: {FONT_MONO}; font-size: 9pt; }}
+    QLabel#Mono, QPlainTextEdit {{ font-family: {FONT_MONO}; font-size: {pt(0.9)}; }}
     QLineEdit, QComboBox, QSpinBox {{ background: {p.bg_surface}; border: 1px solid {p.border_default};
         border-radius: 4px; padding: 5px 8px; selection-background-color: {p.accent_primary}; }}
     QLineEdit:focus, QComboBox:focus {{ border: 1px solid {p.focus}; }}
@@ -62,7 +73,7 @@ def stylesheet(p: Palette = DARK) -> str:
     QLabel#Badge[state="ok"] {{ background: {p.success}; color: {p.on_accent}; }}
     QLabel#Badge[state="busy"] {{ background: {p.warning}; color: {p.on_accent}; }}
     QLabel#Badge[state="error"] {{ background: {p.danger}; color: {p.on_accent}; }}
-    QLabel#Badge[state="idle"] {{ background: {p.bg_elevated}; color: {p.text_secondary}; }}
+    QLabel#Badge[state="idle"] {{ background: transparent; color: {p.text_secondary}; }}
     QFrame#Message {{ border-radius: 4px; padding: 2px; }}
     QFrame#Message[kind="error"] {{ background: {p.danger}; }}
     QFrame#Message[kind="info"] {{ background: {p.bg_elevated}; }}

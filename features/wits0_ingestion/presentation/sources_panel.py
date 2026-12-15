@@ -204,6 +204,7 @@ class SourcesPanel(QWidget):
         lv.addWidget(self.sources, 1)
         row = QHBoxLayout()
         self.new_btn = QPushButton("Nueva fuente")
+        self.new_btn.setToolTip("Agregar una fuente WITS0 (Ctrl+N)")
         self.new_btn.setObjectName("Primary")
         self.edit_btn = QPushButton("Editar")
         self.delete_btn = QPushButton("Eliminar")
@@ -248,6 +249,8 @@ class SourcesPanel(QWidget):
         tabs = QTabWidget()
         self.frame_table = QTableWidget(0, 3)
         self.frame_table.setHorizontalHeaderLabels(["Código", "Mnemónico", "Valor"])
+        for col in (0, 1):
+            self.frame_table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.frame_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.frame_table.verticalHeader().hide()
         self.frame_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -269,7 +272,18 @@ class SourcesPanel(QWidget):
         cv.addWidget(self.console, 1)
         tabs.addTab(console_box, "Consola")
         rv.addWidget(tabs, 1)
-        split.addWidget(right)
+        self.empty_state = QLabel("Aún no hay fuentes.\nUsa «Nueva fuente» para recibir datos WITS0 por TCP, "
+                                  "UDP o puerto serie y, con un perfil de mapeo, enviarlos a un log del servidor.")
+        self.empty_state.setObjectName("EmptyState")
+        self.empty_state.setWordWrap(True)
+        self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        holder = QWidget()
+        hv = QVBoxLayout(holder)
+        hv.setContentsMargins(0, 0, 0, 0)
+        hv.addWidget(right, 1)
+        hv.addWidget(self.empty_state, 1)
+        self.detail = right
+        split.addWidget(holder)
         split.setSizes([280, 880])
         root.addWidget(split, 1)
 
@@ -319,6 +333,10 @@ class SourcesPanel(QWidget):
 
     def _selected_changed(self) -> None:
         name = self._selected()
+        has_sources = bool(self.c.sources)
+        self.empty_state.setVisible(not has_sources)
+        self.detail.setVisible(has_sources)
+        self.badge.setVisible(bool(name))
         self.source_title.setText(name or "Selecciona o crea una fuente")
         self.frame_table.setRowCount(0)
         self.message.hide()

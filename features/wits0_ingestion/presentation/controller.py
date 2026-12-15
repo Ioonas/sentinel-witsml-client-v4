@@ -123,6 +123,12 @@ class Wits0Controller(QObject):
 
     # ---- ejecución ----------------------------------------------------------
 
+    def running_names(self) -> List[str]:
+        return list(self._pipelines)
+
+    def sending_names(self) -> List[str]:
+        return [n for n, p in self._pipelines.items() if p.feeder is not None]
+
     def is_running(self, name: str) -> bool:
         return name in self._pipelines
 

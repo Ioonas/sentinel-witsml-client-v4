@@ -28,7 +28,9 @@ from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.witsml_transmission.domain import units
 from features.witsml_transmission.presentation.growing_dialogs import UnitDelegate
 
-COLUMNS = ["Activo", "Código", "Mnemónico", "Unidad", "Factor", "Desplazamiento", "Descripción"]
+COLUMNS = ["Activo", "Código", "Mnemónico", "Unidad", "Factor", "Despl.", "Descripción"]
+_COLUMN_TIPS = {4: "Valor enviado = valor recibido × factor + desplazamiento",
+                5: "Desplazamiento: se suma después de aplicar el factor"}
 _TIME_SOURCES = [
     (TimeSource.CLOCK, "Hora de recepción en este equipo"),
     (TimeSource.EPOCH_CODE, "Código WITS0 con segundos desde 1970 (UTC)"),
@@ -100,20 +102,27 @@ class MappingPanel(QWidget):
         left = QWidget()
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
+        self.profiles_title = QLabel("Perfiles")
+        self.profiles_title.setObjectName("SectionTitle")
+        lv.addWidget(self.profiles_title)
         self.profiles = QListWidget()
         self.profiles.setWordWrap(True)
         self.profiles.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         lv.addWidget(self.profiles, 1)
-        row = QHBoxLayout()
+        # Dos filas: así la lista de perfiles puede angostarse y deja espacio a la tabla de canales.
+        row1, row2 = QHBoxLayout(), QHBoxLayout()
         self.from_template_btn = QPushButton("Desde plantilla…")
         self.from_template_btn.setObjectName("Primary")
         self.blank_btn = QPushButton("En blanco")
         self.duplicate_btn = QPushButton("Duplicar")
         self.delete_btn = QPushButton("Eliminar")
         self.delete_btn.setObjectName("Danger")
-        for b in (self.from_template_btn, self.blank_btn, self.duplicate_btn, self.delete_btn):
-            row.addWidget(b)
-        lv.addLayout(row)
+        row1.addWidget(self.from_template_btn, 1)
+        row1.addWidget(self.blank_btn, 1)
+        row2.addWidget(self.duplicate_btn, 1)
+        row2.addWidget(self.delete_btn, 1)
+        lv.addLayout(row1)
+        lv.addLayout(row2)
         split.addWidget(left)
 
         right = QWidget()
@@ -150,8 +159,20 @@ class MappingPanel(QWidget):
         self.form = form
         rv.addLayout(form)
 
+        head = QHBoxLayout()
+        self.channels_title = QLabel("Canales")
+        self.channels_title.setObjectName("SectionTitle")
+        head.addWidget(self.channels_title)
+        head.addStretch(1)
+        self.add_channel_btn = QPushButton("Agregar canal")
+        self.remove_channel_btn = QPushButton("Quitar seleccionados")
+        head.addWidget(self.add_channel_btn)
+        head.addWidget(self.remove_channel_btn)
+        rv.addLayout(head)
         self.channels = QTableWidget(0, len(COLUMNS))
         self.channels.setHorizontalHeaderLabels(COLUMNS)
+        for col, tip in _COLUMN_TIPS.items():
+            self.channels.horizontalHeaderItem(col).setToolTip(tip)
         header = self.channels.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
@@ -160,12 +181,12 @@ class MappingPanel(QWidget):
         self.channels.setItemDelegateForColumn(3, self._units)
         rv.addWidget(self.channels, 1)
         bar = QHBoxLayout()
-        self.add_channel_btn = QPushButton("Agregar canal")
-        self.remove_channel_btn = QPushButton("Quitar seleccionados")
-        bar.addWidget(self.add_channel_btn)
-        bar.addWidget(self.remove_channel_btn)
+        self.dirty_label = QLabel("")
+        self.dirty_label.setObjectName("Dirty")
+        bar.addWidget(self.dirty_label)
         bar.addStretch(1)
         self.save_btn = QPushButton("Guardar perfil")
+        self.save_btn.setToolTip("Guardar perfil (Ctrl+S)")
         self.save_btn.setObjectName("Primary")
         bar.addWidget(self.save_btn)
         rv.addLayout(bar)
@@ -177,12 +198,22 @@ class MappingPanel(QWidget):
         self.warnings.setWordWrap(True)
         rv.addWidget(self.errors)
         rv.addWidget(self.warnings)
-        split.addWidget(right)
-        split.setSizes([260, 900])
+        self.empty_state = QLabel("Aún no hay perfiles de mapeo.\nCrea uno «Desde plantilla…» de servicio "
+                                  "(por ejemplo Depth_RN) o «En blanco» para elegir tú los canales.")
+        self.empty_state.setObjectName("EmptyState")
+        self.empty_state.setWordWrap(True)
+        self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        holder = QWidget()
+        hv = QVBoxLayout(holder)
+        hv.setContentsMargins(0, 0, 0, 0)
+        hv.addWidget(right, 1)
+        hv.addWidget(self.empty_state, 1)
+        split.addWidget(holder)
+        split.setSizes([220, 940])
         root.addWidget(split, 1)
         self.editor = right
 
-        self.profiles.currentTextChanged.connect(self._select)
+        self.profiles.currentTextChanged.connect(self._on_list_changed)
         self.from_template_btn.clicked.connect(self._from_template)
         self.blank_btn.clicked.connect(self._blank)
         self.duplicate_btn.clicked.connect(self._duplicate)
@@ -198,6 +229,54 @@ class MappingPanel(QWidget):
         self.time_source.currentIndexChanged.connect(self._kind_changed)
         self.date_time_zone.currentIndexChanged.connect(self._validate)
 
+    # ---- cambios sin guardar ------------------------------------------------
+
+    @property
+    def is_dirty(self) -> bool:
+        if self._current is None or self._loading:
+            return False
+        stored = self.c.profile(self._current)
+        return stored is not None and self._read_form() != stored
+
+    def _update_dirty(self) -> None:
+        self.dirty_label.setText("• Cambios sin guardar" if self.is_dirty else "")
+
+    def can_leave(self) -> bool:
+        """Antes de cambiar de perfil o de sección: guardar, descartar o quedarse."""
+        if not self.is_dirty:
+            return True
+        answer = QMessageBox.question(
+            self, "Cambios sin guardar", f"El perfil «{self._current}» tiene cambios sin guardar.",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save)
+        if answer == QMessageBox.StandardButton.Save:
+            if not self.save_btn.isEnabled():
+                QMessageBox.information(self, "No se puede guardar", "Corrige los errores del perfil antes de guardar.")
+                return False
+            self._save()
+            return True
+        if answer == QMessageBox.StandardButton.Discard:
+            self._select(self._current)
+            return True
+        return False
+
+    def _on_list_changed(self, name: str) -> None:
+        if self._loading or name == self._current:
+            return
+        previous = self._current
+        if not self.can_leave():
+            self._select_in_list(previous)  # se queda en el perfil con cambios
+            return
+        self._select(name)
+        self._select_in_list(name)
+
+    def _select_in_list(self, name: Optional[str]) -> None:
+        self.profiles.blockSignals(True)
+        matches = self.profiles.findItems(name, Qt.MatchFlag.MatchExactly) if name else []
+        if matches:
+            self.profiles.setCurrentItem(matches[0])
+        self.profiles.blockSignals(False)
+
     # ---- lista de perfiles --------------------------------------------------
 
     def _reload_list(self, select: str = "") -> None:
@@ -206,13 +285,10 @@ class MappingPanel(QWidget):
         self.profiles.addItems([p.name for p in self.c.profiles])
         self.profiles.blockSignals(False)
         target = select or self._current
-        matches = self.profiles.findItems(target, Qt.MatchFlag.MatchExactly) if target else []
-        if matches:
-            self.profiles.setCurrentItem(matches[0])
-        elif self.profiles.count():
-            self.profiles.setCurrentRow(0)
-        else:
-            self._select("")
+        names = [p.name for p in self.c.profiles]
+        chosen = target if target in names else (names[0] if names else "")
+        self._select(chosen)
+        self._select_in_list(chosen)
 
     def _unique(self, base: str) -> str:
         name, n = base, 2
@@ -268,7 +344,9 @@ class MappingPanel(QWidget):
     def _select(self, name: str) -> None:
         profile = self.c.profile(name) if name else None
         self._current = profile.name if profile else None
-        self.editor.setEnabled(profile is not None)
+        self.editor.setVisible(profile is not None)
+        self.empty_state.setVisible(not self.c.profiles)
+        self.dirty_label.setText("")
         if profile is None:
             self.channels.setRowCount(0)
             self.errors.clear()
@@ -380,6 +458,7 @@ class MappingPanel(QWidget):
         self.warnings.setText("\n".join(f"• {w}" for w in warnings[:4]))
         self.warnings.setVisible(bool(warnings))
         self.save_btn.setEnabled(not errors)
+        self._update_dirty()
 
     def _save(self) -> None:
         profile = self._read_form()

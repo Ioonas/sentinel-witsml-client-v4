@@ -55,6 +55,19 @@ class _Task(QRunnable):
 
 
 def describe_error(exc: Exception) -> str:
+    """Mensaje para personas: qué pasó y qué hacer."""
+    from features.witsml_transmission.adapters.httpx_wmls_client import WmlsHttpError
+    if isinstance(exc, WmlsHttpError):
+        if exc.status in (401, 403):
+            return (f"El servidor rechazó el usuario o la contraseña (HTTP {exc.status}). "
+                    "Revísalos e intenta de nuevo.")
+        return f"El servidor respondió HTTP {exc.status}. Revisa la URL; si persiste, avisa al administrador."
+    text = str(exc)
+    if "CERTIFICATE_VERIFY_FAILED" in text or "certificate" in text.lower():
+        return ("No se pudo verificar el certificado TLS del servidor. Revisa la URL o pide al administrador "
+                "que instale un certificado válido.")
+    if "Name or service not known" in text or "getaddrinfo" in text or "nodename nor servname" in text:
+        return "No se encontró el servidor. Revisa la URL y la conexión a la red."
     if isinstance(exc, WmlsError):
         detail = f" — {exc.supp_msg}" if exc.supp_msg else ""
         return f"{exc.operation}: código {exc.code}{detail}"
