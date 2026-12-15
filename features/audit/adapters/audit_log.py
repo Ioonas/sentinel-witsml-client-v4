@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Deque, List
 
+from features.audit.adapters.rotation import rotate
 from features.audit.domain.entry import AuditEntry
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -52,14 +53,7 @@ class AuditLog:
             listener(entry)
 
     def _rotate(self) -> None:
-        oldest = self.path.with_name(f"{self.path.name}.{self.keep}")
-        if oldest.exists():
-            oldest.unlink()
-        for i in range(self.keep - 1, 0, -1):
-            src = self.path.with_name(f"{self.path.name}.{i}")
-            if src.exists():
-                src.replace(self.path.with_name(f"{self.path.name}.{i + 1}"))
-        self.path.replace(self.path.with_name(f"{self.path.name}.1"))
+        rotate(self.path, self.keep)
 
     def recent(self, limit: int = MEMORY) -> List[AuditEntry]:
         """Las más recientes primero."""

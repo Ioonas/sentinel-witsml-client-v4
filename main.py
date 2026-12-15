@@ -10,6 +10,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication
 
 from features.audit.adapters.audit_log import AuditLog
+from features.audit.adapters.audit_xml_store import AuditXmlStore
 from features.audit.adapters.auditing_port import AuditingWmlsPort
 from features.audit.presentation.audit_panel import AuditPanel
 from features.channel_mapping.presentation.mapping_panel import MappingPanel
@@ -43,13 +44,14 @@ def apply_theme(theme: str) -> None:
 
 def build_window() -> MainWindow:
     audit = AuditLog(config_path().parent / "audit.jsonl")
+    audit_xml = AuditXmlStore(config_path().parent / "audit-xml.jsonl")  # solo el XML de los errores
     store = ConfigStore(config_path())
     holder = {}
     # Toda escritura al servidor (panel WMLS y fuentes WITS0) pasa por la auditoría.
     def open_port(url: str, user: str, pwd: str):
         return AuditingWmlsPort(
             HttpxWmlsClient(url, user, pwd, timeout=holder["wits0"].config.settings.request_timeout_s),
-            audit, server=url)
+            audit, server=url, xml_store=audit_xml)
 
     controller = WitsmlController(open_port)
     # Las contraseñas de otros servidores (destinos) se guardan cifradas con DPAPI junto a la configuración.
