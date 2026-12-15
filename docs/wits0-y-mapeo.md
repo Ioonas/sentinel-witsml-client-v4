@@ -36,12 +36,9 @@ Al escribir un código conocido en la tabla, el mnemónico, la unidad y la descr
 
   No prueba un puerto que ya usa una fuente en marcha.
 - **Detectar puertos** lista los puertos serie con su descripción. Requiere pyserial; si falta, lo indica.
-- **Detectar velocidad** prueba estas combinaciones y se queda con la primera que produce tramas:
-
-  9600 8N1, 19200 8N1, 4800 8N1, 38400 8N1, 9600 7E1, 2400 8N1, 57600 8N1 y 115200 8N1.
-
-  El cliente anterior tenía el botón, pero siempre devolvía 9600 N.
-- **Métricas** por fuente, también en solo monitoreo: tramas, tramas por segundo y KB/s en una ventana de 10 s, y tiempo desde la última trama. Si la fuente calla más de 3 veces su cadencia habitual (mínimo 5 s), aparece un aviso.
+- **Detectar velocidad** prueba todas las combinaciones admitidas (8 velocidades × 6 formatos). Empieza por las comunes (9600 8N1, 19200 8N1, 4800 8N1, 38400 8N1, 9600 7E1, 2400 8N1, 57600 8N1 y 115200 8N1) y se queda con la primera que produce tramas. El cliente anterior tenía el botón, pero siempre devolvía 9600 N.
+- **Velocidad «Automática»** (fuente serie): al iniciar detecta la velocidad y el formato, los guarda y arranca con ellos; si no encuentra tramas, no inicia y lo explica.
+- **Métricas** por fuente, también en solo monitoreo: tramas, tramas por segundo y KB/s en una ventana de 10 s, y tiempo desde la última trama. Si la fuente calla más de 3 veces su cadencia habitual (mínimo 5 s), aparece un aviso. Queda en Auditoría como «Fuente callada» (aviso) y, al volver, como «Fuente reanudada».
 - **Consola:**
   - «Exportar TXT…» guarda la consola con un encabezado (fuente, transporte, fecha UTC y local).
   - «Inyectar trama de prueba» muestra una trama marcada «[prueba]» en la consola, la tabla y el asistente de mapeo. **Nunca se envía al servidor** ni cuenta en las métricas. El cliente anterior sí la enviaba a los logs.

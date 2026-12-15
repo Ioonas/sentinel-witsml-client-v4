@@ -40,3 +40,12 @@ def test_stopped_source_is_not_silent():
     m.stop()
     c.t = 100
     assert not m.snapshot()["silent"]
+
+
+def test_snapshot_reports_typical_interval():
+    c = Clock()
+    m = StreamMetrics(c)
+    for i in range(4):
+        c.t = i * 2.0
+        m.on_frame()
+    assert m.snapshot()["typical_s"] == 2.0

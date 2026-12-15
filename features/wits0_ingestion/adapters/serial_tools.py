@@ -16,6 +16,12 @@ CANDIDATES = [(9600, 8, "N", 1), (19200, 8, "N", 1), (4800, 8, "N", 1), (38400, 
               (9600, 7, "E", 1), (2400, 8, "N", 1), (57600, 8, "N", 1), (115200, 8, "N", 1)]
 
 
+_FRAMINGS = [(8, "N", 1), (7, "E", 1), (7, "O", 1), (8, "E", 1), (8, "O", 1), (8, "N", 2)]
+# Todas las combinaciones admitidas por las fuentes (8 velocidades × 6 formatos), las comunes primero.
+ALL_CANDIDATES = CANDIDATES + [(b, *f) for f in _FRAMINGS for b in (9600, 19200, 4800, 38400, 2400, 57600, 115200, 1200)
+                               if (b, *f) not in CANDIDATES]
+
+
 class SerialUnavailable(RuntimeError):
     """Falta pyserial: no se pueden listar ni abrir puertos serie."""
 
@@ -58,10 +64,10 @@ def _default_opener(port: str, baudrate: int, bytesize: int, parity: str, stopbi
 
 
 def detect_serial(port: str, opener: Optional[Callable] = None, seconds_per_try: float = 1.5,
-                  candidates=CANDIDATES) -> Optional[SerialGuess]:
+                  candidates=None) -> Optional[SerialGuess]:
     """Primera combinación que produce tramas WITS0, o None. Cierra el puerto en cada intento."""
     opener = opener or _default_opener
-    for baud, bits, parity, stop in candidates:
+    for baud, bits, parity, stop in candidates or ALL_CANDIDATES:
         handle = opener(port, baud, bits, parity, stop)
         chunks: List[bytes] = []
         try:

@@ -32,6 +32,7 @@ class SourceConfig:
     bind_host: str = "0.0.0.0"
     serial_port: str = ""
     baudrate: int = 9600
+    auto_baud: bool = False  # detectar velocidad y formato al iniciar (se recuerda lo último detectado)
     parity: str = "N"
     bytesize: int = 8
     stopbits: int = 1

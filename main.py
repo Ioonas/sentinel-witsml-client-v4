@@ -54,7 +54,7 @@ def build_window() -> MainWindow:
     controller = WitsmlController(open_port)
     # Las contraseñas de otros servidores (destinos) se guardan cifradas con DPAPI junto a la configuración.
     wits0 = Wits0Controller(store, controller, port_factory=open_port,
-                            secrets=default_secret_store(config_path().parent))
+                            secrets=default_secret_store(config_path().parent), audit=audit)
     holder["wits0"] = wits0
     sections = [
         ("Servidor WMLS", WitsmlPanel(controller, defaults=wits0, gate=wits0.gate)),

@@ -145,8 +145,12 @@ class SourceDialog(QDialog):
         bottom.addStretch(1)
         self.serial_box = serial_box
         self.baudrate = QComboBox()
+        self.baudrate.addItem("Automática")
         self.baudrate.addItems([str(b) for b in BAUD_RATES])
-        self.baudrate.setCurrentText(str(cfg.baudrate))
+        self.baudrate.setCurrentText("Automática" if cfg.auto_baud else str(cfg.baudrate))
+        self.baudrate.setItemData(0, "Al iniciar prueba todas las velocidades y formatos admitidos y usa el primero "
+                                     "que da tramas WITS0; recuerda el último encontrado.", Qt.ItemDataRole.ToolTipRole)
+        self._last_baud = cfg.baudrate
         self.framing = QComboBox()
         self.framing.addItems(["8N1", "7E1", "7O1", "8E1", "8O1", "8N2"])
         self.framing.setCurrentText(f"{cfg.bytesize}{cfg.parity}{cfg.stopbits}")
@@ -248,7 +252,9 @@ class SourceDialog(QDialog):
         return SourceConfig(
             name=self.name.text().strip(), kind=_KINDS[self.kind.currentIndex()], host=self.host.text().strip(),
             port=self.port.value(), bind_host=self.bind_host.text().strip() or "0.0.0.0",
-            serial_port=self.serial_port.text().strip(), baudrate=int(self.baudrate.currentText()),
+            serial_port=self.serial_port.text().strip(),
+            baudrate=self._last_baud if self._auto_baud() else int(self.baudrate.currentText()),
+            auto_baud=self._auto_baud(),
             bytesize=int(fr[0]), parity=fr[1], stopbits=int(fr[2]),
             profile_name=self.profile.currentData() or "",
             destinations=list(self._destinations) if self.profile.currentData() else [])
@@ -258,6 +264,8 @@ class SourceDialog(QDialog):
         serial = kind == TransportKind.SERIAL
         for w in (self.serial_box, self.baudrate, self.framing):
             self.conn_form.setRowVisible(w, serial)
+        self.framing.setEnabled(not self._auto_baud())
+        self.framing.setToolTip("Se detecta junto con la velocidad." if self._auto_baud() else "")
         self.conn_form.setRowVisible(self.port, not serial)
         self.conn_form.setRowVisible(self.host, kind == TransportKind.TCP_CLIENT)
         self.conn_form.setRowVisible(self.bind_host, kind in (TransportKind.TCP_SERVER, TransportKind.UDP))
@@ -281,6 +289,9 @@ class SourceDialog(QDialog):
 
 
     # ---- probar y detectar ------------------------------------------------------
+
+    def _auto_baud(self) -> bool:
+        return self.baudrate.currentIndex() == 0
 
     def _show_result(self, text: str, kind: str) -> None:
         self.link_result.setObjectName({"ok": "Success", "error": "Error"}.get(kind, "Muted"))

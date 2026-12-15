@@ -78,3 +78,24 @@ def test_long_cells_show_full_text_in_tooltip(app, tmp_path):
     log.append(replace(entry(1, code=-409), message="log requiere una curva de indice cuyo mnemonico coincida"))
     panel = AuditPanel(log)
     assert panel.table.item(0, 7).toolTip().startswith("log requiere una curva")
+
+
+def test_source_silence_is_shown_as_a_warning(app, tmp_path):
+    from features.audit.adapters.audit_log import AuditLog
+    from features.audit.domain.entry import AuditEntry
+    from features.audit.presentation.audit_panel import AuditPanel
+    log = AuditLog(tmp_path / "a.jsonl")
+    panel = AuditPanel(log)
+    log.append(AuditEntry("2026-12-14T23:40:00-06:00", "SourceSilent", "fuente WITS0", "", "", "Equipo 12", -1,
+                          "Sin tramas desde hace 7 s (cadencia habitual 1 s).", "UDP", 0, ""))
+    app.processEvents()
+    assert panel.table.item(0, 1).text() == "Fuente callada" and panel.table.item(0, 6).text() == "Aviso"
+    labels = [panel.operation.itemText(i) for i in range(panel.operation.count())]
+    assert "Fuente callada" in labels and "Fuente reanudada" in labels
+
+
+def test_main_wires_audit_into_sources(app, tmp_path, monkeypatch):
+    import main
+    monkeypatch.setattr(main, "config_path", lambda: tmp_path / "c.json")
+    window = main.build_window()
+    assert window._wits0.audit is not None

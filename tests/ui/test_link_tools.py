@@ -200,3 +200,71 @@ def test_link_test_with_a_real_tcp_simulator(world):
                         results.append, seconds=1.0)
     wait_for(w, results)
     assert results[0].verdict == "ok" and results[0].frames == 6 and results[0].codes == ["0110", "0113"]
+
+
+def test_silence_and_resume_are_audited(world):
+    from features.audit.domain.entry import AuditEntry
+    w = world
+    entries = []
+    w["ctrl"].audit = type("A", (), {"append": lambda self, e: entries.append(e)})()
+    w["ctrl"].save_source(SourceConfig("Mon", TransportKind.UDP))
+    w["ctrl"].start("Mon")
+    pipe = w["ctrl"]._pipelines["Mon"]
+    clock = [100.0]
+    pipe.metrics._clock = lambda: clock[0]
+    for i in range(4):
+        clock[0] = 100.0 + i
+        pipe.metrics.on_frame()
+    clock[0] = 110.0  # 7 s sin tramas (habitual 1 s, mínimo 5 s)
+    w["ctrl"].pump_all()
+    w["ctrl"].pump_all()  # sigue callada: no se repite
+    clock[0] = 111.0
+    pipe.metrics.on_frame()
+    w["ctrl"].pump_all()
+    ops = [(e.operation, e.uid) for e in entries]
+    assert ops == [("SourceSilent", "Mon"), ("SourceResumed", "Mon")]
+    assert isinstance(entries[0], AuditEntry) and entries[0].code < 0 and "7 s" in entries[0].message
+    assert entries[1].ok
+
+
+def test_serial_source_with_automatic_speed_detects_before_starting(world, monkeypatch):
+    from features.wits0_ingestion.adapters import serial_tools
+    w = world
+    guess = serial_tools.SerialGuess(19200, 7, "E", 1, None)
+    monkeypatch.setattr(serial_tools, "detect_serial", lambda port, *a, **k: guess)
+    opened = []
+    w["ctrl"]._factory = lambda cfg: opened.append(cfg) or TalkingTransport([])
+    w["ctrl"].save_source(SourceConfig("Serie", TransportKind.SERIAL, serial_port="COM3", auto_baud=True))
+    w["ctrl"].start("Serie")
+    for _ in range(50):
+        spin(w["app"], w["ctrl"], w["wmls"], 1)
+        if opened:
+            break
+    assert opened and (opened[0].baudrate, opened[0].bytesize, opened[0].parity) == (19200, 7, "E")
+    saved = w["ctrl"].source("Serie")
+    assert saved.baudrate == 19200 and saved.auto_baud  # se recuerda lo detectado y sigue en automática
+
+
+def test_automatic_speed_without_frames_does_not_start(world, monkeypatch):
+    from features.wits0_ingestion.adapters import serial_tools
+    w = world
+    monkeypatch.setattr(serial_tools, "detect_serial", lambda port, *a, **k: None)
+    errors = []
+    w["ctrl"].error.connect(lambda n, m: errors.append(m))
+    w["ctrl"].save_source(SourceConfig("Serie", TransportKind.SERIAL, serial_port="COM3", auto_baud=True))
+    w["ctrl"].start("Serie")
+    for _ in range(50):
+        spin(w["app"], w["ctrl"], w["wmls"], 1)
+        if errors:
+            break
+    assert errors and "COM3" in errors[0] and not w["ctrl"].is_running("Serie")
+
+
+def test_dialog_offers_automatic_speed(app):
+    dlg = SourceDialog(None, [])
+    dlg.kind.setCurrentIndex(3)
+    dlg.serial_port.setText("COM3")
+    dlg.baudrate.setCurrentIndex(0)
+    assert dlg.baudrate.currentText() == "Automática"
+    cfg = dlg.config()
+    assert cfg.auto_baud and not dlg.framing.isEnabled()

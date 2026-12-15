@@ -27,7 +27,9 @@ from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import DARK
 
 COLUMNS = ["Hora", "Operación", "Objeto", "UID", "Pozo / wellbore", "Detalle", "Resultado", "Mensaje", "ms"]
-_OPERATIONS = {"AddToStore": "Alta", "UpdateInStore": "Actualización", "DeleteFromStore": "Borrado"}
+_OPERATIONS = {"AddToStore": "Alta", "UpdateInStore": "Actualización", "DeleteFromStore": "Borrado",
+               "SourceSilent": "Fuente callada", "SourceResumed": "Fuente reanudada"}
+_WARNINGS = {"SourceSilent"}  # eventos de las fuentes: aviso, no error del servidor
 
 
 class _Bridge(QObject):
@@ -43,6 +45,8 @@ def _time(iso: str) -> str:
 
 
 def _result(e: AuditEntry) -> str:
+    if e.operation in _WARNINGS:
+        return "Aviso"
     if e.code > 0:
         return "Correcto"
     return "Sin respuesta" if e.code == 0 else f"Error {e.code}"
@@ -132,7 +136,7 @@ class AuditPanel(QWidget):
             if len(value) > 20:
                 item.setToolTip(value)
             if c == 6 and not e.ok:
-                item.setForeground(QColor(DARK.danger_text))
+                item.setForeground(QColor(DARK.warning_text if e.operation in _WARNINGS else DARK.danger_text))
                 item.setData(Qt.ItemDataRole.UserRole, "error")
             self.table.setItem(0, c, item)
         self.table.item(0, 0).setData(Qt.ItemDataRole.UserRole + 1, e.ok)

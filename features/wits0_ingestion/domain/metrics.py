@@ -55,4 +55,5 @@ class StreamMetrics:
         return {"frames": self.frames, "bytes": self.total_bytes,
                 "fps": len(self._frames) / span if self._frames else 0.0,
                 "kbps": sum(n for _, n in self._bytes) / 1000.0 / span if self._bytes else 0.0,
-                "last_age_s": age, "silent": silent}
+                "last_age_s": age, "silent": silent,
+                "typical_s": round(typical, 2) if typical is not None else None}

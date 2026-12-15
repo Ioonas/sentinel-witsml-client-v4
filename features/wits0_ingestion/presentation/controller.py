@@ -4,6 +4,7 @@ arranca y detiene las fuentes y envía a cada destino (la conexión del panel
 Servidor WMLS u otro servidor) con su propio emisor en paralelo. No crea widgets.
 """
 import time
+from datetime import datetime
 from dataclasses import asdict
 from typing import Callable, Dict, List, Optional
 
@@ -18,7 +19,8 @@ from features.wits0_ingestion.domain.link_check import LinkReport, link_report
 from features.wits0_ingestion.application.fanout import DestinationSender
 from features.wits0_ingestion.application.pipeline import Pipeline
 from features.wits0_ingestion.domain.destinations import Destination
-from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
+from features.audit.domain.entry import AuditEntry
+from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.presentation.witsml_controller import WitsmlController, describe_error
 from shared.config_store import ConfigStore
@@ -94,7 +96,8 @@ class Wits0Controller(QObject):
     metrics = Signal(str, object)         # fuente, métricas en vivo (StreamMetrics.snapshot)
 
     def __init__(self, store: ConfigStore, wmls: WitsmlController, *,
-                 transport_factory=None, port_factory=None, secrets: Optional[SecretStore] = None) -> None:
+                 transport_factory=None, port_factory=None, secrets: Optional[SecretStore] = None,
+                 audit=None) -> None:
         super().__init__()
         self.store, self.wmls = store, wmls
         self.config = store.load()
@@ -107,6 +110,8 @@ class Wits0Controller(QObject):
         self.secrets: SecretStore = secrets or MemorySecretStore()
         self._session_passwords: Dict[str, str] = {}  # escritas sin «guardar»: solo esta sesión
         self._busy: set = set()  # emisores con un envío en curso
+        self.audit = audit       # AuditLog (o algo con append(AuditEntry)); None: sin auditoría de fuentes
+        self._silent: set = set()  # fuentes avisadas como calladas (se audita solo el cambio)
         self._tested.connect(lambda done, ok, msg: done(ok, msg))
         self._done.connect(lambda done, result: done(result))
         self._timer = QTimer(self)
@@ -365,6 +370,32 @@ class Wits0Controller(QObject):
         if problems:
             self.error.emit(name, " ".join(problems))
             return
+        if cfg.kind == TransportKind.SERIAL and cfg.auto_baud:
+            self._start_with_detection(cfg, profile)
+            return
+        self._start_now(cfg, profile)
+
+    def _start_with_detection(self, cfg: SourceConfig, profile: Optional[MappingProfile]) -> None:
+        """Velocidad automática: detecta velocidad y formato, los guarda y arranca con ellos."""
+        self.status.emit(cfg.name, "connecting", f"Detectando velocidad en {cfg.serial_port}…")
+
+        def detected(guess) -> None:
+            if isinstance(guess, str) or guess is None:
+                self.error.emit(cfg.name, guess or f"No se encontraron tramas WITS0 en {cfg.serial_port}.")
+                return
+            current = self.source(cfg.name)
+            if current is None or self.is_running(cfg.name):
+                return
+            current.baudrate, current.bytesize = guess.baudrate, guess.bytesize
+            current.parity, current.stopbits = guess.parity, guess.stopbits
+            self.store.save(self.config)
+            self.status.emit(cfg.name, "connecting", f"{cfg.serial_port}: {guess.baudrate} "
+                                                     f"{guess.bytesize}{guess.parity}{guess.stopbits}")
+            self._start_now(current, profile)
+
+        self.detect_serial(cfg.serial_port, detected)
+
+    def _start_now(self, cfg: SourceConfig, profile: Optional[MappingProfile]) -> None:
         senders: List[DestinationSender] = []
         if profile is not None and cfg.destinations:
             only_panel = all(d.use_panel_connection for d in cfg.destinations)
@@ -423,7 +454,9 @@ class Wits0Controller(QObject):
     def pump_all(self) -> None:
         """Pulso del temporizador: reparte tramas y lanza un envío por cada destino listo."""
         for name, pipeline in list(self._pipelines.items()):
-            self.metrics.emit(name, pipeline.metrics.snapshot())
+            snapshot = pipeline.metrics.snapshot()
+            self._audit_silence(name, snapshot)
+            self.metrics.emit(name, snapshot)
             if not pipeline.senders:
                 continue
             pipeline.dispatch()
@@ -431,6 +464,27 @@ class Wits0Controller(QObject):
                 if id(sender) not in self._busy and sender.due():
                     self._schedule(name, pipeline, sender)
             self._emit_state(name, pipeline)
+
+    def _audit_silence(self, name: str, m: dict) -> None:
+        """Auditoría de la fuente que deja de enviar tramas y de cuando vuelve (solo los cambios)."""
+        silent = bool(m.get("silent"))
+        if silent == (name in self._silent):
+            return
+        if silent:
+            self._silent.add(name)
+            message = (f"Sin tramas desde hace {m['last_age_s']:g} s (cadencia habitual "
+                       f"{m['typical_s']:g} s).")
+            operation, code = "SourceSilent", -1
+        else:
+            self._silent.discard(name)
+            message, operation, code = "Volvieron a llegar tramas.", "SourceResumed", 1
+        if self.audit is None:
+            return
+        cfg = self.source(name)
+        self.audit.append(AuditEntry(
+            time=datetime.now().astimezone().isoformat(timespec="seconds"), operation=operation,
+            object_type="fuente WITS0", uid_well="", uid_wellbore="", uid=name, code=code, message=message,
+            detail=TRANSPORT_LABELS[cfg.kind] if cfg else "", duration_ms=0, server=""))
 
     def retry_destination(self, source: str, destination: str) -> None:
         pipeline = self._pipelines.get(source)
