@@ -48,6 +48,9 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
     QCheckBox::indicator:checked, QListWidget::indicator:checked, QTableWidget::indicator:checked,
     QRadioButton::indicator:checked {{
         background: {p.accent_primary}; border-color: {p.focus}; }}
+    QCheckBox:disabled, QRadioButton:disabled {{ color: {p.text_disabled}; }}
+    QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{ border-color: {p.border_default};
+                                                                       background: {p.bg_canvas}; }}
     QMenu {{ background: {p.bg_surface}; border: 1px solid {p.border_default}; padding: 4px; }}
     QMenu::item {{ padding: 6px 24px 6px 16px; border-radius: 3px; }}
     QMenu::item:selected {{ background: {p.accent_primary}; color: {p.on_accent}; }}
@@ -69,6 +72,11 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
     QTabBar::tab {{ background: transparent; color: {p.text_secondary}; padding: 6px 14px;
         border-bottom: 2px solid transparent; }}
     QTabBar::tab:selected {{ color: {p.text_primary}; border-bottom: 2px solid {p.accent_primary}; }}
+    QLabel#StepChip {{ border: 1px solid {p.border_default}; border-radius: 10px; padding: 3px 12px;
+                      color: {p.text_secondary}; }}
+    QLabel#StepChip[state="current"] {{ background: {p.accent_primary}; border-color: {p.accent_primary};
+                                       color: {p.on_accent}; font-weight: 600; }}
+    QLabel#StepChip[state="done"] {{ color: {p.success_text}; border-color: {p.success}; }}
     QLabel#Badge {{ border-radius: 9px; padding: 2px 10px; font-weight: 600; }}
     QLabel#Badge[state="ok"] {{ background: {p.success}; color: {p.on_accent}; }}
     QLabel#Badge[state="busy"] {{ background: {p.warning}; color: {p.on_accent}; }}

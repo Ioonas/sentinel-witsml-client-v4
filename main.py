@@ -36,6 +36,7 @@ def apply_theme(theme: str) -> None:
     if app is not None:
         base = app.property("system_font_pt") or app.font().pointSizeF()
         app.setProperty("system_font_pt", base)  # se toma una vez, antes de aplicar la hoja de estilo
+        app.setProperty("theme_name", theme)  # los colores de estado de las tablas lo consultan
         app.setStyleSheet(stylesheet(LIGHT if theme == "light" else DARK, base_pt=base))
 
 

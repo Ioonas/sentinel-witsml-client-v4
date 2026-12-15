@@ -20,6 +20,7 @@ class Palette:
     danger: str = "#A8413B"
     danger_text: str = "#F09A93"
     warning_text: str = "#E6C07B"
+    success_text: str = "#7FCFA0"
     on_accent: str = "#FFFFFF"
 
 
@@ -54,4 +55,9 @@ LIGHT = Palette(
     danger="#A8413B",
     danger_text="#A8413B",
     warning_text="#7A5414",
+    success_text="#246347",
 )
+
+
+def palette_named(name: str) -> Palette:
+    return LIGHT if name == "light" else DARK

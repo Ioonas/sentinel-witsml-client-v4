@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, profile_from_service
+from features.channel_mapping.presentation.mapping_wizard import MappingWizard
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.witsml_transmission.domain import units
 from features.witsml_transmission.presentation.growing_dialogs import UnitDelegate
@@ -43,6 +44,11 @@ def _num(text: str, default: float) -> float:
         return float(text)
     except ValueError:
         return default
+
+
+def _num_text(value: float) -> str:
+    """Texto que vuelve al mismo float al guardar (sin redondear a 6 cifras)."""
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
 
 
 class TemplateDialog(QDialog):
@@ -110,9 +116,13 @@ class MappingPanel(QWidget):
         self.profiles.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         lv.addWidget(self.profiles, 1)
         # Dos filas: así la lista de perfiles puede angostarse y deja espacio a la tabla de canales.
-        row1, row2 = QHBoxLayout(), QHBoxLayout()
+        row0, row1, row2 = QHBoxLayout(), QHBoxLayout(), QHBoxLayout()
+        self.wizard_btn = QPushButton("Asistente…")
+        self.wizard_btn.setObjectName("Primary")
+        self.wizard_btn.setToolTip("Crea un perfil o agrega canales desde una plantilla, "
+                                   "lo que llega en vivo o el catálogo WITS0.")
+        row0.addWidget(self.wizard_btn, 1)
         self.from_template_btn = QPushButton("Desde plantilla…")
-        self.from_template_btn.setObjectName("Primary")
         self.blank_btn = QPushButton("En blanco")
         self.duplicate_btn = QPushButton("Duplicar")
         self.delete_btn = QPushButton("Eliminar")
@@ -121,6 +131,7 @@ class MappingPanel(QWidget):
         row1.addWidget(self.blank_btn, 1)
         row2.addWidget(self.duplicate_btn, 1)
         row2.addWidget(self.delete_btn, 1)
+        lv.addLayout(row0)
         lv.addLayout(row1)
         lv.addLayout(row2)
         split.addWidget(left)
@@ -198,8 +209,8 @@ class MappingPanel(QWidget):
         self.warnings.setWordWrap(True)
         rv.addWidget(self.errors)
         rv.addWidget(self.warnings)
-        self.empty_state = QLabel("Aún no hay perfiles de mapeo.\nCrea uno «Desde plantilla…» de servicio "
-                                  "(por ejemplo Depth_RN) o «En blanco» para elegir tú los canales.")
+        self.empty_state = QLabel("Aún no hay perfiles de mapeo.\nUsa el «Asistente…» para armar uno desde una plantilla, "
+                                  "lo que llega en vivo de una fuente o el catálogo WITS0.")
         self.empty_state.setObjectName("EmptyState")
         self.empty_state.setWordWrap(True)
         self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -214,6 +225,7 @@ class MappingPanel(QWidget):
         self.editor = right
 
         self.profiles.currentTextChanged.connect(self._on_list_changed)
+        self.wizard_btn.clicked.connect(self._open_wizard)
         self.from_template_btn.clicked.connect(self._from_template)
         self.blank_btn.clicked.connect(self._blank)
         self.duplicate_btn.clicked.connect(self._duplicate)
@@ -307,6 +319,21 @@ class MappingPanel(QWidget):
         self.c.put_profile(profile)
         self._reload_list(profile.name)
 
+    def _open_wizard(self) -> None:
+        current = self._read_form() if self._current else None  # incluye cambios sin guardar
+        dlg = MappingWizard(self.c, current, parent=self)
+        if dlg.exec():
+            self.take_wizard_result(dlg.result_profile(), dlg.merged)
+
+    def take_wizard_result(self, profile: MappingProfile, merged: bool) -> None:
+        """Perfil nuevo: se agrega a la lista. Agregado al abierto: queda en el editor sin guardar."""
+        if not merged:
+            self.c.put_profile(profile)
+            self._reload_list(profile.name)
+            return
+        self._fill_editor(profile)
+        self._validate()
+
     def _from_template(self) -> None:
         dlg = TemplateDialog(self)
         if dlg.exec():
@@ -352,6 +379,9 @@ class MappingPanel(QWidget):
             self.errors.clear()
             self.warnings.clear()
             return
+        self._fill_editor(profile)
+
+    def _fill_editor(self, profile: MappingProfile) -> None:
         self._loading = True
         self.name.setText(profile.name)
         self.index_kind.setCurrentIndex(1 if profile.is_time else 0)
@@ -374,7 +404,7 @@ class MappingPanel(QWidget):
         active.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
         active.setCheckState(Qt.CheckState.Checked if ch.enabled else Qt.CheckState.Unchecked)
         self.channels.setItem(r, 0, active)
-        values = [ch.code, ch.mnemonic, ch.unit, format(ch.factor, "g"), format(ch.offset, "g"), ch.description]
+        values = [ch.code, ch.mnemonic, ch.unit, _num_text(ch.factor), _num_text(ch.offset), ch.description]
         for c, v in enumerate(values, start=1):
             self.channels.setItem(r, c, QTableWidgetItem(v))
 
