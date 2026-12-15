@@ -27,6 +27,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from datetime import datetime, timezone
+
+from features.channel_mapping.domain.mapping import clock_check
 from features.wits0_ingestion.domain.sources import BAUD_RATES, TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 
@@ -229,6 +232,11 @@ class SourcesPanel(QWidget):
         self.send_status.setObjectName("Muted")
         self.send_status.setWordWrap(True)
         rv.addWidget(self.send_status)
+        self.clock_hint = QLabel()
+        self.clock_hint.setObjectName("Muted")
+        self.clock_hint.setWordWrap(True)
+        self.clock_hint.hide()
+        rv.addWidget(self.clock_hint)
         self.message = QLabel()
         self.message.setObjectName("Error")
         self.message.setWordWrap(True)
@@ -312,6 +320,7 @@ class SourcesPanel(QWidget):
         self.source_title.setText(name or "Selecciona o crea una fuente")
         self.frame_table.setRowCount(0)
         self.message.hide()
+        self.clock_hint.hide()
         self._set_badge(self._states.get(name, "stopped") if self.c.is_running(name) else "stopped")
         if not self.c.is_running(name):
             self.send_status.setText(self._idle_text(name))
@@ -397,6 +406,7 @@ class SourcesPanel(QWidget):
         if profile:
             names = {c.code: c.mnemonic for c in profile.active()}
             names[profile.index_code] = profile.index_mnemonic
+        self._show_clock(profile, frame)
         self.frame_table.setRowCount(len(frame))
         for r, code in enumerate(sorted(frame)):
             mapped = names.get(code)
@@ -406,6 +416,26 @@ class SourcesPanel(QWidget):
                 if not mapped and c == 1:
                     item.setForeground(self.palette().placeholderText())
                 self.frame_table.setItem(r, c, item)
+
+    def _show_clock(self, profile, frame: dict) -> None:
+        check = clock_check(profile, frame, datetime.now(timezone.utc)) if profile else None
+        if check is None:
+            self.clock_hint.hide()
+            return
+        sign = "+" if check.skew_seconds >= 0 else "−"
+        h, rem = divmod(abs(check.skew_seconds), 3600)
+        text = (f"Hora de la trama: {check.frame_time} · diferencia con este equipo: "
+                f"{sign}{h} h {rem // 60} min {rem % 60} s.")
+        if check.looks_like_zone_offset:
+            self.clock_hint.setObjectName("Warning")
+            text += (" La diferencia es casi de horas exactas: el equipo de campo probablemente usa otra zona. "
+                     "Revisa «Zona de fecha y hora» en el perfil de mapeo.")
+        else:
+            self.clock_hint.setObjectName("Muted")
+        self.clock_hint.style().unpolish(self.clock_hint)
+        self.clock_hint.style().polish(self.clock_hint)
+        self.clock_hint.setText(text)
+        self.clock_hint.show()
 
     def _on_status(self, name: str, state: str, detail: str) -> None:
         self._states[name] = state

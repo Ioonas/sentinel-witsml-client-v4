@@ -32,7 +32,7 @@ COLUMNS = ["Activo", "Código", "Mnemónico", "Unidad", "Factor", "Desplazamient
 _TIME_SOURCES = [
     (TimeSource.CLOCK, "Hora de recepción en este equipo"),
     (TimeSource.EPOCH_CODE, "Código WITS0 con segundos desde 1970 (UTC)"),
-    (TimeSource.DATE_TIME_CODES, "Códigos de fecha (AAMMDD) y hora (HHMMSS) locales"),
+    (TimeSource.DATE_TIME_CODES, "Códigos de fecha (AAMMDD) y hora (HHMMSS)"),
 ]
 
 
@@ -130,6 +130,11 @@ class MappingPanel(QWidget):
         self.index_code.setPlaceholderText("4 dígitos, p. ej. 0110")
         self.date_code = QLineEdit()
         self.date_code.setPlaceholderText("4 dígitos, p. ej. 0105")
+        self.date_time_zone = QComboBox()
+        self.date_time_zone.addItem("UTC (estándar WITS)", True)
+        self.date_time_zone.addItem("Hora local de este equipo", False)
+        self.date_time_zone.setToolTip("La especificación WITS envía fecha y hora en UTC. "
+                                       "Elige hora local solo si tu equipo de campo no la sigue.")
         self.index_mnemonic = QLineEdit()
         self.index_unit = QComboBox()
         self.index_unit.setEditable(True)
@@ -139,6 +144,7 @@ class MappingPanel(QWidget):
         form.addRow("Hora del índice", self.time_source)
         form.addRow("Código del índice", self.index_code)
         form.addRow("Código de fecha", self.date_code)
+        form.addRow("Zona de fecha y hora", self.date_time_zone)
         form.addRow("Mnemónico del índice", self.index_mnemonic)
         form.addRow("Unidad del índice", self.index_unit)
         self.form = form
@@ -190,6 +196,7 @@ class MappingPanel(QWidget):
         self.index_unit.currentTextChanged.connect(self._validate)
         self.index_kind.currentIndexChanged.connect(self._kind_changed)
         self.time_source.currentIndexChanged.connect(self._kind_changed)
+        self.date_time_zone.currentIndexChanged.connect(self._validate)
 
     # ---- lista de perfiles --------------------------------------------------
 
@@ -273,6 +280,7 @@ class MappingPanel(QWidget):
         self.time_source.setCurrentIndex([v for v, _ in _TIME_SOURCES].index(profile.time_source))
         self.index_code.setText(profile.index_code)
         self.date_code.setText(profile.date_code)
+        self.date_time_zone.setCurrentIndex(0 if profile.date_time_utc else 1)
         self.index_mnemonic.setText(profile.index_mnemonic)
         self.index_unit.setCurrentText(profile.index_unit)
         self.channels.setRowCount(0)
@@ -326,6 +334,7 @@ class MappingPanel(QWidget):
         self.form.setRowVisible(self.time_source, is_time)
         self.form.setRowVisible(self.index_code, not is_time or source != TimeSource.CLOCK)
         self.form.setRowVisible(self.date_code, is_time and source == TimeSource.DATE_TIME_CODES)
+        self.form.setRowVisible(self.date_time_zone, is_time and source == TimeSource.DATE_TIME_CODES)
         self.form.setRowVisible(self.index_unit, not is_time)
         self._validate()
 
@@ -344,7 +353,8 @@ class MappingPanel(QWidget):
             index_code=self.index_code.text().strip(), index_mnemonic=self.index_mnemonic.text().strip(),
             index_unit="" if is_time else self.index_unit.currentText().strip(), channels=channels,
             time_source=self.time_source.currentData() if is_time else TimeSource.CLOCK,
-            date_code=self.date_code.text().strip())
+            date_code=self.date_code.text().strip(),
+            date_time_utc=bool(self.date_time_zone.currentData()))
 
     def _number_errors(self) -> List[str]:
         out = []

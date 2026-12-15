@@ -150,3 +150,21 @@ def test_source_list_wraps_instead_of_scrolling(env):
     assert panel.sources.wordWrap()
     assert panel.sources.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
     assert "L" in panel.sources.item(0).toolTip()
+
+
+def test_panel_warns_when_frame_time_looks_like_local_time(env):
+    from datetime import datetime, timedelta, timezone
+
+    from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource
+    app, port, wmls, ctrl, transports, store = env
+    ctrl.put_profile(MappingProfile("Tiempo", "time", "0106", "TIME", "", [ChannelMapping("0113", "ROPA", "m/h")],
+                                    time_source=TimeSource.DATE_TIME_CODES, date_code="0105"))
+    ctrl.save_source(SourceConfig("Equipo T", TransportKind.UDP, port=1153, profile_name="Tiempo"))
+    panel = SourcesPanel(ctrl)
+    panel.sources.setCurrentRow(0)
+    local = datetime.now(timezone.utc) - timedelta(hours=6)  # equipo que envía hora local UTC-6
+    panel._on_frame("Equipo T", {"0105": local.strftime("%y%m%d"), "0106": local.strftime("%H%M%S"), "0113": "1"})
+    assert "6 h" in panel.clock_hint.text() and "zona" in panel.clock_hint.text()
+    now = datetime.now(timezone.utc)
+    panel._on_frame("Equipo T", {"0105": now.strftime("%y%m%d"), "0106": now.strftime("%H%M%S"), "0113": "1"})
+    assert "zona" not in panel.clock_hint.text() and "Hora de la trama" in panel.clock_hint.text()

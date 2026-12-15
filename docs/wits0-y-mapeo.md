@@ -18,7 +18,7 @@ Fuente WITS0 (TCP cliente, TCP servidor, UDP o serie) → ensamblador de tramas 
 | Campo | Regla |
 |---|---|
 | Índice de profundidad | Código de 4 dígitos y unidad de longitud del diccionario WITSML |
-| Índice de tiempo | Hora de recepción del equipo, código con segundos desde 1970 (UTC), o códigos de fecha `AAMMDD` y hora `HHMMSS` en hora local |
+| Índice de tiempo | Hora de recepción del equipo, código con segundos desde 1970 (UTC), o códigos de fecha `AAMMDD` y hora `HHMMSS` (UTC por omisión, como dice WITS; hora local como opción) |
 | Canales | Código de 4 dígitos, único y distinto del índice; mnemónico único sin `' " < > / \ & ,` ni espacios; factor y desplazamiento numéricos (`valor × factor + desplazamiento`) |
 | Unidades de canal | Fuera del diccionario: aviso que no bloquea (Store API §8.2) |
 
@@ -46,3 +46,12 @@ El catálogo de 127 códigos y los 12 perfiles de servicio vienen del cliente an
 - Pruebas de transporte con sockets reales en `localhost`: TCP cliente con reconexión, TCP servidor y UDP.
 - Extremo a extremo (`tests/integration/test_live_wits0.py`): un simulador TCP envía 121 tramas en trozos de 7 bytes. El log leído de vuelta tiene 120 filas, se descarta 1 fuera de orden y el factor se aplica (12000 × 0.001 = 12).
 - Recorrido con la aplicación completa: perfil desde la plantilla `Depth_RN` con 5 canales activos, fuente TCP y 60 filas enviadas y leídas de vuelta. Se limpiaron los objetos `SWC-TEST` y se confirmó que la configuración no contiene el secreto.
+
+## Hora en las tramas (investigación del 14-dic-2026)
+
+- **Especificación WITS:** los ítems 5 (fecha) y 6 (hora) son comunes a todos los registros (`0105`/`0106` en el registro 1, `0205`/`0206` en el 2, etc.). La fecha va como entero `AAMMDD`, la hora como `HHMMSS`, y **UTC** es la referencia común. La fecha no debería retroceder, pero el estándar no lo garantiza. Fuente: Petrospec Technologies, *WITS Item Descriptions*.
+- **Pason** (guía WITS, rev. 40): todos los valores viajan como flotantes (`####.##`); el registro 01 se envía por tiempo y el 02 por profundidad. El cliente acepta `10404.00` y `1015.00` (sin ceros a la izquierda).
+- **Cliente anterior:** no convertía la hora. Enviaba el valor crudo del canal de tiempo como índice y, si faltaba, la hora de recepción con desfase fijo `-06:00`. Su conversor de fechas (`TimestampSanitizer`) asumía hora local, pero ningún módulo lo usaba.
+- **En tu carpeta de documentos** no hay capturas de tus equipos ni la especificación WITS.
+
+**Decisión en el cliente:** fecha y hora en UTC por omisión, con opción de hora local por perfil. Para confirmarlo con tus equipos, el panel *Fuentes WITS0* muestra la hora de cada trama y su diferencia con el reloj del equipo, y avisa cuando la diferencia es casi de horas exactas (señal de otra zona horaria).

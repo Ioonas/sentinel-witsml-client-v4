@@ -86,11 +86,27 @@ def test_time_index_from_epoch_code():
     assert build_row(p, {"0199": "1734201000", "0113": "5"}, NOW)[0] == "2024-12-14T18:30:00.000Z"
 
 
-def test_time_index_from_date_and_time_codes():
+def test_date_and_time_codes_are_utc_by_default():
+    """Especificación WITS, ítems RR05/RR06: AAMMDD y HHMMSS en UTC, comunes a todos los registros."""
     p = MappingProfile("Tiempo", "time", "0106", "TIME", "", [ChannelMapping("0113", "ROPA", "m/h")],
                        time_source=TimeSource.DATE_TIME_CODES, date_code="0105")
+    assert p.date_time_utc
+    row = build_row(p, {"0105": "261214", "0106": "183000", "0113": "5"}, NOW, utc_offset_minutes=-360)
+    assert row[0] == "2026-12-14T18:30:00.000Z"
+
+
+def test_date_and_time_codes_in_local_time_option():
+    p = MappingProfile("Tiempo", "time", "0106", "TIME", "", [ChannelMapping("0113", "ROPA", "m/h")],
+                       time_source=TimeSource.DATE_TIME_CODES, date_code="0105", date_time_utc=False)
     row = build_row(p, {"0105": "261214", "0106": "123000", "0113": "5"}, NOW, utc_offset_minutes=-360)
     assert row[0] == "2026-12-14T18:30:00.000Z"  # 12:30 hora local (UTC-6) → 18:30 UTC
+
+
+def test_date_and_time_sent_as_floats_without_leading_zeros():
+    """Pason: todos los valores WITS viajan como flotantes (####.##)."""
+    p = MappingProfile("Tiempo", "time", "0106", "TIME", "", [ChannelMapping("0113", "ROPA", "m/h")],
+                       time_source=TimeSource.DATE_TIME_CODES, date_code="0105")
+    assert build_row(p, {"0105": "10404.00", "0106": "1015.00"}, NOW)[0] == "2001-04-04T00:10:15.000Z"
 
 
 def test_batcher_rejects_non_increasing_and_respects_limits():
@@ -131,3 +147,14 @@ def test_index_kind_comes_from_the_unit_not_the_legacy_time_list():
     assert cement.index_kind == "time" and cement.index_mnemonic == "TIME"
     density = profile_from_service("Cementación_RN", index_code="1719")  # CDIA g/cm3
     assert density.index_kind == "depth" and density.errors()  # no es una unidad de longitud
+
+
+def test_clock_check_detects_local_time_sent_as_utc():
+    from features.channel_mapping.domain.mapping import clock_check
+    p = MappingProfile("Tiempo", "time", "0106", "TIME", "", [ChannelMapping("0113", "ROPA", "m/h")],
+                       time_source=TimeSource.DATE_TIME_CODES, date_code="0105")
+    ok = clock_check(p, {"0105": "261214", "0106": "183010"}, NOW)
+    assert ok.skew_seconds == 10 and not ok.looks_like_zone_offset
+    shifted = clock_check(p, {"0105": "261214", "0106": "123000"}, NOW)  # equipo en hora local UTC-6
+    assert shifted.skew_seconds == -6 * 3600 and shifted.looks_like_zone_offset
+    assert clock_check(depth_profile(), {"0110": "1"}, NOW) is None  # sin índice de tiempo de la trama

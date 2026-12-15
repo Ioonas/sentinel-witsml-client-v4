@@ -21,7 +21,7 @@ FORBIDDEN_MNEMONIC_CHARS = set("'\"<>/\\&, ")
 class TimeSource(str, Enum):
     CLOCK = "clock"                     # hora de recepción en el equipo
     EPOCH_CODE = "epoch_code"           # código WITS0 con segundos desde 1970 (UTC)
-    DATE_TIME_CODES = "date_time_codes"  # códigos de fecha AAMMDD y hora HHMMSS (hora local)
+    DATE_TIME_CODES = "date_time_codes"  # códigos de fecha AAMMDD y hora HHMMSS (UTC según WITS)
 
 
 @dataclass
@@ -45,6 +45,9 @@ class MappingProfile:
     channels: List[ChannelMapping] = field(default_factory=list)
     time_source: TimeSource = TimeSource.CLOCK
     date_code: str = ""             # solo para DATE_TIME_CODES
+    # Especificación WITS (ítems RR05/RR06): fecha y hora en UTC. Algunos equipos
+    # envían hora local; para ellos se desactiva y se usa la zona del equipo.
+    date_time_utc: bool = True
 
     @property
     def is_time(self) -> bool:
@@ -141,6 +144,8 @@ def _time_index(profile: MappingProfile, frame: Dict[str, str], now_utc: datetim
         local = datetime.strptime(f"{date.split('.')[0].zfill(6)}{clock.split('.')[0].zfill(6)}", "%y%m%d%H%M%S")
     except ValueError:
         return None
+    if profile.date_time_utc:
+        return iso_utc(local.replace(tzinfo=timezone.utc))
     offset = _local_offset_minutes() if utc_offset_minutes is None else utc_offset_minutes
     return iso_utc((local - timedelta(minutes=offset)).replace(tzinfo=timezone.utc))
 
@@ -217,3 +222,26 @@ def profile_from_service(service: str, index_code: str) -> MappingProfile:
         name=service, index_kind="time" if is_time else "depth", index_code=index_code,
         index_mnemonic=index[1], index_unit="" if is_time else index[2], channels=channels,
         time_source=TimeSource.EPOCH_CODE if is_time else TimeSource.CLOCK)
+
+
+@dataclass(frozen=True)
+class ClockCheck:
+    frame_time: str
+    skew_seconds: int  # hora de la trama menos hora de recepción
+
+    @property
+    def looks_like_zone_offset(self) -> bool:
+        """Diferencia de 1 a 14 horas casi exactas: la trama usa otra zona horaria."""
+        hours, rest = divmod(abs(self.skew_seconds), 3600)
+        return 1 <= hours <= 14 and min(rest, 3600 - rest) <= 120
+
+
+def clock_check(profile: MappingProfile, frame: Dict[str, str], now_utc: datetime) -> Optional[ClockCheck]:
+    """Compara la hora que trae la trama con el reloj del equipo (solo si el índice viene de la trama)."""
+    if not profile.is_time or profile.time_source == TimeSource.CLOCK:
+        return None
+    index = _time_index(profile, frame, now_utc, None)
+    if index is None:
+        return None
+    frame_dt = datetime.fromisoformat(index.replace("Z", "+00:00"))
+    return ClockCheck(index, int(round((frame_dt - now_utc).total_seconds())))
