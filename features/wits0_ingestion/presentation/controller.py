@@ -1,7 +1,7 @@
 """
 Controlador de fuentes WITS0 y perfiles de mapeo. Mantiene la configuración,
-arranca y detiene las fuentes y envía al DataStore con la conexión del panel
-Servidor WMLS. No crea widgets.
+arranca y detiene las fuentes y envía a cada destino (la conexión del panel
+Servidor WMLS u otro servidor) con su propio emisor en paralelo. No crea widgets.
 """
 from dataclasses import asdict
 from typing import Callable, Dict, List, Optional
@@ -11,14 +11,57 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
 from features.channel_mapping.domain.mapping import MappingProfile
 from features.wits0_ingestion.adapters.transports import make_transport
+from features.wits0_ingestion.application.fanout import DestinationSender
 from features.wits0_ingestion.application.pipeline import Pipeline
+from features.wits0_ingestion.domain.destinations import Destination
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.presentation.witsml_controller import WitsmlController, describe_error
 from shared.config_store import ConfigStore
+from features.witsml_transmission.application.store_client import StoreClient
 from shared.licensing import AllowAllGate, LicenseDenied, LicenseGate, Module
+from shared.secret_store import MemorySecretStore, SecretStore
 
 PUMP_INTERVAL_MS = 1000
+MAX_SEND_THREADS = 8  # un envío a la vez por destino; varios destinos en paralelo
+
+
+class PanelDisconnected(ConnectionError):
+    """El destino usa la conexión del panel y el panel no está conectado: se reintenta."""
+
+
+class _PanelPort:
+    """Puerto que usa la conexión abierta en el panel Servidor WMLS en el momento de cada llamada."""
+
+    def __init__(self, wmls: WitsmlController) -> None:
+        self._wmls = wmls
+
+    def __getattr__(self, name: str):
+        port = self._wmls._port
+        if port is None:
+            raise PanelDisconnected("Sin conexión en el panel Servidor WMLS; se reintenta al conectar.")
+        return getattr(port, name)
+
+
+class _ServerPort:
+    """Puerto a otro servidor; se abre al usarse y se vuelve a abrir si cambia la contraseña."""
+
+    def __init__(self, factory, destination: Destination, password: Callable[[], Optional[str]]) -> None:
+        self._factory, self._dest, self._password = factory, destination, password
+        self._port, self._opened_with = None, None
+
+    def reset(self) -> None:
+        close = getattr(self._port, "close", None)
+        if close:
+            close()
+        self._port, self._opened_with = None, None
+
+    def __getattr__(self, name: str):
+        pwd = self._password()
+        if self._port is None or pwd != self._opened_with:
+            self.reset()
+            self._port, self._opened_with = self._factory(self._dest.url, self._dest.user, pwd or ""), pwd
+        return getattr(self._port, name)
 
 
 class _Job(QRunnable):
@@ -39,10 +82,9 @@ class Wits0Controller(QObject):
     running_changed = Signal(str, bool)
     send_state = Signal(str, object)  # fuente, dict con contadores y modo
     error = Signal(str, str)          # fuente, mensaje
-    _prepared = Signal(str, object)   # interno: el log destino está listo (vuelve al hilo de la interfaz)
 
     def __init__(self, store: ConfigStore, wmls: WitsmlController, *,
-                 transport_factory=None) -> None:
+                 transport_factory=None, port_factory=None, secrets: Optional[SecretStore] = None) -> None:
         super().__init__()
         self.store, self.wmls = store, wmls
         self.config = store.load()
@@ -50,11 +92,14 @@ class Wits0Controller(QObject):
             lambda cfg: make_transport(cfg, reconnect_seconds=self.config.settings.reconnect_s))
         self._pipelines: Dict[str, Pipeline] = {}
         self._pool = QThreadPool()
-        self._pool.setMaxThreadCount(1)  # envíos en orden, uno a la vez
+        self._pool.setMaxThreadCount(MAX_SEND_THREADS)
+        self._port_factory = port_factory or getattr(wmls, "_factory", None)
+        self.secrets: SecretStore = secrets or MemorySecretStore()
+        self._session_passwords: Dict[str, str] = {}  # escritas sin «guardar»: solo esta sesión
+        self._busy: set = set()  # emisores con un envío en curso
         self._timer = QTimer(self)
         self._timer.setInterval(self.config.settings.send_interval_ms or PUMP_INTERVAL_MS)
         self._timer.timeout.connect(self.pump_all)
-        self._prepared.connect(self._on_prepared)
         self._last_frames: Dict[str, Dict[str, str]] = {}
         self.gate: LicenseGate = AllowAllGate()  # la reemplaza el SLA en la fase de licencias
         self.frame.connect(self._remember_frame)
@@ -148,51 +193,74 @@ class Wits0Controller(QObject):
     def is_running(self, name: str) -> bool:
         return name in self._pipelines
 
+    # ---- contraseñas de otros servidores -------------------------------------
+
+    def password_for(self, dest: Destination) -> Optional[str]:
+        return self._session_passwords.get(dest.secret_key) or self.secrets.get(dest.secret_key)
+
+    def set_password(self, dest: Destination, password: str, remember: bool) -> None:
+        """remember: cifrada en este equipo (DPAPI); si no, solo durante esta sesión."""
+        self._session_passwords[dest.secret_key] = password
+        if remember:
+            self.secrets.put(dest.secret_key, password)
+        else:
+            self.secrets.delete(dest.secret_key)
+
+    # ---- arranque -------------------------------------------------------------
+
+    def _start_problems(self, cfg: SourceConfig, profile: Optional[MappingProfile]) -> List[str]:
+        problems = cfg.errors()
+        if cfg.kind == TransportKind.SERIAL and not self.gate.allows(Module.SERIAL):
+            problems.append(str(LicenseDenied(Module.SERIAL)))
+        if profile is None:
+            return problems
+        dests = cfg.destinations
+        if len(dests) > 1 and not self.gate.allows(Module.MULTI_SERVER):
+            problems.append(f"Enviar a varios servidores: {LicenseDenied(Module.MULTI_SERVER)}")
+        for d in dests:
+            problems += [f"Destino «{d.name or '(sin nombre)'}»: {e}" for e in d.errors(profile)]
+            if not d.use_panel_connection and not self.password_for(d):
+                problems.append(f"Falta la contraseña de {d.server_label()} (destino «{d.name}»).")
+        return problems
+
+    def _sender(self, dest: Destination, profile: MappingProfile) -> DestinationSender:
+        if dest.use_panel_connection:
+            port = _PanelPort(self.wmls)
+        else:
+            port = _ServerPort(self._port_factory, dest, lambda d=dest: self.password_for(d))
+        target = FeederTarget(dest.well, dest.wellbore, dest.log, dest.log_name or dest.log)
+        feeder = LogFeeder(port, profile.subset(dest.channels), target, DataObjectCap(),
+                           index_offset=dest.depth_offset)
+
+        def load_limits() -> None:  # límites de envío del servidor de este destino (GetCap)
+            if dest.use_panel_connection and self.wmls.store is not None and self.wmls.store.capabilities:
+                caps = self.wmls.store.capabilities
+            else:
+                caps = StoreClient(port).load_capabilities()
+            feeder.limits = caps.limits("WMLS_UpdateInStore", "log") or DataObjectCap()
+
+        return DestinationSender(dest, feeder, before_prepare=load_limits)
+
     def start(self, name: str) -> None:
         cfg = self.source(name)
         if cfg is None or self.is_running(name):
             return
-        problems = cfg.errors()
-        if cfg.kind == TransportKind.SERIAL and not self.gate.allows(Module.SERIAL):
-            problems = [str(LicenseDenied(Module.SERIAL))]
+        profile = self.profile(cfg.profile_name)
+        problems = self._start_problems(cfg, profile)
         if problems:
             self.error.emit(name, " ".join(problems))
             return
-        profile = self.profile(cfg.profile_name)
-        feeder = self._make_feeder(cfg, profile)
-        if feeder is None:
-            self._launch(cfg, profile, None)
-            return
+        senders: List[DestinationSender] = []
+        if profile is not None and cfg.destinations:
+            only_panel = all(d.use_panel_connection for d in cfg.destinations)
+            if not (only_panel and self.wmls._port is None):  # sin conexión y sin otro servidor: monitoreo
+                senders = [self._sender(d, profile) for d in cfg.destinations]
+        self._launch(cfg, senders)
 
-        def prepare() -> None:
-            try:
-                feeder.prepare()
-            except Exception as exc:
-                self.error.emit(name, f"No se pudo preparar el log destino: {describe_error(exc)}")
-                return
-            self._prepared.emit(name, feeder)
-
-        self._pool.start(_Job(prepare))
-
-    def _on_prepared(self, name: str, feeder: LogFeeder) -> None:
-        cfg = self.source(name)
-        if cfg is not None and not self.is_running(name):
-            self._launch(cfg, feeder.profile, feeder)
-
-    def _make_feeder(self, cfg: SourceConfig, profile: Optional[MappingProfile]) -> Optional[LogFeeder]:
-        port, store = self.wmls._port, self.wmls.store
-        if port is None or store is None or profile is None or not cfg.target_log:
-            return None
-        caps = store.capabilities
-        limits = caps.limits("WMLS_UpdateInStore", "log") if caps else None
-        target = FeederTarget(cfg.target_well, cfg.target_wellbore, cfg.target_log,
-                              cfg.target_log_name or cfg.target_log)
-        return LogFeeder(port, profile, target, limits or DataObjectCap())
-
-    def _launch(self, cfg: SourceConfig, profile: Optional[MappingProfile], feeder: Optional[LogFeeder]) -> None:
+    def _launch(self, cfg: SourceConfig, senders: List[DestinationSender]) -> None:
         name = cfg.name
         pipeline = Pipeline(
-            self._factory(cfg), feeder,
+            self._factory(cfg), senders,
             on_raw=lambda b: self.raw.emit(name, b.decode("latin-1")),
             on_frame=lambda f: self.frame.emit(name, f),
             on_status=lambda s, d: self.status.emit(name, s, d))
@@ -200,7 +268,7 @@ class Wits0Controller(QObject):
         pipeline.start()
         self.running_changed.emit(name, True)
         self._emit_state(name)
-        if feeder is not None and not self._timer.isActive():
+        if senders and not self._timer.isActive():
             self._timer.start()
 
     def stop(self, name: str) -> None:
@@ -208,41 +276,65 @@ class Wits0Controller(QObject):
         if pipeline is None:
             return
         pipeline.stop()
-        if pipeline.feeder is not None:
-            # Lo que quedó en cola se envía antes de soltar la fuente.
-            self._pool.start(_Job(lambda: (pipeline.pump(), self._emit_state(name, pipeline))))
+        if pipeline.senders:
+            # Lo que quedó en cola se intenta enviar antes de soltar la fuente.
+            pipeline.dispatch()
+            for sender in pipeline.senders:
+                if sender.due() and id(sender) not in self._busy:
+                    self._schedule(name, pipeline, sender)
         self.running_changed.emit(name, False)
-        if not any(p.feeder for p in self._pipelines.values()):
+        if not any(p.senders for p in self._pipelines.values()):
             self._timer.stop()
 
     def stop_all(self) -> None:
         for name in list(self._pipelines):
             self.stop(name)
 
+    # ---- envío ------------------------------------------------------------------
+
+    def _schedule(self, name: str, pipeline: Pipeline, sender: DestinationSender) -> None:
+        key = id(sender)
+        self._busy.add(key)
+
+        def work() -> None:
+            try:
+                sender.send_once()
+            finally:
+                self._busy.discard(key)
+                self._emit_state(name, pipeline)
+
+        self._pool.start(_Job(work))
+
     def pump_all(self) -> None:
+        """Pulso del temporizador: reparte tramas y lanza un envío por cada destino listo."""
         for name, pipeline in list(self._pipelines.items()):
-            if pipeline.feeder is None:
+            if not pipeline.senders:
                 continue
+            pipeline.dispatch()
+            for sender in pipeline.senders:
+                if id(sender) not in self._busy and sender.due():
+                    self._schedule(name, pipeline, sender)
+            self._emit_state(name, pipeline)
 
-            def work(n=name, p=pipeline) -> None:
-                try:
-                    p.pump()
-                except Exception as exc:  # red caída, timeout: se reintenta en el siguiente pulso
-                    p.feeder.stats.last_error = describe_error(exc)
-                self._emit_state(n, p)
-
-            self._pool.start(_Job(work))
+    def retry_destination(self, source: str, destination: str) -> None:
+        pipeline = self._pipelines.get(source)
+        for sender in pipeline.senders if pipeline else []:
+            if sender.destination.name == destination:
+                sender.retry()
+        self.pump_all()
 
     def _emit_state(self, name: str, pipeline: Optional[Pipeline] = None) -> None:
         pipeline = pipeline or self._pipelines.get(name)
         if pipeline is None:
             return
-        feeder = pipeline.feeder
-        state = {"mode": "send" if feeder else "monitor", "queued": pipeline.queued,
+        state = {"mode": "send" if pipeline.senders else "monitor", "queued": pipeline.queued,
                  "frames": pipeline.assembler.stats.frames,
-                 "discarded_bytes": pipeline.assembler.stats.discarded_bytes}
-        if feeder:
-            state.update(asdict(feeder.stats), pending=feeder.pending, log=feeder.target.log_uid)
+                 "discarded_bytes": pipeline.assembler.stats.discarded_bytes,
+                 "destinations": [s.snapshot() for s in pipeline.senders]}
+        if pipeline.senders:  # resumen del primer destino (texto de estado del panel)
+            first = pipeline.senders[0]
+            state.update(asdict(first.feeder.stats), pending=first.snapshot()["pending"],
+                         log=first.feeder.target.log_uid)
         self.send_state.emit(name, state)
 
     def wait(self, msecs: int = 30000) -> bool:

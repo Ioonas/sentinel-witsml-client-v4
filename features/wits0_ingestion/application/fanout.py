@@ -4,6 +4,7 @@ Un emisor por destino: prepara su log, envía sus lotes y decide cuándo reinten
 Cada destino tiene su cola (la del LogFeeder) y su estado, de modo que un servidor
 caído o lento no frena a los demás. Las esperas siguen SendPolicy (destinations.py).
 """
+import queue
 import time
 from datetime import datetime
 from typing import Callable, Dict, Optional
@@ -18,7 +19,7 @@ MAX_BATCHES_PER_SEND = 20  # acota cuánto trabaja cada turno cuando hay atraso
 class DestinationSender:
     def __init__(self, destination: Destination, feeder: LogFeeder, *,
                  clock: Callable[[], float] = time.monotonic, policy: Optional[SendPolicy] = None,
-                 prepared: bool = False) -> None:
+                 prepared: bool = False, before_prepare: Optional[Callable[[], None]] = None) -> None:
         self.destination, self.feeder, self.clock = destination, feeder, clock
         self.policy = policy or SendPolicy()
         self.state = READY if destination.enabled else PAUSED
@@ -27,12 +28,24 @@ class DestinationSender:
         self.latency_ms: Optional[int] = None
         self._prepared = prepared  # True si el log ya se preparó fuera (envío heredado a un solo log)
         self._next_try = 0.0
+        # Las tramas entran por esta bandeja (hilo de la interfaz) y pasan al LogFeeder solo en el hilo
+        # que envía: así la cola del feeder nunca la tocan dos hilos a la vez.
+        self._inbox: "queue.SimpleQueue[tuple]" = queue.SimpleQueue()
+        self.before_prepare = before_prepare  # p. ej. leer los límites del servidor con GetCap
 
     def on_frame(self, frame: Dict[str, str], received: datetime) -> None:
         if not self.destination.enabled:
             self.state = PAUSED
             return
-        self.feeder.on_frame(frame, received)
+        self._inbox.put((frame, received))
+
+    def _drain(self) -> None:
+        while True:
+            try:
+                frame, received = self._inbox.get_nowait()
+            except queue.Empty:
+                return
+            self.feeder.on_frame(frame, received)
 
     def due(self, now: Optional[float] = None) -> bool:
         now = self.clock() if now is None else now
@@ -40,7 +53,7 @@ class DestinationSender:
             return False
         if self.state == WAITING and now < self._next_try:
             return False
-        return not self._prepared or self.feeder.pending > 0
+        return not self._prepared or self.feeder.pending > 0 or not self._inbox.empty()
 
     def retry(self) -> None:
         """Acción del usuario: reanuda un destino detenido (contraseña nueva, dato corregido)."""
@@ -66,8 +79,11 @@ class DestinationSender:
         """Un turno de envío (prepara el log si hace falta). Devuelve las filas enviadas."""
         self.state = SENDING
         sent = 0
+        self._drain()
         try:
             if not self._prepared:
+                if self.before_prepare is not None:
+                    self.before_prepare()
                 try:
                     self.feeder.prepare()
                 except ValueError as exc:  # el log existe con otras curvas o el perfil tiene errores
@@ -93,6 +109,6 @@ class DestinationSender:
         s = self.feeder.stats
         return {"name": self.destination.name, "server": self.destination.server_label(),
                 "log": self.destination.log, "state": self.state, "message": self.message,
-                "sent_rows": s.sent_rows, "batches": s.batches, "pending": self.feeder.pending,
+                "sent_rows": s.sent_rows, "batches": s.batches, "pending": self.feeder.pending + self._inbox.qsize(),
                 "errors": self.errors, "dropped": s.dropped, "latency_ms": self.latency_ms,
                 "last_index": s.last_index, "out_of_order": s.out_of_order}

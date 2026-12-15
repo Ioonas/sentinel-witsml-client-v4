@@ -44,6 +44,12 @@ class SourceConfig:
     # Envíos: uno o varios logs, cada uno con su servidor. Reemplaza a target_* (se migra al cargar).
     destinations: List[Destination] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        if not self.destinations and self.target_log:
+            # Configuración anterior a los varios destinos: un solo log con la conexión del panel.
+            self.destinations = [Destination("Principal", True, well=self.target_well, wellbore=self.target_wellbore,
+                                             log=self.target_log, log_name=self.target_log_name)]
+
     def errors(self) -> List[str]:
         errors = []
         if not self.name.strip():

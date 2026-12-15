@@ -21,6 +21,7 @@ from features.witsml_transmission.presentation.witsml_controller import WitsmlCo
 from features.witsml_transmission.presentation.witsml_panel import WitsmlPanel
 from shared.app_metadata import APP_APPLICATION_ID, APP_NAME, APP_VERSION
 from shared.config_store import ConfigStore
+from shared.secret_store import default_secret_store
 from ui.main_window import MainWindow
 from ui.styles.theme import stylesheet
 from ui.styles.tokens import DARK, LIGHT
@@ -45,10 +46,15 @@ def build_window() -> MainWindow:
     store = ConfigStore(config_path())
     holder = {}
     # Toda escritura al servidor (panel WMLS y fuentes WITS0) pasa por la auditoría.
-    controller = WitsmlController(lambda url, user, pwd: AuditingWmlsPort(
-        HttpxWmlsClient(url, user, pwd, timeout=holder["wits0"].config.settings.request_timeout_s),
-        audit, server=url))
-    wits0 = Wits0Controller(store, controller)
+    def open_port(url: str, user: str, pwd: str):
+        return AuditingWmlsPort(
+            HttpxWmlsClient(url, user, pwd, timeout=holder["wits0"].config.settings.request_timeout_s),
+            audit, server=url)
+
+    controller = WitsmlController(open_port)
+    # Las contraseñas de otros servidores (destinos) se guardan cifradas con DPAPI junto a la configuración.
+    wits0 = Wits0Controller(store, controller, port_factory=open_port,
+                            secrets=default_secret_store(config_path().parent))
     holder["wits0"] = wits0
     sections = [
         ("Servidor WMLS", WitsmlPanel(controller, defaults=wits0, gate=wits0.gate)),

@@ -96,5 +96,5 @@ class SendPolicy:
         if isinstance(code, int) and code < 0:
             return Outcome("data", 0, f"El servidor rechazó el lote: {exc}")
         wait = self._backoff()
-        return Outcome("network", wait, f"Sin respuesta del servidor ({type(exc).__name__}); "
-                                        f"se reintenta en {wait:g} s.")
+        detail = str(exc).strip() or type(exc).__name__
+        return Outcome("network", wait, f"Sin respuesta: {detail} Se reintenta en {wait:g} s.")

@@ -134,3 +134,20 @@ def test_pipeline_pump_sends_for_all_senders():
     p.start()
     t.on_bytes(b"&&\r\n0110100\r\n01131\r\n!!")
     assert p.pump() == 2
+
+
+def test_frames_wait_in_an_inbox_until_the_sender_thread_runs():
+    _, s = make()
+    s.on_frame(frame(100), NOW)
+    s.on_frame(frame(101), NOW)
+    assert s.feeder.pending == 0 and s.snapshot()["pending"] == 2  # aún en la bandeja
+    assert s.due() and s.send_once() == 2
+
+
+def test_limits_are_loaded_before_preparing():
+    _, s = make()
+    loaded = []
+    s.before_prepare = lambda: loaded.append(1)
+    s.on_frame(frame(100), NOW)
+    s.send_once()
+    assert loaded == [1]
