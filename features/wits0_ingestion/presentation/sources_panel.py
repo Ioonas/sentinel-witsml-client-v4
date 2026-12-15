@@ -1,8 +1,9 @@
 """Panel "Fuentes WITS0": fuentes de datos, consola en vivo y estado del envío."""
 from dataclasses import replace
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -10,11 +11,13 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLayout,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -35,6 +38,7 @@ from datetime import datetime, timezone
 from features.channel_mapping.domain.mapping import clock_check
 from features.wits0_ingestion.domain.sources import BAUD_RATES, TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.channel_mapping.domain.mapping import MappingProfile
+from features.wits0_ingestion.adapters.serial_tools import serial_ports
 from features.wits0_ingestion.domain.destinations import Destination
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.wits0_ingestion.presentation.destination_dialog import DestinationDialog
@@ -86,9 +90,10 @@ class SourceDialog(QDialog):
                  existing_names=(), gate: Optional[LicenseGate] = None,
                  profile_lookup: Callable[[str], Optional[MappingProfile]] = lambda name: None,
                  has_password: Callable[[Destination], bool] = lambda d: False,
-                 tester=None) -> None:
+                 tester=None, link_tester=None, port_lister=None, serial_detector=None) -> None:
         super().__init__(parent)
         self.gate = gate or AllowAllGate()
+        self._link_tester, self._port_lister, self._serial_detector = link_tester, port_lister, serial_detector
         self._profile_lookup, self._has_password, self._tester = profile_lookup, has_password, tester
         self.setWindowTitle("Editar fuente" if config else "Nueva fuente WITS0")
         self.setMinimumWidth(520)
@@ -96,6 +101,8 @@ class SourceDialog(QDialog):
         self._existing = set(existing_names) - {self._original}
         cfg = config or SourceConfig("", TransportKind.TCP_CLIENT)
         root = QVBoxLayout(self)
+        # El diálogo nunca queda más chico que su contenido (filas que aparecen, informe de varias líneas).
+        root.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
         conn = QGroupBox("Conexión")
         f = QFormLayout(conn)
@@ -116,6 +123,27 @@ class SourceDialog(QDialog):
         self.port.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         self.serial_port = QLineEdit(cfg.serial_port)
         self.serial_port.setPlaceholderText("COM3")
+        # Puerto, puertos detectados y botones en un widget contenedor (un layout suelto en addRow falla al cerrar).
+        serial_box = QWidget()
+        sv = QVBoxLayout(serial_box)
+        sv.setContentsMargins(0, 0, 0, 0)
+        top, bottom = QHBoxLayout(), QHBoxLayout()
+        sv.addLayout(top)
+        sv.addLayout(bottom)
+        self.port_choices = QComboBox()
+        self.port_choices.addItem("Puertos detectados…", "")
+        self.port_choices.hide()
+        self.detect_ports_btn = QPushButton("Detectar puertos")
+        self.detect_ports_btn.setToolTip("Lista los puertos serie de este equipo.")
+        self.detect_speed_btn = QPushButton("Detectar velocidad")
+        self.detect_speed_btn.setToolTip("Prueba velocidades y formatos comunes hasta encontrar tramas WITS0 "
+                                         "(unos segundos por intento).")
+        top.addWidget(self.serial_port, 1)
+        top.addWidget(self.port_choices, 2)
+        bottom.addWidget(self.detect_ports_btn)
+        bottom.addWidget(self.detect_speed_btn)
+        bottom.addStretch(1)
+        self.serial_box = serial_box
         self.baudrate = QComboBox()
         self.baudrate.addItems([str(b) for b in BAUD_RATES])
         self.baudrate.setCurrentText(str(cfg.baudrate))
@@ -127,10 +155,30 @@ class SourceDialog(QDialog):
         f.addRow("Dirección del equipo", self.host)
         f.addRow("Escuchar en", self.bind_host)
         f.addRow("Puerto", self.port)
-        f.addRow("Puerto serie", self.serial_port)
+        f.addRow("Puerto serie", serial_box)
         f.addRow("Velocidad", self.baudrate)
         f.addRow("Formato", self.framing)
         self.conn_form = f
+        test_row = QWidget()
+        tr = QHBoxLayout(test_row)
+        tr.setContentsMargins(0, 0, 0, 0)
+        self.test_link_btn = QPushButton("Probar enlace")
+        self.test_link_btn.setToolTip("Escucha 5 s con estos datos, sin guardar la fuente ni enviar nada al servidor.")
+        tr.addWidget(self.test_link_btn)
+        tr.addStretch(1)
+        f.addRow("", test_row)
+        self.link_result = QLabel()
+        self.link_result.setWordWrap(True)
+        self.link_result.hide()
+        f.addRow("", self.link_result)
+        self.test_link_btn.setVisible(link_tester is not None)
+        self.detect_ports_btn.setVisible(port_lister is not None)
+        self.detect_speed_btn.setVisible(serial_detector is not None)
+        self.test_link_btn.clicked.connect(self._test_link)
+        self.detect_ports_btn.clicked.connect(self._detect_ports)
+        self.detect_speed_btn.clicked.connect(self._detect_speed)
+        self.port_choices.activated.connect(lambda _: self._choose_port())
+        self.port_choices.currentIndexChanged.connect(lambda _: self._choose_port())
         root.addWidget(conn)
 
         dest = QGroupBox("Envío al servidor (opcional)")
@@ -208,7 +256,7 @@ class SourceDialog(QDialog):
     def _validate(self) -> None:
         kind = _KINDS[self.kind.currentIndex()]
         serial = kind == TransportKind.SERIAL
-        for w in (self.serial_port, self.baudrate, self.framing):
+        for w in (self.serial_box, self.baudrate, self.framing):
             self.conn_form.setRowVisible(w, serial)
         self.conn_form.setRowVisible(self.port, not serial)
         self.conn_form.setRowVisible(self.host, kind == TransportKind.TCP_CLIENT)
@@ -231,6 +279,80 @@ class SourceDialog(QDialog):
         self.errors.setVisible(bool(errors))
         self.save_button().setEnabled(not errors)
 
+
+    # ---- probar y detectar ------------------------------------------------------
+
+    def _show_result(self, text: str, kind: str) -> None:
+        self.link_result.setObjectName({"ok": "Success", "error": "Error"}.get(kind, "Muted"))
+        self.link_result.style().unpolish(self.link_result)
+        self.link_result.style().polish(self.link_result)
+        self.link_result.setText(text)
+        self.link_result.show()
+        # El informe ocupa varias líneas: su alto mínimo se fija según el texto envuelto al ancho disponible,
+        # y la restricción de tamaño mínimo del diálogo lo hace crecer (si no, el formulario aplasta las filas).
+        width = max(200, self.link_result.width() if self.link_result.isVisible() else self.width() - 160)
+        rect = self.link_result.fontMetrics().boundingRect(QRect(0, 0, width, 100000),
+                                                           Qt.TextFlag.TextWordWrap, text)
+        self.link_result.setMinimumHeight(rect.height() + 4)
+        # El mínimo nuevo lo calcula Qt en el siguiente ciclo de eventos: el alto se ajusta entonces.
+        QTimer.singleShot(0, self._fit_height)
+
+    def _fit_height(self) -> None:
+        needed = self.minimumSizeHint().height()
+        if needed > self.height():
+            self.resize(self.width(), needed)
+
+    def _test_link(self) -> None:
+        self._show_result("Escuchando 5 s…", "busy")
+        self.test_link_btn.setEnabled(False)
+
+        def done(report) -> None:
+            self.test_link_btn.setEnabled(True)
+            mark = {"ok": "✓ ", "busy": "✗ "}.get(report.verdict, "✗ ")
+            self._show_result(mark + report.message, "ok" if report.verdict == "ok" else "error")
+
+        self._link_tester(self.config(), done)
+
+    def _detect_ports(self) -> None:
+        try:
+            ports = self._port_lister()
+        except Exception as exc:  # noqa: BLE001 - p. ej. falta pyserial
+            self._show_result(f"✗ {exc}", "error")
+            return
+        self.port_choices.blockSignals(True)
+        self.port_choices.clear()
+        self.port_choices.addItem(f"{len(ports)} puertos detectados…" if ports else "Sin puertos serie", "")
+        for p in ports:
+            self.port_choices.addItem(f"{p.device} · {p.description}" if p.description else p.device, p.device)
+        self.port_choices.blockSignals(False)
+        self.port_choices.setVisible(bool(ports))
+        if not ports:
+            self._show_result("No se encontraron puertos serie. Revisa el cable o el adaptador USB.", "error")
+
+    def _choose_port(self) -> None:
+        device = self.port_choices.currentData()
+        if device:
+            self.serial_port.setText(device)
+
+    def _detect_speed(self) -> None:
+        port = self.serial_port.text().strip()
+        if not port:
+            self._show_result("✗ Indica o detecta primero el puerto serie.", "error")
+            return
+        self._show_result(f"Probando velocidades en {port}…", "busy")
+        self.detect_speed_btn.setEnabled(False)
+
+        def done(result) -> None:
+            self.detect_speed_btn.setEnabled(True)
+            if isinstance(result, str):
+                self._show_result("✗ " + result, "error")
+                return
+            self.baudrate.setCurrentText(str(result.baudrate))
+            self.framing.setCurrentText(f"{result.bytesize}{result.parity}{result.stopbits}")
+            self._show_result(f"✓ {port}: {result.baudrate} {result.bytesize}{result.parity}{result.stopbits}. "
+                              + result.report.message, "ok")
+
+        self._serial_detector(port, done)
 
     # ---- destinos -------------------------------------------------------------
 
@@ -313,6 +435,7 @@ class SourcesPanel(QWidget):
         c.status.connect(self._on_status)
         c.running_changed.connect(lambda n, r: (self._update_item(n), self._update_buttons()))
         c.send_state.connect(self._on_send_state)
+        c.metrics.connect(self._on_metrics)
         c.error.connect(self._on_error)
 
     def _build(self) -> None:
@@ -374,6 +497,10 @@ class SourcesPanel(QWidget):
         self.clock_hint.setWordWrap(True)
         self.clock_hint.hide()
         rv.addWidget(self.clock_hint)
+        self.metrics_label = QLabel()
+        self.metrics_label.setObjectName("Mono")
+        self.metrics_label.hide()
+        rv.addWidget(self.metrics_label)
         self.message = QLabel()
         self.message.setObjectName("Error")
         self.message.setWordWrap(True)
@@ -425,8 +552,14 @@ class SourcesPanel(QWidget):
         cbar = QHBoxLayout()
         self.pause_btn = QPushButton("Pausar consola")
         self.clear_btn = QPushButton("Limpiar")
+        self.export_btn = QPushButton("Exportar TXT…")
+        self.export_btn.setToolTip("Guarda la consola en un archivo de texto (útil para soporte).")
+        self.inject_btn = QPushButton("Inyectar trama de prueba")
+        self.inject_btn.setToolTip("Muestra una trama de prueba en la consola y la tabla. No se envía al servidor.")
         cbar.addWidget(self.pause_btn)
         cbar.addWidget(self.clear_btn)
+        cbar.addWidget(self.export_btn)
+        cbar.addWidget(self.inject_btn)
         cbar.addStretch(1)
         cv.addLayout(cbar)
         cv.addWidget(self.console, 1)
@@ -456,6 +589,8 @@ class SourcesPanel(QWidget):
         self.pause_btn.clicked.connect(self._toggle_pause)
         self.clear_btn.clicked.connect(self.console.clear)
         self.retry_btn.clicked.connect(self._retry_destination)
+        self.export_btn.clicked.connect(self._export_console)
+        self.inject_btn.clicked.connect(lambda: self._selected() and self.c.inject_test_frame(self._selected()))
         self.password_btn.clicked.connect(self._ask_password)
         self.dest_table.itemSelectionChanged.connect(self._update_dest_actions)
 
@@ -509,6 +644,7 @@ class SourcesPanel(QWidget):
         if not self.c.is_running(name):
             self.send_status.setText(self._idle_text(name))
             self._show_destinations(None)
+            self.metrics_label.hide()
         self._update_buttons()
 
     def _idle_text(self, name: str) -> str:
@@ -544,7 +680,9 @@ class SourcesPanel(QWidget):
     def _dialog(self, cfg: Optional[SourceConfig] = None) -> Optional[SourceConfig]:
         dlg = SourceDialog(self, [p.name for p in self.c.profiles], cfg, [s.name for s in self.c.sources],
                            gate=self.c.gate, profile_lookup=self.c.profile,
-                           has_password=lambda d: bool(self.c.password_for(d)), tester=self.c.test_destination)
+                           has_password=lambda d: bool(self.c.password_for(d)), tester=self.c.test_destination,
+                           link_tester=self.c.test_link, port_lister=serial_ports,
+                           serial_detector=self.c.detect_serial)
         if not dlg.exec():
             return None
         for dest, pwd, remember in dlg.pending_passwords.values():
@@ -667,7 +805,8 @@ class SourcesPanel(QWidget):
                         item.setForeground(QColor(getattr(self._palette(), color)))
                 self.dest_table.setItem(r, c, item)
         self.dest_title.setText(f"Destinos ({len(rows)})" if rows else "Destinos")
-        self.dest_table.setVisible(bool(rows))
+        for widget in (self.dest_table, self.dest_title, self.retry_btn, self.password_btn):
+            widget.setVisible(bool(rows))
         if 0 <= keep < len(rows):
             self.dest_table.selectRow(keep)
         self._update_dest_actions()
@@ -709,12 +848,47 @@ class SourcesPanel(QWidget):
             if self.c.is_running(self._selected()):
                 self.c.retry_destination(self._selected(), dest.name)
 
+    def _on_metrics(self, name: str, m: dict) -> None:
+        if name != self._selected():
+            return
+        age = m["last_age_s"]
+        parts = [f"{m['frames']} trama{'s' if m['frames'] != 1 else ''}", f"{m['fps']:.1f}/s", f"{m['kbps']:.2f} KB/s",
+                 "sin tramas aún" if age is None else f"última hace {age:g} s"]
+        text = " · ".join(parts)
+        if m["silent"]:
+            text = f"⚠ La fuente dejó de enviar tramas hace {age:g} s · " + text
+        self.metrics_label.setObjectName("Warning" if m["silent"] else "Mono")
+        self.metrics_label.style().unpolish(self.metrics_label)
+        self.metrics_label.style().polish(self.metrics_label)
+        self.metrics_label.setText(text)
+        self.metrics_label.show()
+
+    def export_console(self, path) -> int:
+        """Escribe la consola con un encabezado; devuelve los caracteres escritos."""
+        cfg = self.c.source(self._selected())
+        now = datetime.now(timezone.utc)
+        header = (f"Consola WITS0 · {cfg.name if cfg else ''} · "
+                  f"{TRANSPORT_LABELS[cfg.kind] if cfg else ''}\n"
+                  f"Exportada: {now:%Y-%m-%d %H:%M:%S} UTC ({now.astimezone():%Y-%m-%d %H:%M:%S} hora local)\n"
+                  + "-" * 60 + "\n")
+        text = header + self.console.toPlainText() + "\n"
+        Path(path).write_text(text, encoding="utf-8")
+        return len(text)
+
+    def _export_console(self) -> None:
+        name = self._selected() or "consola"
+        safe = "".join(ch if ch.isalnum() or ch in " ._-" else "_" for ch in name)
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar consola",
+                                              f"{safe} {datetime.now():%Y-%m-%d %H%M}.txt", "Texto (*.txt)")
+        if path:
+            self.export_console(path)
+
     def _on_send_state(self, name: str, s: dict) -> None:
         if name != self._selected():
             return
         self._show_destinations(s.get("destinations") or None)
         if s["mode"] == "monitor":
-            self.send_status.setText(f"Solo monitoreo · {s['frames']} tramas recibidas.")
+            self.send_status.setText("Solo monitoreo: no se envía nada al servidor (sin perfil, destinos o conexión).")
             return
         dests = s.get("destinations") or []
         if len(dests) > 1:

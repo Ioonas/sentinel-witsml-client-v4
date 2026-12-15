@@ -89,3 +89,81 @@ def test_metrics_are_emitted_on_each_pulse(world):
     w["ctrl"].pump_all()
     assert got and got[-1][0] == "Mon" and got[-1][1]["frames"] == 2 and got[-1][1]["bytes"] > 0
     assert w["ctrl"]._timer.isActive()  # también en solo monitoreo
+
+
+# ---- interfaz ------------------------------------------------------------------
+
+from features.wits0_ingestion.adapters.serial_tools import PortInfo, SerialGuess  # noqa: E402
+from features.wits0_ingestion.domain.link_check import link_report  # noqa: E402
+from features.wits0_ingestion.presentation.sources_panel import SourceDialog, SourcesPanel  # noqa: E402
+
+
+def test_dialog_tests_the_link_with_unsaved_settings(app):
+    seen = []
+
+    def tester(cfg, done):
+        seen.append(cfg)
+        done(link_report([FRAME, FRAME], 5))
+    dlg = SourceDialog(None, [], link_tester=tester)
+    dlg.name.setText("Nueva")
+    dlg.host.setText("10.0.0.9")
+    dlg.test_link_btn.click()
+    assert seen[0].host == "10.0.0.9"
+    assert "2 tramas" in dlg.link_result.text() and dlg.link_result.objectName() == "Success"
+
+
+def test_dialog_detects_ports_and_speed(app):
+    guess = SerialGuess(19200, 7, "E", 1, link_report([FRAME], 1.5))
+    dlg = SourceDialog(None, [], port_lister=lambda: [PortInfo("COM3", "Prolific"), PortInfo("COM7", "USB")],
+                       serial_detector=lambda port, done: done(guess))
+    dlg.kind.setCurrentIndex(3)  # serie
+    dlg.detect_ports_btn.click()
+    assert [dlg.port_choices.itemData(i) for i in range(1, dlg.port_choices.count())] == ["COM3", "COM7"]
+    dlg.port_choices.setCurrentIndex(2)
+    assert dlg.serial_port.text() == "COM7"
+    dlg.detect_speed_btn.click()
+    assert dlg.baudrate.currentText() == "19200" and dlg.framing.currentText() == "7E1"
+    assert "19200" in dlg.link_result.text()
+
+
+def test_dialog_reports_missing_pyserial(app):
+    from features.wits0_ingestion.adapters.serial_tools import SerialUnavailable
+
+    def no_serial():
+        raise SerialUnavailable("Falta el paquete pyserial")
+    dlg = SourceDialog(None, [], port_lister=no_serial)
+    dlg.kind.setCurrentIndex(3)
+    dlg.detect_ports_btn.click()
+    assert "pyserial" in dlg.link_result.text()
+
+
+def test_panel_metrics_export_and_injection(world, tmp_path):
+    w = world
+    w["ctrl"].save_source(SourceConfig("Mon", TransportKind.UDP))
+    panel = SourcesPanel(w["ctrl"])
+    panel.sources.setCurrentRow(0)
+    panel.start_btn.click()
+    feed(w, 100, 101)
+    w["ctrl"].pump_all()
+    assert "2 tramas" in panel.metrics_label.text() and "KB/s" in panel.metrics_label.text()
+    assert "no se envía" in panel.inject_btn.toolTip().lower()
+    panel.inject_btn.click()
+    assert "[prueba]" in panel.console.toPlainText()
+    out = tmp_path / "consola.txt"
+    assert panel.export_console(out) > 0
+    text = out.read_text(encoding="utf-8")
+    assert text.startswith("Consola WITS0 · Mon") and "UTC" in text and "0110 100" in text
+
+
+def test_dialog_grows_to_fit_its_content(app):
+    dlg = SourceDialog(None, [], port_lister=lambda: [PortInfo("COM3", "x")],
+                       serial_detector=lambda p, d: d(SerialGuess(9600, 8, "N", 1, link_report([FRAME] * 5, 1.5))))
+    dlg.kind.setCurrentIndex(3)
+    dlg.serial_port.setText("COM3")
+    dlg.show()
+    dlg.detect_speed_btn.click()
+    for _ in range(3):
+        app.processEvents()
+    assert dlg.height() >= dlg.minimumSizeHint().height()
+    assert dlg.serial_box.height() >= dlg.serial_box.minimumSizeHint().height()
+    dlg.close()
