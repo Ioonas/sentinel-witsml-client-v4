@@ -92,8 +92,11 @@ class SourceDialog(QDialog):
                  existing_names=(), gate: Optional[LicenseGate] = None,
                  profile_lookup: Callable[[str], Optional[MappingProfile]] = lambda name: None,
                  has_password: Callable[[Destination], bool] = lambda d: False,
-                 tester=None, link_tester=None, port_lister=None, serial_detector=None) -> None:
+                 tester=None, link_tester=None, port_lister=None, serial_detector=None,
+                 queued: Callable[[Destination], int] = lambda d: 0) -> None:
         super().__init__(parent)
+        self._queued = queued
+        self.discarded: List[Destination] = []  # destinos quitados con datos en cola: se descartan al guardar
         self.gate = gate or AllowAllGate()
         self._link_tester, self._port_lister, self._serial_detector = link_tester, port_lister, serial_detector
         self._profile_lookup, self._has_password, self._tester = profile_lookup, has_password, tester
@@ -428,9 +431,19 @@ class SourceDialog(QDialog):
 
     def _remove_destination(self) -> None:
         row = self.destination_list.currentRow()
-        if row >= 0:
-            del self._destinations[row]
-            self._refresh_destinations()
+        if row < 0:
+            return
+        dest = self._destinations[row]
+        queued = self._queued(dest)
+        if queued and QMessageBox.question(
+                self, "Quitar destino",
+                (f"«{dest.name}» tiene {queued:,} filas en cola sin enviar. Al guardar la fuente se descartarán y "
+                 "quedará registrado en Auditoría. ¿Quitarlo?").replace(",", " ")) != QMessageBox.StandardButton.Yes:
+            return
+        if queued:
+            self.discarded.append(dest)
+        del self._destinations[row]
+        self._refresh_destinations()
 
 
 def _queue_text(d: dict) -> str:
@@ -734,9 +747,12 @@ class SourcesPanel(QWidget):
                            gate=self.c.gate, profile_lookup=self.c.profile,
                            has_password=lambda d: bool(self.c.password_for(d)), tester=self.c.test_destination,
                            link_tester=self.c.test_link, port_lister=serial_ports,
-                           serial_detector=self.c.detect_serial)
+                           serial_detector=self.c.detect_serial,
+                           queued=lambda d: self.c.queued(cfg.name, d.name) if cfg else 0)
         if not dlg.exec():
             return None
+        for dest in dlg.discarded:
+            self.c.discard_queue(cfg.name, dest.name)
         for dest, pwd, remember in dlg.pending_passwords.values():
             self.c.set_password(dest, pwd, remember)
         return dlg.config()

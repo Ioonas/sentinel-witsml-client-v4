@@ -215,3 +215,23 @@ def test_rejection_bar_offers_set_aside_on_data_error(world):
     panel.set_aside_btn.click()
     run(w, 2)
     assert not panel.rejection_bar.isVisibleTo(panel)
+
+
+def test_removing_a_destination_with_queued_rows_asks_and_discards_on_save(world, monkeypatch):
+    from features.wits0_ingestion.presentation.sources_panel import SourceDialog
+    w = world
+    w["ctrl"].start("Equipo")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    run(w)
+    go_down(w["port"])
+    feed(w, 100, 101)
+    run(w)
+    w["ctrl"].stop("Equipo")
+    w["ctrl"].wait()
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.Yes)
+    cfg = w["ctrl"].source("Equipo")
+    dlg = SourceDialog(None, ["Depth_RN"], cfg, ["Equipo"], queued=lambda d: w["ctrl"].queued("Equipo", d.name))
+    dlg.destination_list.setCurrentRow(0)
+    dlg._remove_destination()
+    assert "2 filas en cola" in asked[0] and dlg.discarded[0].name == "Respaldo"
