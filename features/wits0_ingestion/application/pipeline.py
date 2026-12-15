@@ -13,6 +13,7 @@ from features.channel_mapping.application.feeder import LogFeeder
 from features.wits0_ingestion.application.fanout import DestinationSender
 from features.wits0_ingestion.domain.destinations import Destination
 from features.wits0_ingestion.domain.frames import FrameAssembler
+from features.wits0_ingestion.domain.metrics import StreamMetrics
 
 
 
@@ -26,6 +27,7 @@ class Pipeline:
         self.transport = transport
         self.senders: List[DestinationSender] = list(senders or [])
         self.assembler = FrameAssembler()
+        self.metrics = StreamMetrics()
         self._queue: "queue.Queue[tuple]" = queue.Queue()
         self._on_raw, self._on_frame, self._on_status = on_raw, on_frame, on_status
 
@@ -47,13 +49,24 @@ class Pipeline:
 
     def stop(self) -> None:
         self.transport.stop()
+        self.metrics.stop()
 
     def _bytes(self, chunk: bytes) -> None:  # hilo del transporte
         self._on_raw(chunk)
+        self.metrics.on_bytes(len(chunk))
         for frame in self.assembler.feed(chunk):
+            self.metrics.on_frame()
             if self.senders:
                 self._queue.put((frame, datetime.now(timezone.utc)))
             self._on_frame(frame)
+
+    def inject(self, data: bytes) -> int:
+        """Trama de prueba: llega a la consola y a la tabla, nunca a los destinos ni a las métricas."""
+        self._on_raw(b"[prueba] " + data)
+        frames = FrameAssembler().feed(data)  # ensamblador aparte: no mezcla con el flujo real
+        for frame in frames:
+            self._on_frame(frame)
+        return len(frames)
 
     def dispatch(self) -> int:
         """Reparte las tramas encoladas a todos los destinos. Devuelve cuántas tramas repartió."""

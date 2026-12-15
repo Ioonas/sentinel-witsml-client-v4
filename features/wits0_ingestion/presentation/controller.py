@@ -3,6 +3,7 @@ Controlador de fuentes WITS0 y perfiles de mapeo. Mantiene la configuración,
 arranca y detiene las fuentes y envía a cada destino (la conexión del panel
 Servidor WMLS u otro servidor) con su propio emisor en paralelo. No crea widgets.
 """
+import time
 from dataclasses import asdict
 from typing import Callable, Dict, List, Optional
 
@@ -10,7 +11,10 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
 from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
 from features.channel_mapping.domain.mapping import MappingProfile
+from features.wits0_ingestion.adapters import serial_tools
 from features.wits0_ingestion.adapters.transports import make_transport
+from features.wits0_ingestion.domain.frames import FrameAssembler
+from features.wits0_ingestion.domain.link_check import LinkReport, link_report
 from features.wits0_ingestion.application.fanout import DestinationSender
 from features.wits0_ingestion.application.pipeline import Pipeline
 from features.wits0_ingestion.domain.destinations import Destination
@@ -86,6 +90,8 @@ class Wits0Controller(QObject):
     send_state = Signal(str, object)  # fuente, dict con contadores y modo
     error = Signal(str, str)          # fuente, mensaje
     _tested = Signal(object, bool, str)  # interno: (callback, ok, mensaje) de vuelta al hilo de la interfaz
+    _done = Signal(object, object)        # interno: (callback, resultado) de vuelta al hilo de la interfaz
+    metrics = Signal(str, object)         # fuente, métricas en vivo (StreamMetrics.snapshot)
 
     def __init__(self, store: ConfigStore, wmls: WitsmlController, *,
                  transport_factory=None, port_factory=None, secrets: Optional[SecretStore] = None) -> None:
@@ -102,6 +108,7 @@ class Wits0Controller(QObject):
         self._session_passwords: Dict[str, str] = {}  # escritas sin «guardar»: solo esta sesión
         self._busy: set = set()  # emisores con un envío en curso
         self._tested.connect(lambda done, ok, msg: done(ok, msg))
+        self._done.connect(lambda done, result: done(result))
         self._timer = QTimer(self)
         self._timer.setInterval(self.config.settings.send_interval_ms or PUMP_INTERVAL_MS)
         self._timer.timeout.connect(self.pump_all)
@@ -243,6 +250,77 @@ class Wits0Controller(QObject):
 
         self._pool.start(_Job(work))
 
+    # ---- herramientas de enlace -----------------------------------------------
+
+    def _port_in_use(self, cfg: SourceConfig) -> Optional[str]:
+        """Nombre de la fuente en marcha que ya usa el mismo puerto (serie o de escucha)."""
+        for name in self._pipelines:
+            other = self.source(name)
+            if other is None or other.name == cfg.name:
+                continue
+            if cfg.kind == TransportKind.SERIAL and other.kind == TransportKind.SERIAL \
+                    and other.serial_port.lower() == cfg.serial_port.lower():
+                return name
+            listening = (TransportKind.UDP, TransportKind.TCP_SERVER)
+            if cfg.kind in listening and other.kind in listening and other.port == cfg.port:
+                return name
+        return None
+
+    def test_link(self, cfg: SourceConfig, done: Callable[[LinkReport], None], seconds: float = 5.0) -> None:
+        """Abre el transporte unos segundos sin enviar nada al servidor y resume lo que llegó."""
+        busy = self._port_in_use(cfg)
+        if busy:
+            what = cfg.serial_port if cfg.kind == TransportKind.SERIAL else f"el puerto {cfg.port}"
+            self._done.emit(done, LinkReport("busy", 0, 0, message=(
+                f"La fuente «{busy}» ya usa {what}. Detenla para probar este enlace.")))
+            return
+
+        def work() -> None:
+            chunks, statuses = [], []
+            transport = self._factory(cfg)
+            try:
+                transport.start(chunks.append, lambda s, d: statuses.append((s, d)))
+                time.sleep(seconds)
+            finally:
+                transport.stop()
+            report = link_report(chunks, seconds)
+            errors = [d for s, d in statuses if s == "error" and d]
+            if report.verdict == "no_data" and errors:
+                report.message = f"{errors[-1]} {report.message}"
+            self._done.emit(done, report)
+
+        self._pool.start(_Job(work))
+
+    def detect_serial(self, port: str, done: Callable[[object], None]) -> None:
+        """Prueba velocidades y formatos en segundo plano; done(SerialGuess | str con el motivo)."""
+        busy = self._port_in_use(SourceConfig("", TransportKind.SERIAL, serial_port=port))
+        if busy:
+            self._done.emit(done, f"La fuente «{busy}» ya usa {port}. Detenla para detectar la velocidad.")
+            return
+
+        def work() -> None:
+            try:
+                guess = serial_tools.detect_serial(port)
+            except Exception as exc:  # noqa: BLE001 - puerto ocupado, sin pyserial, permisos…
+                guess = describe_error(exc)
+            self._done.emit(done, guess if guess is not None else
+                            f"No se encontraron tramas WITS0 en {port} con las velocidades comunes.")
+
+        self._pool.start(_Job(work))
+
+    def inject_test_frame(self, name: str) -> None:
+        """Trama de prueba en la consola y la tabla de la fuente; nunca se envía al servidor."""
+        codes = self._last_frames.get(name) or {"0108": "1250.00", "0110": "1250.00", "0113": "15.4",
+                                                "0116": "8.5", "0121": "4200"}
+        data = ("&&\r\n" + "".join(f"{c}{v}\r\n" for c, v in sorted(codes.items())) + "!!\r\n").encode()
+        pipeline = self._pipelines.get(name)
+        if pipeline is not None:
+            pipeline.inject(data)
+            return
+        self.raw.emit(name, "[prueba] " + data.decode())
+        for frame in FrameAssembler().feed(data):
+            self.frame.emit(name, frame)
+
     # ---- arranque -------------------------------------------------------------
 
     def _start_problems(self, cfg: SourceConfig, profile: Optional[MappingProfile]) -> List[str]:
@@ -305,7 +383,7 @@ class Wits0Controller(QObject):
         pipeline.start()
         self.running_changed.emit(name, True)
         self._emit_state(name)
-        if senders and not self._timer.isActive():
+        if not self._timer.isActive():  # también en monitoreo: el pulso publica las métricas
             self._timer.start()
 
     def stop(self, name: str) -> None:
@@ -320,7 +398,7 @@ class Wits0Controller(QObject):
                 if sender.due() and id(sender) not in self._busy:
                     self._schedule(name, pipeline, sender)
         self.running_changed.emit(name, False)
-        if not any(p.senders for p in self._pipelines.values()):
+        if not self._pipelines:
             self._timer.stop()
 
     def stop_all(self) -> None:
@@ -345,6 +423,7 @@ class Wits0Controller(QObject):
     def pump_all(self) -> None:
         """Pulso del temporizador: reparte tramas y lanza un envío por cada destino listo."""
         for name, pipeline in list(self._pipelines.items()):
+            self.metrics.emit(name, pipeline.metrics.snapshot())
             if not pipeline.senders:
                 continue
             pipeline.dispatch()
