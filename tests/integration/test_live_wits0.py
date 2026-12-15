@@ -79,3 +79,78 @@ def test_wits0_stream_reaches_the_datastore():
             store.delete(ObjectType.LOG, o.query_xml(ObjectType.LOG, w, b, log))
             store.delete(ObjectType.WELLBORE, o.query_xml(ObjectType.WELLBORE, w, uid=b))
             store.delete(ObjectType.WELL, o.query_xml(ObjectType.WELL, uid=w))
+
+
+def test_three_destinations_in_parallel_against_the_datastore(tmp_path):
+    """Panel + otro servidor (subconjunto y desplazamiento) + cuenta inexistente que se detiene sin reintentar."""
+    from PySide6.QtWidgets import QApplication
+
+    from features.channel_mapping.domain.mapping import TimeSource  # noqa: F401
+    from features.wits0_ingestion.domain.destinations import Destination
+    from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
+    from features.wits0_ingestion.presentation.controller import Wits0Controller
+    from features.witsml_transmission.presentation.witsml_controller import WitsmlController
+    from shared.config_store import ConfigStore
+    from shared.secret_store import MemorySecretStore
+
+    app = QApplication.instance() or QApplication([])
+    w, b = f"SWC-TEST-W-MD{TS}", f"SWC-TEST-B-MD{TS}"
+    logs = [f"SWC-TEST-L-MD1-{TS}", f"SWC-TEST-L-MD2-{TS}"]
+    factory = lambda url, user, pwd: HttpxWmlsClient(url, user, pwd)  # noqa: E731
+    with HttpxWmlsClient(URL, USER, PWD) as admin:
+        store = StoreClient(admin)
+        store.add(ObjectType.WELL, o.well_xml(w, "SWC varios destinos"))
+        store.add(ObjectType.WELLBORE, o.wellbore_xml(w, b, "SWC wb", name_well="SWC varios destinos"))
+        wmls = WitsmlController(factory)
+        ctrl = Wits0Controller(ConfigStore(tmp_path / "c.json"), wmls, port_factory=factory,
+                               secrets=MemorySecretStore())
+        try:
+            wmls.connect_to(URL, USER, PWD)
+            wmls.wait()
+            app.processEvents()
+            ctrl.put_profile(MappingProfile("Perforación", "depth", "0110", "DMEA", "m", [
+                ChannelMapping("0113", "ROPA", "m/h"), ChannelMapping("0116", "WOBA", "Mgf", factor=0.001)]))
+            principal = Destination("Principal", True, well=w, wellbore=b, log=logs[0], log_name="SWC principal")
+            respaldo = Destination("Respaldo", False, url=URL, user=USER, well=w, wellbore=b, log=logs[1],
+                                   log_name="SWC respaldo", channels=["ROPA"], depth_offset=0.25)
+            intruso = Destination("Sin cuenta", False, url=URL, user="swc-test-cuenta-inexistente", well=w,
+                                  wellbore=b, log=f"SWC-TEST-L-MD3-{TS}")
+            ctrl.set_password(respaldo, PWD, remember=False)
+            ctrl.set_password(intruso, "incorrecta-a-proposito", remember=False)
+            holder, ready = [], threading.Event()
+            frames = [f"&&\r\n0110{1000 + i}\r\n0113{10 + i % 5}\r\n0116{12000 + i}\r\n!!\r\n".encode()
+                      for i in range(40)]
+            threading.Thread(target=simulator, args=(holder, frames, ready), daemon=True).start()
+            ready.wait(2)
+            ctrl.save_source(SourceConfig("Sim", TransportKind.TCP_CLIENT, host="127.0.0.1", port=holder[0],
+                                          profile_name="Perforación", destinations=[principal, respaldo, intruso]))
+            states = []
+            ctrl.send_state.connect(lambda n, s: states.append(s))
+            ctrl.start("Sim")
+            deadline = time.time() + 40
+            while time.time() < deadline:
+                ctrl.pump_all()
+                ctrl.wait()
+                app.processEvents()
+                last = {d["name"]: d for d in (states[-1]["destinations"] if states else [])}
+                if last and last["Principal"]["sent_rows"] == 40 and last["Respaldo"]["sent_rows"] == 40:
+                    break
+                time.sleep(0.3)
+            ctrl.stop("Sim")
+            ctrl.wait()
+            app.processEvents()
+            last = {d["name"]: d for d in states[-1]["destinations"]}
+            assert last["Principal"]["sent_rows"] == 40 and last["Respaldo"]["sent_rows"] == 40, last
+            assert last["Sin cuenta"]["state"] == "auth" and last["Sin cuenta"]["errors"] == 1, last["Sin cuenta"]
+            full, _ = store.read_log(w, b, logs[0])
+            assert full.mnemonics == ["DMEA", "ROPA", "WOBA"] and len(full.rows) == 40
+            subset, _ = store.read_log(w, b, logs[1])
+            assert subset.mnemonics == ["DMEA", "ROPA"] and float(subset.rows[0][0]) == 1000.25
+        finally:
+            ctrl.stop_all()
+            ctrl.wait()
+            wmls.disconnect()
+            for log in logs:
+                store.delete(ObjectType.LOG, o.query_xml(ObjectType.LOG, w, b, log))
+            store.delete(ObjectType.WELLBORE, o.query_xml(ObjectType.WELLBORE, w, uid=b))
+            store.delete(ObjectType.WELL, o.query_xml(ObjectType.WELL, uid=w))

@@ -24,6 +24,32 @@ Fuente WITS0 (TCP cliente, TCP servidor, UDP o serie) → ensamblador de tramas 
 
 Al escribir un código conocido en la tabla, el mnemónico, la unidad y la descripción se completan desde el catálogo.
 
+## Varios destinos por fuente
+
+Una fuente puede enviar a varios logs y servidores a la vez (en el diálogo de fuente, «Destinos»). Cada destino tiene:
+
+- **Servidor:** la conexión del panel Servidor WMLS u otro servidor con su URL y cuenta.
+- **Log destino:** pozo, wellbore y log (se crea si no existe).
+- **Canales:** todos los del perfil o solo algunos.
+- **Desplazamiento de profundidad:** se suma al índice.
+- **Pausa:** se puede pausar el destino sin quitarlo.
+
+«Probar» comprueba la cuenta, el pozo, el wellbore y si el log existe.
+
+Cada destino envía por su cuenta: tiene su propia cola de hasta 500,000 filas, un envío a la vez, y hasta 8 destinos envían en paralelo. Así, un servidor caído no frena a los demás. Comportamiento ante fallos, según la especificación del DataStore (§8.1):
+
+| Fallo | Qué hace el destino |
+|---|---|
+| HTTP 401/403 (cuenta o contraseña) | Se detiene tras **un** intento, para no acumular los 5 fallos que bloquean la cuenta 15 minutos. Se reanuda con «Contraseña…» o «Reintentar». |
+| HTTP 429/503 | Espera el `Retry-After`; si no viene, espera exponencial. |
+| Red o timeout | Espera exponencial de 2 s a 60 s; el lote vuelve a la cola. |
+| Rechazo WMLS (código negativo) | Se detiene con el mensaje; el lote queda en cola hasta «Reintentar». |
+| Panel desconectado | Los destinos con la conexión del panel esperan y reintentan sin perder la cola. |
+
+Las contraseñas de otros servidores se guardan, si así se elige, en `secrets.json`, cifradas con Windows DPAPI para el usuario actual (propuesta técnica del ecosistema). Nunca se guardan en `config.json`. Si no se eligió guardarla, la contraseña dura solo la sesión.
+
+El segundo destino en adelante requiere el módulo `multi_server`. Las configuraciones anteriores, con un solo log, se migran a un destino «Principal».
+
 ## Asistente de mapeo
 
 Botón «Asistente…» del panel de Mapeo. Tres pasos:

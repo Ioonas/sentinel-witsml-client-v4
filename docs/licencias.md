@@ -8,7 +8,7 @@
 |---|---|---|
 | `core` | — (base) | — |
 | `serial` | Diálogo de fuente y arranque de fuentes | Transporte serie deshabilitado; una fuente serie no arranca y muestra el motivo |
-| `multi_server` | Reservado (varias salidas por fuente, pendiente de decisión) | — |
+| `multi_server` | Diálogo de fuente y arranque | No se puede agregar un segundo destino; una fuente con varios destinos no arranca |
 | `trajectory` | Panel Servidor WMLS, «Nuevo → Trayectoria» | Acción deshabilitada con tooltip |
 | `reporting` | Auditoría, «Exportar CSV…» | Botón deshabilitado con tooltip |
 | `uom_conversion` | Asistente de mapeo, unidad destino | No se puede cambiar la unidad de un canal con unidad de origen |
