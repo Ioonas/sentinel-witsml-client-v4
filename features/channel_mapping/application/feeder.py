@@ -1,0 +1,119 @@
+"""
+Envío de tramas mapeadas a un log del DataStore.
+
+prepare(): crea el log con las curvas del perfil si no existe; si existe, exige
+que tenga esas curvas y continúa después de su último índice.
+on_frame(): convierte una trama en fila y la encola en orden.
+flush(): envía un lote con UpdateInStore respetando maxDataNodes y
+maxDataPoints; si falla, el lote vuelve a la cola para el siguiente intento.
+"""
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Dict
+
+from features.channel_mapping.domain.mapping import MappingProfile, RowBatcher, build_row
+from features.witsml_transmission.application.errors import WmlsError
+from features.witsml_transmission.application.growing_service import GrowingService
+from features.witsml_transmission.domain import objects as o
+from features.witsml_transmission.domain.capabilities import DataObjectCap
+from features.witsml_transmission.domain.models import ObjectType
+from features.witsml_transmission.domain.readers import log_curves, log_range, object_ids
+from features.witsml_transmission.ports.wmls_port import WmlsPort
+
+
+@dataclass(frozen=True)
+class FeederTarget:
+    well_uid: str
+    wellbore_uid: str
+    log_uid: str
+    log_name: str = ""
+    name_well: str = ""
+    name_wellbore: str = ""
+
+
+@dataclass
+class FeederStats:
+    frames: int = 0
+    sent_rows: int = 0
+    batches: int = 0
+    out_of_order: int = 0
+    without_index: int = 0
+    last_error: str = ""
+    last_index: str = ""
+
+
+class LogFeeder:
+    def __init__(self, port: WmlsPort, profile: MappingProfile, target: FeederTarget,
+                 limits: DataObjectCap) -> None:
+        self._port = port
+        self._growing = GrowingService(port)
+        self.profile, self.target, self.limits = profile, target, limits
+        self.stats = FeederStats()
+        self._batcher = RowBatcher(profile.is_time)
+
+    @property
+    def pending(self) -> int:
+        return self._batcher.pending
+
+    def _exists(self) -> bool:
+        t = self.target
+        r = self._port.get_from_store(ObjectType.LOG, o.query_xml(ObjectType.LOG, t.well_uid, t.wellbore_uid, t.log_uid),
+                                      "returnElements=id-only")
+        if not r.result.ok:
+            raise WmlsError("WMLS_GetFromStore(log)", r.result.code, r.result.supp_msg)
+        return t.log_uid in {i.uid for i in object_ids(r.xml_out, "log")}
+
+    def prepare(self) -> str:
+        problems = self.profile.errors()
+        if problems:
+            raise ValueError("El perfil de mapeo tiene errores: " + " ".join(problems))
+        t, p = self.target, self.profile
+        if not self._exists():
+            curves = [o.Curve(p.index_mnemonic, p.index_unit, "date time" if p.is_time else "double"),
+                      *[o.Curve(c.mnemonic, c.unit) for c in p.active()]]
+            xml = o.log_xml(t.well_uid, t.wellbore_uid, t.log_uid, t.log_name or t.log_uid,
+                            (p.index_mnemonic, p.index_unit), curves, [],
+                            index_type=o.TIME_INDEX if p.is_time else o.DEPTH_INDEX,
+                            name_well=t.name_well, name_wellbore=t.name_wellbore)
+            self._growing.create(ObjectType.LOG, t.well_uid, t.wellbore_uid, xml, t.log_uid)
+            self._batcher = RowBatcher(p.is_time)
+            return "created"
+        r = self._port.get_from_store(ObjectType.LOG, o.query_xml(ObjectType.LOG, t.well_uid, t.wellbore_uid, t.log_uid),
+                                      "returnElements=header-only")
+        if not r.result.ok:
+            raise WmlsError("WMLS_GetFromStore(log)", r.result.code, r.result.supp_msg)
+        existing = {m for m, _ in log_curves(r.xml_out)}
+        missing = [m for m in p.mnemonics() if m not in existing]
+        if missing:
+            raise ValueError(f"El log {t.log_uid} no tiene las curvas {', '.join(missing)} del perfil. "
+                             "Usa otro log o ajusta el perfil.")
+        self._batcher = RowBatcher(p.is_time, last_index=log_range(r.xml_out).end)
+        return "existing"
+
+    def on_frame(self, frame: Dict[str, str], now_utc: datetime) -> None:
+        self.stats.frames += 1
+        row = build_row(self.profile, frame, now_utc)
+        if row is None:
+            self.stats.without_index += 1
+            return
+        if not self._batcher.add(row):
+            self.stats.out_of_order += 1
+
+    def flush(self) -> int:
+        """Envía un lote. Devuelve las filas enviadas (0 si no había o si falló)."""
+        p, t = self.profile, self.target
+        batch = self._batcher.take(self.limits.max_data_nodes or 0, self.limits.max_data_points or 0,
+                                   len(p.mnemonics()))
+        if not batch:
+            return 0
+        xml = o.log_append_xml(t.well_uid, t.wellbore_uid, t.log_uid, p.mnemonics(), p.units(), batch)
+        r = self._port.update_in_store(ObjectType.LOG, xml)
+        if not r.result.ok:
+            self._batcher.requeue(batch)
+            self.stats.last_error = str(WmlsError("WMLS_UpdateInStore(log)", r.result.code, r.result.supp_msg))
+            return 0
+        self.stats.sent_rows += len(batch)
+        self.stats.batches += 1
+        self.stats.last_error = ""
+        self.stats.last_index = batch[-1][0]
+        return len(batch)

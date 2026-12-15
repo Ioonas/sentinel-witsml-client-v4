@@ -1,0 +1,219 @@
+"""
+Mapeo de canales WITS0 a curvas de un log WITSML. Dominio puro.
+
+Un perfil define la curva índice (profundidad o tiempo) y los canales: cada
+código WITS0 se convierte en una curva con mnemónico, unidad, factor y
+desplazamiento. `build_row` convierte una trama en una fila del log y
+`RowBatcher` acumula filas en orden y las entrega en lotes que respetan los
+límites del servidor.
+"""
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from enum import Enum
+from typing import Dict, List, Optional, Sequence
+
+from features.channel_mapping.domain.catalog import SERVICE_PROFILES
+from features.witsml_transmission.domain import units
+
+FORBIDDEN_MNEMONIC_CHARS = set("'\"<>/\\&, ")
+
+
+class TimeSource(str, Enum):
+    CLOCK = "clock"                     # hora de recepción en el equipo
+    EPOCH_CODE = "epoch_code"           # código WITS0 con segundos desde 1970 (UTC)
+    DATE_TIME_CODES = "date_time_codes"  # códigos de fecha AAMMDD y hora HHMMSS (hora local)
+
+
+@dataclass
+class ChannelMapping:
+    code: str
+    mnemonic: str
+    unit: str = ""
+    factor: float = 1.0
+    offset: float = 0.0
+    enabled: bool = True
+    description: str = ""
+
+
+@dataclass
+class MappingProfile:
+    name: str
+    index_kind: str                 # "depth" | "time"
+    index_code: str                 # código WITS0 del índice (vacío si el tiempo viene del reloj)
+    index_mnemonic: str
+    index_unit: str
+    channels: List[ChannelMapping] = field(default_factory=list)
+    time_source: TimeSource = TimeSource.CLOCK
+    date_code: str = ""             # solo para DATE_TIME_CODES
+
+    @property
+    def is_time(self) -> bool:
+        return self.index_kind == "time"
+
+    def active(self) -> List[ChannelMapping]:
+        return [c for c in self.channels if c.enabled]
+
+    def mnemonics(self) -> List[str]:
+        return [self.index_mnemonic, *[c.mnemonic for c in self.active()]]
+
+    def units(self) -> List[str]:
+        return [self.index_unit, *[c.unit for c in self.active()]]
+
+    # ---- validación --------------------------------------------------------
+
+    def _uses_index_code(self) -> bool:
+        return not self.is_time or self.time_source != TimeSource.CLOCK
+
+    def errors(self) -> List[str]:
+        errors: List[str] = []
+        if not self.name.strip():
+            errors.append("El perfil necesita un nombre.")
+        if self._uses_index_code() and not _is_code(self.index_code):
+            errors.append(f"Índice: el código «{self.index_code}» debe tener 4 dígitos.")
+        if self.is_time and self.time_source == TimeSource.DATE_TIME_CODES and not _is_code(self.date_code):
+            errors.append(f"Índice: el código de fecha «{self.date_code}» debe tener 4 dígitos.")
+        if not self.is_time:
+            if units.quantity(self.index_unit) != "length" or not units.is_valid(self.index_unit):
+                errors.append(f"Índice: la unidad «{self.index_unit}» debe ser de longitud del diccionario WITSML.")
+        if not self.active():
+            errors.append("Activa al menos un canal además del índice.")
+        seen_mnemonics = {self.index_mnemonic.upper()}
+        seen_codes = {self.index_code} if self._uses_index_code() else set()
+        if self.is_time and self.time_source == TimeSource.DATE_TIME_CODES:
+            seen_codes.add(self.date_code)
+        for m in [self.index_mnemonic, *[c.mnemonic for c in self.active()]]:
+            if not m or set(m) & FORBIDDEN_MNEMONIC_CHARS:
+                errors.append(f"Mnemónico «{m}»: vacío o con caracteres no permitidos (' \" < > / \\ & , espacio).")
+        for c in self.active():
+            if not _is_code(c.code):
+                errors.append(f"Canal {c.mnemonic}: el código «{c.code}» debe tener 4 dígitos.")
+            elif c.code in seen_codes:
+                what = "es el del índice" if c.code == self.index_code else "está repetido"
+                errors.append(f"Canal {c.mnemonic}: el código {c.code} {what}.")
+            seen_codes.add(c.code)
+            if c.mnemonic.upper() in seen_mnemonics:
+                errors.append(f"Canal {c.code}: el mnemónico «{c.mnemonic}» está repetido.")
+            seen_mnemonics.add(c.mnemonic.upper())
+        return errors
+
+    def warnings(self) -> List[str]:
+        """Store API §8.2: el diccionario solo se recomienda para la unidad de curva."""
+        return [f"Canal {c.mnemonic}: la unidad «{c.unit}» no está en el diccionario WITSML; se enviará tal cual."
+                for c in self.active() if c.unit and not units.is_valid(c.unit)]
+
+
+def _is_code(code: str) -> bool:
+    return len(code) == 4 and code.isdigit()
+
+
+# ---- trama → fila -------------------------------------------------------------
+
+def _number(text: str) -> Optional[float]:
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fmt(value: float) -> str:
+    return format(value, ".12g")
+
+
+def iso_utc(value: datetime) -> str:
+    value = value.astimezone(timezone.utc)
+    return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
+
+
+def _local_offset_minutes() -> int:
+    offset = datetime.now().astimezone().utcoffset()
+    return int(offset.total_seconds() // 60) if offset else 0
+
+
+def _time_index(profile: MappingProfile, frame: Dict[str, str], now_utc: datetime,
+                utc_offset_minutes: Optional[int]) -> Optional[str]:
+    if profile.time_source == TimeSource.CLOCK:
+        return iso_utc(now_utc)
+    if profile.time_source == TimeSource.EPOCH_CODE:
+        seconds = _number(frame.get(profile.index_code, ""))
+        return iso_utc(datetime.fromtimestamp(seconds, tz=timezone.utc)) if seconds is not None else None
+    date, clock = frame.get(profile.date_code, ""), frame.get(profile.index_code, "")
+    try:
+        local = datetime.strptime(f"{date.split('.')[0].zfill(6)}{clock.split('.')[0].zfill(6)}", "%y%m%d%H%M%S")
+    except ValueError:
+        return None
+    offset = _local_offset_minutes() if utc_offset_minutes is None else utc_offset_minutes
+    return iso_utc((local - timedelta(minutes=offset)).replace(tzinfo=timezone.utc))
+
+
+def build_row(profile: MappingProfile, frame: Dict[str, str], now_utc: datetime,
+              utc_offset_minutes: Optional[int] = None) -> Optional[List[str]]:
+    """Fila del log para una trama; None si la trama no trae un índice válido."""
+    if profile.is_time:
+        index = _time_index(profile, frame, now_utc, utc_offset_minutes)
+    else:
+        depth = _number(frame.get(profile.index_code, ""))
+        index = _fmt(depth) if depth is not None else None
+    if index is None:
+        return None
+    row = [index]
+    for c in profile.active():
+        value = _number(frame.get(c.code, ""))
+        row.append(_fmt(value * c.factor + c.offset) if value is not None else "")
+    return row
+
+
+# ---- lotes --------------------------------------------------------------------
+
+class RowBatcher:
+    """
+    Acumula filas con índice estrictamente creciente. Una fila que no avanza se
+    descarta y se cuenta: el DataStore rechaza datos fuera de orden (-1056).
+    """
+
+    def __init__(self, time_index: bool, last_index: str = "") -> None:
+        self._time = time_index
+        self._rows: List[List[str]] = []
+        self._last = self._key(last_index) if last_index else None
+        self.rejected = 0
+
+    def _key(self, index: str):
+        if self._time:
+            return datetime.fromisoformat(index.replace("Z", "+00:00"))
+        return float(index)
+
+    @property
+    def pending(self) -> int:
+        return len(self._rows)
+
+    def add(self, row: Sequence[str]) -> bool:
+        key = self._key(row[0])
+        if self._last is not None and key <= self._last:
+            self.rejected += 1
+            return False
+        self._last = key
+        self._rows.append(list(row))
+        return True
+
+    def take(self, max_nodes: int, max_points: int, width: int) -> List[List[str]]:
+        limit = min(max_nodes or len(self._rows), max(1, (max_points or 10**12) // max(1, width)))
+        batch, self._rows = self._rows[:limit], self._rows[limit:]
+        return batch
+
+    def requeue(self, batch: List[List[str]]) -> None:
+        """Devuelve al frente un lote que no se pudo enviar."""
+        self._rows = [*batch, *self._rows]
+
+
+def profile_from_service(service: str, index_code: str) -> MappingProfile:
+    """Perfil a partir de una plantilla de servicio; el código índice define la curva índice."""
+    items = SERVICE_PROFILES[service]
+    index = next((i for i in items if i[0] == index_code), None)
+    if index is None:
+        raise ValueError(f"El servicio {service} no tiene el código {index_code}.")
+    # El tipo lo decide la unidad: la lista heredada de códigos de tiempo tiene errores (1719 es densidad).
+    is_time = units.quantity(index[2]) == "time" or index[1].upper().startswith("TIME")
+    channels = [ChannelMapping(c, m, u, description=d) for c, m, u, d in items if c != index_code]
+    return MappingProfile(
+        name=service, index_kind="time" if is_time else "depth", index_code=index_code,
+        index_mnemonic=index[1], index_unit="" if is_time else index[2], channels=channels,
+        time_source=TimeSource.EPOCH_CODE if is_time else TimeSource.CLOCK)

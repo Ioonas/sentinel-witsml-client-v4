@@ -1,0 +1,88 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
+from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile
+from features.witsml_transmission.domain.capabilities import DataObjectCap
+from features.witsml_transmission.domain.models import ObjectType, WmlsResponse, WmlsResult
+from tests.unit.fakes import FakeWmls
+
+NOW = datetime(2026, 12, 14, tzinfo=timezone.utc)
+PROFILE = MappingProfile("p", "depth", "0110", "DMEA", "m", [ChannelMapping("0113", "ROPA", "m/h")])
+TARGET = FeederTarget("W", "B", "L", log_name="Tiempo real", name_well="Pozo", name_wellbore="WB")
+
+
+@pytest.fixture
+def port():
+    p = FakeWmls()
+    p.objects[ObjectType.WELL]["W"] = ("", "")
+    p.objects[ObjectType.WELLBORE]["B"] = ("W", "")
+    return p
+
+
+def test_prepare_creates_missing_log_with_profile_curves(port):
+    created = []
+    original = port.add_to_store
+    port.add_to_store = lambda t, x, o="": (created.append(x), original(t, x, o))[1]
+    feeder = LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000))
+    assert feeder.prepare() == "created"
+    assert "L" in port.objects[ObjectType.LOG]
+    assert "<indexCurve>DMEA</indexCurve>" in created[0] and "<mnemonic>ROPA</mnemonic>" in created[0]
+
+
+def test_prepare_refuses_invalid_profile(port):
+    bad = MappingProfile("p", "depth", "0110", "DMEA", "s", [ChannelMapping("0113", "ROPA", "m/h")])
+    with pytest.raises(ValueError):
+        LogFeeder(port, bad, TARGET, DataObjectCap(100, 1000)).prepare()
+
+
+def test_frames_are_sent_in_batches_with_limits(port):
+    feeder = LogFeeder(port, PROFILE, TARGET, DataObjectCap(max_data_nodes=2, max_data_points=100))
+    feeder.prepare()
+    for d in ["100", "101", "101", "102"]:
+        feeder.on_frame({"0110": d, "0113": "5"}, NOW)
+    feeder.on_frame({"0113": "5"}, NOW)  # sin índice
+    assert feeder.flush() == 2 and feeder.flush() == 1 and feeder.flush() == 0
+    s = feeder.stats
+    assert (s.sent_rows, s.out_of_order, s.without_index, s.batches) == (3, 1, 1, 2)
+    assert [c[0] for c in port.calls].count("update") == 2
+
+
+def test_failed_send_keeps_rows_for_retry(port):
+    feeder = LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000))
+    feeder.prepare()
+    feeder.on_frame({"0110": "100", "0113": "1"}, NOW)
+    port.fail_next["update"] = WmlsResult(-1056, "fuera de orden")
+    assert feeder.flush() == 0
+    assert "WMLS_UpdateInStore(log)" in feeder.stats.last_error and "-1056" in feeder.stats.last_error
+    assert feeder.pending == 1
+    assert feeder.flush() == 1 and feeder.stats.last_error == ""
+
+
+def test_prepare_continues_after_existing_end_index(port):
+    port.objects[ObjectType.LOG]["L"] = ("W", "B")
+    header = WmlsResponse(WmlsResult(1), '<logs xmlns="http://www.witsml.org/schemas/1series" version="1.4.1.1">'
+                          '<log uid="L"><startIndex uom="m">1</startIndex><endIndex uom="m">150</endIndex>'
+                          '<logCurveInfo uid="DMEA"><mnemonic>DMEA</mnemonic><unit>m</unit></logCurveInfo>'
+                          '<logCurveInfo uid="ROPA"><mnemonic>ROPA</mnemonic><unit>m/h</unit></logCurveInfo>'
+                          '</log></logs>')
+    original = port.get_from_store
+    port.get_from_store = lambda t, q, o="": header if "header-only" in o else original(t, q, o)
+    feeder = LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000))
+    assert feeder.prepare() == "existing"
+    feeder.on_frame({"0110": "149", "0113": "1"}, NOW)
+    feeder.on_frame({"0110": "151", "0113": "1"}, NOW)
+    assert feeder.pending == 1 and feeder.stats.out_of_order == 1
+
+
+def test_existing_log_must_have_profile_curves(port):
+    port.objects[ObjectType.LOG]["L"] = ("W", "B")
+    header = WmlsResponse(WmlsResult(1), '<logs xmlns="http://www.witsml.org/schemas/1series" version="1.4.1.1">'
+                          '<log uid="L"><logCurveInfo uid="DMEA"><mnemonic>DMEA</mnemonic></logCurveInfo>'
+                          '</log></logs>')
+    original = port.get_from_store
+    port.get_from_store = lambda t, q, o="": header if "header-only" in o else original(t, q, o)
+    with pytest.raises(ValueError) as exc:
+        LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000)).prepare()
+    assert "ROPA" in str(exc.value)
