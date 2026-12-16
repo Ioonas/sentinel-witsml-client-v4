@@ -158,8 +158,7 @@ class MappingWizard(QDialog):
         if hasattr(self.c, "frame"):  # una fuente que empieza a recibir con el asistente abierto aparece sola
             self.c.frame.connect(self._on_frame)  # método del diálogo: se desconecta solo al cerrarlo
         self.src_catalog = QRadioButton("Catálogo WITS0 completo (eliges tú los canales)")
-        self.src_live.setEnabled(bool(names))
-        self.src_live.setToolTip(self.live_combo.toolTip())
+        self._refresh_live()  # ya existe src_live: aplica habilitado y explicación
         self._source = QButtonGroup(self)
         for b in (self.src_template, self.src_live, self.src_catalog):
             self._source.addButton(b)
@@ -519,19 +518,17 @@ class MappingWizard(QDialog):
         """Fuentes con tramas recibidas; se mantiene la elegida."""
         names = self.c.frame_sources()
         current = self.live_combo.currentText()
-        if names == [self.live_combo.itemText(i) for i in range(self.live_combo.count())]:
-            return
-        self.live_combo.blockSignals(True)
-        self.live_combo.clear()
-        self.live_combo.addItems(names)
-        if current in names:
-            self.live_combo.setCurrentText(current)
-        self.live_combo.blockSignals(False)
+        if names != [self.live_combo.itemText(i) for i in range(self.live_combo.count())]:
+            self.live_combo.blockSignals(True)
+            self.live_combo.clear()
+            self.live_combo.addItems(names)
+            if current in names:
+                self.live_combo.setCurrentText(current)
+            self.live_combo.blockSignals(False)
         tip = "" if names else "Ninguna fuente ha recibido tramas todavía. Inicia una en «Fuentes WITS0»."
         self.live_combo.setEnabled(bool(names))
         self.live_combo.setToolTip(tip)
         if hasattr(self, "src_live"):
             self.src_live.setEnabled(bool(names))
-        self.src_live.setToolTip(self.live_combo.toolTip())
             self.src_live.setToolTip(tip)
 
