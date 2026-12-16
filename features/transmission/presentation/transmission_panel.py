@@ -295,6 +295,7 @@ class TransmissionPanel(QWidget):
         dh = self.dest_table.horizontalHeader()
         dh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         dh.setSectionResizeMode(len(DEST_COLUMNS) - 1, QHeaderView.ResizeMode.Stretch)  # ubicación: el resto
+        dh.setMinimumSectionSize(60)
         self.dest_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         dv.addWidget(self.dest_table, 1)
         self.tabs.addTab(de, "Destinos")
@@ -582,7 +583,8 @@ class TransmissionPanel(QWidget):
                 text, color = "Incompleto: " + missing[0].rstrip("."), "warning_text"
             channels = effective_channels(cfg, d, profile) if profile else []
             where = " › ".join([d.well, d.wellbore, d.log_name or d.log])
-            queued = _queue_text(s) if s else self._stored(cfg, d)
+            full = _queue_text(s) if s else self._stored(cfg, d)
+            queued = full.split(" · desde")[0]  # compacto en la tabla; la hora va en el tooltip
             key = "" if d.use_panel_connection else d.server
             health = self.c.health_of(key) if hasattr(self.c, "health_of") else None
             server = "● " + (d.server or d.server_label() if not d.use_panel_connection else "Panel Servidor WMLS")
@@ -591,6 +593,7 @@ class TransmissionPanel(QWidget):
             tips = {6: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
                     1: s.get("message") or (" ".join(missing) if missing else text),
                     2: f"Último índice enviado: {s.get('last_index') or '—'}",
+                    3: full + (f" · {s['quarantined']} filas en cuarentena" if s.get("quarantined") else ""),
                     5: (f"{health.label()}" + (f" · {health.message}" if health.message else "")
                         + (f" · comprobado a las {health.checked_at}" if health.checked_at else ""))
                     if health else ""}
