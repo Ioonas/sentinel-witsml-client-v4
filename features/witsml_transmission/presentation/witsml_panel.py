@@ -316,7 +316,8 @@ class WitsmlPanel(QWidget):
         self.contents.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         ch = self.contents.horizontalHeader()
         ch.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        ch.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        ch.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)  # el nombre manda; se ajusta al cargar
+        ch.setStretchLastSection(True)
         self.contents.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self._contents_stack.addWidget(self.contents_empty)
         self._contents_stack.addWidget(self.contents)
@@ -344,7 +345,7 @@ class WitsmlPanel(QWidget):
         self._detail_stack.addWidget(self.tabs)
         split.addWidget(right)
         self._detail_pane = right
-        split.setSizes([260, 520, 420])
+        split.setSizes([230, 650, 400])
         root.addWidget(split, 1)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
@@ -503,7 +504,7 @@ class WitsmlPanel(QWidget):
                                     "Crea el primero con Nuevo ▸ Pozo.")
         self._tree_stack.setCurrentWidget(self.tree if connected and has_wells else self.tree_empty)
         if self._selected is None:
-            self.detail_empty.setText("Selecciona un objeto del árbol para ver su resumen y su XML."
+            self.detail_empty.setText("Selecciona un objeto en el árbol o en la carpeta para ver su resumen y su XML."
                                       if connected else "Sin datos: conéctate al servidor.")
             self._detail_stack.setCurrentWidget(self.detail_empty)
         else:
@@ -816,6 +817,7 @@ class WitsmlPanel(QWidget):
         while self.crumbs_box.count():
             w = self.crumbs_box.takeAt(0).widget()
             if w is not None:
+                w.hide()  # sin esto queda pintado hasta que Qt procese el borrado diferido
                 w.deleteLater()
         connected = self.c.is_connected
         folder = getattr(self, "_folder", ("root",))
@@ -864,6 +866,8 @@ class WitsmlPanel(QWidget):
                     item.setToolTip(f"{r.range_text} · creciendo (objectGrowing)")
                 t.setItem(i, c, item)
         t.blockSignals(False)
+        t.resizeColumnToContents(0)
+        t.setColumnWidth(0, max(140, min(t.columnWidth(0), 300)))  # nombres largos: recorte al centro + tooltip
         if rows:
             self._contents_stack.setCurrentWidget(self.contents)
         else:
@@ -927,6 +931,7 @@ class WitsmlPanel(QWidget):
         self._context = self._wellbore_context(data)
         self._detail_xml = ""
         self._update_actions()
+        self._update_empty_states()  # el detalle sale del estado vacío también al elegir en la carpeta
         if self._selected:
             self.c.load_details(self._selected)
         else:
