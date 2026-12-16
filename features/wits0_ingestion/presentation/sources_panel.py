@@ -497,8 +497,8 @@ class SourcesPanel(QWidget):
         title = QLabel("Fuentes WITS0")
         title.setObjectName("Title")
         root.addWidget(title)
-        hint = QLabel("Recibe datos WITS nivel 0 por TCP, UDP o puerto serie. Con un perfil de mapeo y la conexión "
-                      "del panel Servidor WMLS, los envía a un log del servidor.")
+        hint = QLabel("Conexión con el equipo de campo: recibe WITS nivel 0 por TCP, UDP o puerto serie y muestra "
+                      "las tramas en vivo. Qué se envía y a qué servidores se configura en Transmisión.")
         hint.setObjectName("Muted")
         hint.setWordWrap(True)
         root.addWidget(hint)
@@ -604,8 +604,8 @@ class SourcesPanel(QWidget):
         cv.addWidget(self.console, 1)
         tabs.addTab(console_box, "Consola")
         rv.addWidget(tabs, 1)
-        self.empty_state = QLabel("Aún no hay fuentes.\nUsa «Nueva fuente» para recibir datos WITS0 por TCP, "
-                                  "UDP o puerto serie y, con un perfil de mapeo, enviarlos a un log del servidor.")
+        self.empty_state = QLabel("Aún no hay fuentes.\nUsa «Nueva fuente» para conectarte al equipo por TCP, UDP o "
+                                  "puerto serie. Después, en Transmisión, elige el perfil y los servidores de destino.")
         self.empty_state.setObjectName("EmptyState")
         self.empty_state.setWordWrap(True)
         self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)

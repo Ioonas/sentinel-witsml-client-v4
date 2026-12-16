@@ -89,7 +89,9 @@ class FixPreviewDialog(QDialog):
         self.setWindowTitle("Revisar la corrección")
         self.resize(860, 600)
         root = QVBoxLayout(self)
-        summary = QLabel(f"<b>{result.summary}</b><br>Se enviará como {result.operation} a {target}"
+        op = {"AddToStore": "alta", "UpdateInStore": "actualización", "DeleteFromStore": "borrado"}.get(
+            result.operation, result.operation)
+        summary = QLabel(f"<b>{result.summary}</b><br>Se enviará como {op} a {target}"
                          + (f", en {len(result.batches)} lotes" if len(result.batches) > 1 else "") + ".")
         summary.setWordWrap(True)
         root.addWidget(summary)

@@ -86,6 +86,12 @@ def build_window() -> MainWindow:
 
     transmission.open_profile.connect(open_profile)
 
+    def create_profile() -> None:  # «Crear perfil…» de los primeros pasos de Transmisión
+        window.nav.setCurrentRow([t for t, _ in sections].index("Mapeo de canales"))
+        mapping._open_wizard()
+
+    transmission.open_mapping.connect(create_profile)
+
     def open_transmission(name: str) -> None:  # «Abrir en Transmisión» desde Fuentes WITS0
         window.nav.setCurrentRow([t for t, _ in sections].index("Transmisión"))
         transmission.select(name)

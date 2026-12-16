@@ -148,3 +148,20 @@ def test_unchecking_everything_is_not_saved_as_all(world):
     p.set_checked(first, False)
     assert c.source("Equipo").channels == [first]
     assert "al menos un canal" in p.channel_warning.text()
+
+
+def test_first_run_guides_the_steps_in_order(world):
+    c = world["ctrl"]
+    for s in list(c.sources):
+        c.delete_source(s.name)
+    p = TransmissionPanel(c)
+    p._show()
+    marks = {k: m.text() for k, (m, _) in p.empty.rows.items()}
+    # El catálogo del fixture ya tiene un servidor y un perfil: falta la fuente.
+    assert marks == {"servidor": "✓", "perfil": "✓", "fuente": "○", "destinos": "○"}
+    assert p.empty.rows["fuente"][1].objectName() == "Primary"
+    assert not p.duplicate_btn.isVisibleTo(p)
+    asked = []
+    p.open_mapping.connect(lambda: asked.append(True))
+    p.empty.rows["perfil"][1].click()
+    assert asked == [True]

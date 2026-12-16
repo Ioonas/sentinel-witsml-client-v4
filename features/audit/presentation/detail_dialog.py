@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 
 from features.audit.domain.entry import AuditEntry, trim_data_rows
 from features.audit.presentation.labels import OPERATIONS, SOURCE_EVENTS, result, size, when
@@ -48,6 +48,7 @@ class _XmlView(QWidget):
         bar.addWidget(self.find, 1)
         lay.addLayout(bar)
         self.text = QPlainTextEdit(text)
+        self.text.setMinimumHeight(160)  # el XML siempre se ve, aunque la ficha crezca
         self.text.setReadOnly(True)
         self.text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         lay.addWidget(self.text, 1)
@@ -122,6 +123,7 @@ class AuditDetailDialog(QDialog):
             self._build_tabs(root)
         if entry.operation not in SOURCE_EVENTS and not entry.ok:
             self._build_diagnosis(root)
+        QTimer.singleShot(0, self._fit)  # textos ajustados (letra grande): el alto sigue al contenido
 
         if self.tabs is None:
             root.addStretch(1)  # sin XML: el espacio sobrante va abajo, no entre el título y la ficha
@@ -181,6 +183,13 @@ class AuditDetailDialog(QDialog):
         bar.addWidget(copy)
         bar.addWidget(save)
         root.addLayout(bar)
+
+    def _fit(self) -> None:
+        lay = self.layout()
+        need = lay.heightForWidth(self.width()) if lay.hasHeightForWidth() else lay.sizeHint().height()
+        screen = self.screen().availableGeometry().height() if self.screen() else 1000
+        if need > self.height():
+            self.resize(self.width(), min(need + 12, screen - 40))
 
     # ---- cómo corregirlo -------------------------------------------------------------
 

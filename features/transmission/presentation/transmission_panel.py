@@ -73,8 +73,80 @@ class StepCard(QFrame):
             lay.addWidget(self.button, 0, Qt.AlignmentFlag.AlignLeft)
 
 
+class FirstSteps(QFrame):
+    """Guía del primer arranque: servidor → perfil → fuente → destinos, con lo ya hecho marcado."""
+
+    def __init__(self, panel: "TransmissionPanel") -> None:
+        super().__init__()
+        self.panel = panel
+        self.setObjectName("Surface")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 20, 24, 20)
+        title = QLabel("Para empezar a transmitir")
+        title.setObjectName("Subtitle")
+        lay.addWidget(title)
+        hint = QLabel("Cuatro pasos; puedes hacerlos en cualquier orden. Lo hecho se marca solo.")
+        hint.setObjectName("Muted")
+        lay.addWidget(hint)
+        self.rows = {}
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(12)
+        steps = [
+            ("servidor", "Servidor de destino", "Agrega un servidor con su cuenta, o conecta el panel Servidor WMLS.",
+             "Agregar servidor…"),
+            ("perfil", "Perfil de mapeo", "Convierte los códigos WITS0 en curvas del log.", "Crear perfil…"),
+            ("fuente", "Fuente WITS0", "La conexión con el equipo de campo (TCP, UDP o puerto serie).", "Nueva fuente…"),
+            ("destinos", "Destinos", "Con la fuente creada, elige aquí su perfil, los canales y a qué servidores "
+             "enviar.", ""),
+        ]
+        for r, (key, name, text, button) in enumerate(steps):
+            mark = QLabel()
+            mark.setObjectName("Mono")
+            label = QLabel(f"<b>{name}</b><br>{text}")
+            label.setWordWrap(True)
+            grid.addWidget(mark, r, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(label, r, 1)
+            btn = QPushButton(button) if button else None
+            if btn:
+                grid.addWidget(btn, r, 2, Qt.AlignmentFlag.AlignTop)
+            self.rows[key] = (mark, btn)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+        lay.addStretch(1)
+        self.rows["servidor"][1].clicked.connect(self._add_server)
+        self.rows["perfil"][1].clicked.connect(panel.open_mapping.emit)
+        self.rows["fuente"][1].clicked.connect(panel._new_source)
+
+    def refresh(self) -> None:
+        c = self.panel.c
+        done = {"servidor": bool(c.servers) or c.wmls.is_connected, "perfil": bool(c.profiles),
+                "fuente": bool(c.sources), "destinos": any(s.destinations for s in c.sources)}
+        first = next((k for k in ("servidor", "perfil", "fuente", "destinos") if not done[k]), None)
+        for key, (mark, btn) in self.rows.items():
+            mark.setText("✓" if done[key] else "○")
+            mark.setObjectName("Success" if done[key] else "Muted")
+            mark.style().unpolish(mark)
+            mark.style().polish(mark)
+            if btn:
+                btn.setObjectName("Primary" if key == first else "")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+
+    def _add_server(self) -> None:
+        from features.settings.presentation.servers_group import ServerDialog
+        dlg = ServerDialog(self)
+        if dlg.exec():
+            try:
+                self.panel.c.put_server(dlg.server())
+            except ValueError as exc:
+                QMessageBox.warning(self, "Servidor", str(exc))
+        self.refresh()
+
+
 class TransmissionPanel(QWidget):
     open_profile = Signal(str)
+    open_mapping = Signal()  # «Crear perfil…» de los primeros pasos
 
     def __init__(self, controller, fixer=None) -> None:
         super().__init__()
@@ -228,9 +300,7 @@ class TransmissionPanel(QWidget):
         self.tabs.addTab(de, "Destinos")
         rv.addWidget(self.rejection_bar)  # sobre las pestañas: un rechazo se ve desde cualquier pestaña
         rv.addWidget(self.tabs, 1)
-        self.empty = QLabel("Crea una fuente WITS0 para empezar a transmitir.")
-        self.empty.setObjectName("EmptyState")
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty = FirstSteps(self)  # primer arranque: los pasos en orden, con su botón
         rv.addWidget(self.empty, 1)
         split.addWidget(right)
         split.setStretchFactor(1, 1)
@@ -271,6 +341,10 @@ class TransmissionPanel(QWidget):
         self.c.sources_changed.connect(self._reload)
         self.c.profiles_changed.connect(self._show)   # perfiles nuevos, renombrados o importados
         self.c.servers_changed.connect(self._show)    # nombres del catálogo en la tabla
+        wmls = getattr(self.c, "wmls", None)
+        if wmls is not None and hasattr(wmls, "connected"):  # el panel conectado cuenta como servidor de destino
+            wmls.connected.connect(lambda *_: self._show())
+            wmls.disconnected.connect(self._show)
         self.c.running_changed.connect(lambda *_: self._reload())
         self.c.frame.connect(self._on_frame)
         self.c.send_state.connect(self._on_send_state)
@@ -315,7 +389,9 @@ class TransmissionPanel(QWidget):
 
     def _show(self) -> None:
         cfg = self._source()
-        for w in (self.tabs, self.name_label, self.badge, self.start_btn, self.stop_btn):
+        if cfg is None:
+            self.empty.refresh()
+        for w in (self.tabs, self.name_label, self.badge, self.start_btn, self.stop_btn, self.duplicate_btn):
             w.setVisible(cfg is not None)
         for card in self.cards.values():
             card.setVisible(cfg is not None)

@@ -195,9 +195,10 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
                               f"de las {len(mnemonics)} curvas (índices {', '.join(rows[i][0] for i in bad[:5])}).")
             d.fixes.append(Fix("drop_bad_rows", "Quitar esas filas", "Envía solo las filas completas."))
     bad_units = _bad_units(root)
-    if bad_units and ctx.code in (-443, -453, -452, -409, -412):
+    if bad_units:  # aunque el código sea otro: así no hay un segundo rechazo después de corregir
+        extra = "" if ctx.code in (-443, -453, -452, -409, -412) else "Además: "
         for u, s in bad_units.items():
-            d.findings.append(f"La unidad «{u}» no está en el diccionario WITSML"
+            d.findings.append(f"{extra}la unidad «{u}» no está en el diccionario WITSML"
                               + (f"; la más parecida es «{s}»." if s else "; no hay una parecida."))
         if any(bad_units.values()):
             d.fixes.append(Fix("replace_units", "Usar las unidades sugeridas",
@@ -246,6 +247,10 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
     if ctx.code in (-440, -441, -411) and ctx.options_in:
         d.findings.append(f"OptionsIn enviado: «{ctx.options_in}».")
         d.fixes.append(Fix("drop_options", "Reenviar sin OptionsIn", "Quita las opciones que el servidor no acepta."))
+    chainable = [f for f in d.fixes if f.id in _CHAINABLE]
+    if len(chainable) > 1:
+        d.fixes.insert(0, Fix("all", "Corregir todo", "Aplica, en orden: " + ", ".join(
+            f.label.lower() for f in chainable) + "."))
     if ctx.code == -432:
         d.findings.append("Borra primero los objetos que dependen de este (por ejemplo, los logs del wellbore) desde "
                           "el panel Servidor WMLS; el servidor no borra en cascada.")
@@ -267,8 +272,19 @@ def _bad_intervals(root):
     return out
 
 
+_CHAINABLE = ("sort_rows", "drop_bad_rows", "replace_units", "rebuild_unitlist", "swap_top_bottom")
+
+
 def apply_fix(fix_id: str, ctx: ErrorContext, *, max_nodes: int = 10000, max_points: int = 920000) -> FixResult:
     """XML corregido para que el operador lo revise; no envía nada."""
+    if fix_id == "all":
+        steps = [f.id for f in diagnose(ctx).fixes if f.id in _CHAINABLE]
+        current, summaries = ctx, []
+        for step in steps:
+            r = apply_fix(step, current, max_nodes=max_nodes, max_points=max_points)
+            summaries.append(r.summary)
+            current = replace(current, xml_in=r.xml_in)
+        return FixResult(current.xml_in, ctx.options_in, ctx.operation, " · ".join(summaries), [current.xml_in])
     root = _parse(ctx.xml_in)
     result = FixResult(ctx.xml_in, ctx.options_in, ctx.operation, "")
     if fix_id == "send_as_update":

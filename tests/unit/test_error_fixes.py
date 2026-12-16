@@ -112,3 +112,13 @@ def test_rows_diagnosis_for_the_queue():
     assert "sort_rows" in ids(d)
     d = diagnose_rows(-1051, "", ["DMEA", "ROPA"], [["5", "1", "x"]])
     assert "drop_bad_rows" in ids(d)
+
+
+def test_other_problems_are_reported_and_fixed_together():
+    xml = log([("100", "1"), ("99", "2")], units=("m", "ft/hr"))
+    d = diagnose(ErrorContext("UpdateInStore", "log", -1056, "", xml))
+    assert any(f.startswith("Además") and "ft/hr" in f for f in d.findings)
+    assert ids(d)[0] == "all"
+    r = apply_fix("all", d.context)
+    assert "<unitList>m,ft/h</unitList>" in r.xml_in and r.xml_in.index("<data>99,2") < r.xml_in.index("<data>100,1")
+    assert "reordenada" in r.summary and "ft/hr → ft/h" in r.summary

@@ -25,7 +25,7 @@ from features.audit.adapters.audit_log import AuditLog
 from features.audit.adapters.audit_xml_store import AuditXmlStore
 from features.audit.domain.entry import AuditEntry
 from features.audit.presentation.detail_dialog import AuditDetailDialog
-from features.audit.presentation.labels import OPERATIONS, WARNINGS, result, when
+from features.audit.presentation.labels import OPERATIONS, SOURCE_EVENTS, WARNINGS, result, when
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import DARK
 
@@ -134,8 +134,7 @@ class AuditPanel(QWidget):
         self.export_btn.clicked.connect(self._export)
         self.detail_btn.clicked.connect(self._open_selected)
         self.table.cellDoubleClicked.connect(lambda r, _c: self.open_detail(r).open())
-        self.table.itemSelectionChanged.connect(
-            lambda: self.detail_btn.setEnabled(bool(self.table.selectionModel().selectedRows())))
+        self.table.itemSelectionChanged.connect(self._selection_changed)
         if not self.gate.allows(Module.REPORTING):
             self.export_btn.setEnabled(False)
             self.export_btn.setToolTip(requirement_hint(Module.REPORTING))
@@ -186,6 +185,14 @@ class AuditPanel(QWidget):
         self.count.setText(f"{shown} de {total} operaciones" if total else "")
         self.empty_hint.setVisible(total == 0)
         self.table.setVisible(total > 0)
+
+    def _selection_changed(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        self.detail_btn.setEnabled(bool(rows))
+        entry = self.entry_at(rows[0].row()) if rows else None
+        fixable = entry is not None and not entry.ok and entry.operation not in SOURCE_EVENTS
+        # Un error del servidor se puede corregir desde su detalle: el botón lo anticipa.
+        self.detail_btn.setText("Ver detalle y corregir…" if fixable else "Ver detalle")
 
     def column(self, name: str) -> int:
         return COLUMNS.index(name)
