@@ -433,6 +433,24 @@ class Wits0Controller(QObject):
                 self.health.emit(dict(self._health))
         self._background(work, done)
 
+    def create_log(self, server: str, well: str, wellbore: str, uid: str, name: str, profile_name: str,
+                   done: Callable[[object], None], name_well: str = "", name_wellbore: str = "") -> None:
+        """Crea el log al momento con todas las curvas del perfil (así cambiar los canales después no exige
+        curvas nuevas en el log)."""
+        profile = self.profile(profile_name)
+
+        def work():
+            if profile is None:
+                raise ValueError("Elige un perfil de mapeo antes de crear el log.")
+            curves = [o.Curve(profile.index_mnemonic, profile.index_unit, "date time" if profile.is_time else "double"),
+                      *[o.Curve(c.mnemonic, c.unit) for c in profile.active()]]
+            xml = o.log_xml(well, wellbore, uid, name or uid, (profile.index_mnemonic, profile.index_unit), curves, [],
+                            index_type=o.TIME_INDEX if profile.is_time else o.DEPTH_INDEX,
+                            name_well=name_well, name_wellbore=name_wellbore)
+            StoreClient(self._browse_port(server)).add(ObjectType.LOG, xml)
+            return True
+        self._background(work, self._announce(server, ("group", "log", well, wellbore), done))
+
     def _server_url(self, server: str) -> str:
         entry = self.server(server) if server else None
         return entry.url if entry else self.wmls.url

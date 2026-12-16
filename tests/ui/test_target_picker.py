@@ -78,3 +78,36 @@ def test_current_location_is_preselected(world):
     p = TargetPicker(None, w["ctrl"], "rt", current=("W", "B", "L1"))
     settle(w, lambda: p.logs.currentItem() is not None and p.logs.count() == 2)
     assert p.selection()[:3] == ("W", "B", "L1")
+
+
+def test_new_log_is_created_on_the_server_when_accepted(world):
+    w = world
+    p = TargetPicker(None, w["ctrl"], "rt", profile_name="Depth_RN")
+    settle(w, lambda: p.wells.count() == 2)
+    p.wells.setCurrentRow(1)
+    settle(w, lambda: p.wellbores.count() == 1)
+    p.wellbores.setCurrentRow(0)
+    settle(w, lambda: p.logs.count() >= 1)
+    p.logs.setCurrentRow(0)
+    p.new_log_name.setText("Tiempo real")
+    assert p.ok_btn.text() == "Crear log y usarlo"
+    p.accept()
+    settle(w, lambda: p.result() == 1)
+    w["app"].processEvents()
+    assert p.selection()[2:4] == ("Tiempo-real", "Tiempo real")  # justo al cerrar, sin esperar recargas
+    assert w["port"].objects[ObjectType.LOG]["Tiempo-real"] == ("W", "B")
+    assert p.selection()[2:4] == ("Tiempo-real", "Tiempo real")
+
+
+def test_create_log_uses_every_curve_of_the_profile(world):
+    w = world
+    sent_xml, original = [], w["port"].add_to_store
+    w["port"].add_to_store = lambda t, x, o="": (sent_xml.append(x), original(t, x, o))[1]
+    got = []
+    w["ctrl"].create_log("rt", "W", "B", "LX", "Log X", "Depth_RN", got.append)
+    settle(w, lambda: got)
+    assert got == [True]
+    profile = w["ctrl"].profile("Depth_RN")
+    sent = sent_xml[-1]
+    assert all(f"<mnemonic>{c.mnemonic}</mnemonic>" in sent for c in profile.active())
+    assert f"<mnemonic>{profile.index_mnemonic}</mnemonic>" in sent

@@ -202,7 +202,8 @@ class DestinationEditor(QDialog):
     def _pick(self) -> None:
         from features.transmission.presentation.target_picker import TargetPicker
         picker = TargetPicker(self, self.c, self.server_combo.currentData() or "",
-                              (self.well.text(), self.wellbore.text(), self.log.text()))
+                              (self.well.text(), self.wellbore.text(), self.log.text()),
+                              profile_name=self.source.profile_name)
         if picker.exec():
             self.set_location(*picker.selection())
 

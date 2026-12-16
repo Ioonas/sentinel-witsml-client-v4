@@ -36,9 +36,10 @@ def _item(uid: str, name: str) -> QListWidgetItem:
 
 class TargetPicker(QDialog):
     def __init__(self, parent: Optional[QWidget], controller, server: str,
-                 current: Tuple[str, str, str] = ("", "", "")) -> None:
+                 current: Tuple[str, str, str] = ("", "", ""), profile_name: str = "") -> None:
         super().__init__(parent)
-        self.c, self.server = controller, server
+        self.c, self.server, self.profile_name = controller, server, profile_name
+        self._creating = False
         self._want = list(current)  # se preselecciona lo que el destino ya tenía
         self.setWindowTitle("Elegir pozo, wellbore y log")
         self.resize(880, 460)
@@ -194,6 +195,8 @@ class TargetPicker(QDialog):
 
     def selection(self) -> Tuple[str, str, str, str, str, str]:
         """(pozo, wellbore, uid del log, nombre del log, nombre del pozo, nombre del wellbore)."""
+        if getattr(self, "_final", None):
+            return self._final
         log_uid, log_name = self._uid(self.logs), self._name(self.logs)
         if self.logs.currentItem() is not None and not log_uid:
             log_name = self.new_log_name.text().strip()
@@ -201,7 +204,35 @@ class TargetPicker(QDialog):
         return (self._uid(self.wells), self._uid(self.wellbores), log_uid, log_name,
                 self._name(self.wells), self._name(self.wellbores))
 
+    def _is_new_log(self) -> bool:
+        return self.logs.currentItem() is not None and not self._uid(self.logs)
+
     def _update(self) -> None:
         well, wellbore, log, *_ = self.selection()
         self.new_wellbore_btn.setEnabled(bool(well))
-        self.ok_btn.setEnabled(bool(well and wellbore and log) and not self.error_label.text())
+        new = self._is_new_log() and bool(self.profile_name)
+        self.ok_btn.setText("Crear log y usarlo" if new else "Usar esta ubicación")
+        self.ok_btn.setEnabled(bool(well and wellbore and log) and not self.error_label.text() and not self._creating)
+
+    def accept(self) -> None:
+        """Con «Log nuevo» y un perfil, el log se crea en el servidor antes de cerrar (con todas sus curvas)."""
+        if not (self._is_new_log() and self.profile_name):
+            super().accept()
+            return
+        well, wellbore, log, log_name, name_well, name_wellbore = self.selection()
+        self._creating = True
+        self.status.setText(f"Creando el log {log}…")
+        self._update()
+
+        def done(result) -> None:
+            self._creating = False
+            if result is True:
+                # La selección queda fija: quien abrió el selector la lee justo después de cerrarlo.
+                self._final = (well, wellbore, log, log_name, name_well, name_wellbore)
+                self.status.setText(f"Log {log} creado.")
+                QDialog.accept(self)
+            else:
+                self.error_label.setText(str(result))
+                self._update()
+        self.c.create_log(self.server, well, wellbore, log, log_name, self.profile_name, done, name_well,
+                          name_wellbore)
