@@ -8,6 +8,7 @@ from datetime import datetime
 from dataclasses import asdict, replace
 from typing import Callable, Dict, List, Optional
 
+import logging
 import shutil
 from pathlib import Path
 
@@ -24,6 +25,15 @@ from features.transmission_queue.application.spool_buffer import SpoolBuffer
 from features.transmission_queue.domain.volume import NORMAL, QueueLimits, VolumeReport, assess, describe
 from features.wits0_ingestion.application.fanout import DestinationSender
 from features.wits0_ingestion.application.pipeline import Pipeline
+from features.transmission.domain.health import (
+    AUTH,
+    NO_PASSWORD,
+    OFFLINE,
+    ONLINE,
+    UNKNOWN,
+    ServerHealth,
+    classify,
+)
 from features.wits0_ingestion.domain.destinations import Destination, ServerConfig, effective_channels
 from shared.timefmt import local_offset
 from features.audit.domain.entry import AuditEntry
@@ -38,6 +48,7 @@ from features.witsml_transmission.domain.readers import object_ids
 from shared.licensing import AllowAllGate, LicenseDenied, LicenseGate, Module
 
 VOLUME_EVERY_S = 10  # cada cuánto se mide la cola contra el disco
+HEALTH_EVERY_S = 30  # cada cuánto se comprueba que los servidores de destino responden (GetVersion)
 _QUEUE_OPS = {"normal": "QueueNormal", "aviso": "QueueWarning", "alto": "QueueHigh", "critico": "QueueCritical"}
 from shared.secret_store import MemorySecretStore, SecretStore
 
@@ -106,6 +117,7 @@ class Wits0Controller(QObject):
     _done = Signal(object, object)        # interno: (callback, resultado) de vuelta al hilo de la interfaz
     metrics = Signal(str, object)         # fuente, métricas en vivo (StreamMetrics.snapshot)
     volume = Signal(object)               # VolumeReport de la cola en disco (cada 10 s)
+    health = Signal(object)               # {servidor: ServerHealth}; "" es la conexión del panel
     remote_changed = Signal(str, object)  # URL, clave del nodo del árbol que cambió (pozo, wellbore o log creado)
 
     def __init__(self, store: ConfigStore, wmls: WitsmlController, *,
@@ -140,6 +152,13 @@ class Wits0Controller(QObject):
         self._last_frames: Dict[str, Dict[str, str]] = {}
         self.gate: LicenseGate = AllowAllGate()  # la reemplaza el SLA en la fase de licencias
         self.frame.connect(self._remember_frame)
+        self._health: Dict[str, ServerHealth] = {}
+        self._auth_blocked: Dict[str, str] = {}  # servidor → clave de la contraseña rechazada (no se insiste)
+        self._health_busy = False
+        self._health_timer = QTimer(self)
+        self._health_timer.setInterval(HEALTH_EVERY_S * 1000)
+        self._health_timer.timeout.connect(self.check_servers)
+        self._health_timer.start()
         if spool is not None:  # el volumen se vigila aunque no haya fuentes recibiendo
             self._volume_timer = QTimer(self)
             self._volume_timer.setInterval(VOLUME_EVERY_S * 1000)
@@ -333,6 +352,87 @@ class Wits0Controller(QObject):
             return [(i.uid, i.name) for i in ids]
         self._background(work, done)
 
+    # ---- servidores en línea --------------------------------------------------------
+
+    def servers_in_use(self) -> List[str]:
+        """Servidores que usa algún destino: nombres del catálogo y "" para la conexión del panel."""
+        names = []
+        for src in self.config.sources:
+            for d in src.destinations:
+                key = "" if d.use_panel_connection else d.server
+                if key not in names:
+                    names.append(key)
+        return names
+
+    def health_of(self, server: str) -> ServerHealth:
+        return self._health.get(server, ServerHealth(UNKNOWN))
+
+    def check_servers(self, force: bool = False) -> None:
+        """GetVersion a cada servidor en uso, en segundo plano. Tras un 401/403 no se insiste hasta que la
+        contraseña cambie: 5 fallos seguidos bloquean la cuenta 15 minutos (spec §8.1)."""
+        if self._health_busy and not force:
+            return
+        names = self.servers_in_use()
+        if not names:
+            return
+        self._health_busy = True
+        panel_port = self.wmls._port
+        plan = []
+        for name in names:
+            if not name:
+                plan.append((name, None, None))
+                continue
+            entry = self.server(name)
+            password = self.password_for(entry) if entry else None
+            plan.append((name, entry, password))
+
+        def work():
+            stamp = datetime.now().strftime("%H:%M:%S")
+            out = {}
+            for name, entry, password in plan:
+                if not name:
+                    port = panel_port
+                    if port is None:
+                        out[name] = ServerHealth(OFFLINE, None, "El panel Servidor WMLS no está conectado.", stamp)
+                        continue
+                elif entry is None:
+                    out[name] = ServerHealth(OFFLINE, None, "El servidor ya no está en el catálogo.", stamp)
+                    continue
+                elif not password:
+                    out[name] = ServerHealth(NO_PASSWORD, None, "Escribe la contraseña con «Contraseña…».", stamp)
+                    continue
+                elif self._auth_blocked.get(name) == f"{entry.secret_key}|{hash(password)}":
+                    out[name] = ServerHealth(AUTH, None, "El servidor rechazó la contraseña; no se vuelve a probar "
+                                             "hasta que la cambies (evita bloquear la cuenta).", stamp)
+                    continue
+                started = time.perf_counter()
+                if name:
+                    port = None
+                try:
+                    if name:
+                        port = self._port_factory(entry.url, entry.user, password)
+                    port.get_version()
+                    out[name] = ServerHealth(ONLINE, int((time.perf_counter() - started) * 1000), "", stamp)
+                except Exception as exc:  # noqa: BLE001 - se informa como estado
+                    state = classify(exc)
+                    if state == AUTH and name:
+                        self._auth_blocked[name] = f"{entry.secret_key}|{hash(password)}"
+                    out[name] = ServerHealth(state, None, describe_error(exc), stamp)
+                finally:
+                    close = getattr(port, "close", None) if name else None
+                    if close:
+                        close()
+            return out
+
+        def done(result) -> None:
+            self._health_busy = False
+            if isinstance(result, str):  # fallo inesperado de la comprobación misma: no rompe la interfaz
+                logging.getLogger(__name__).warning("No se pudo comprobar los servidores: %s", result)
+            if isinstance(result, dict):
+                self._health.update(result)
+                self.health.emit(dict(self._health))
+        self._background(work, done)
+
     def _server_url(self, server: str) -> str:
         entry = self.server(server) if server else None
         return entry.url if entry else self.wmls.url
@@ -374,6 +474,7 @@ class Wits0Controller(QObject):
             self.secrets.put(dest.secret_key, password)
         else:
             self.secrets.delete(dest.secret_key)
+        QTimer.singleShot(0, lambda: self.check_servers(force=True))  # el estado en línea se ve al momento
 
     def test_destination(self, dest: Destination, password: Optional[str],
                          done: Callable[[bool, str], None]) -> None:

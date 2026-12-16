@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from features.transmission.domain.health import COLORS as HEALTH_COLORS
 from features.wits0_ingestion.domain.destinations import effective_channels
 from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.wits0_ingestion.presentation.sources_panel import _DEST_STATE, _queue_text
@@ -180,6 +181,9 @@ class TransmissionPanel(QWidget):
         for b in (self.add_dest_btn, self.edit_dest_btn, self.remove_dest_btn):
             dbar.addWidget(b)
         dbar.addStretch(1)
+        self.check_btn = QPushButton("Comprobar servidores")
+        self.check_btn.setToolTip("Pregunta ahora a cada servidor si responde (se comprueba solo cada 30 s).")
+        dbar.addWidget(self.check_btn)
         dbar.addWidget(self.password_btn)
         dbar.addWidget(self.retry_btn)
         dv.addLayout(dbar)
@@ -237,6 +241,9 @@ class TransmissionPanel(QWidget):
         self.remove_dest_btn.clicked.connect(self.remove_destination)
         self.retry_btn.clicked.connect(self._retry)
         self.password_btn.clicked.connect(self._ask_password)
+        self.check_btn.clicked.connect(lambda: self.c.check_servers(force=True))
+        if hasattr(self.c, "health"):
+            self.c.health.connect(lambda *_: self._show_destinations_only())
         self.set_aside_btn.clicked.connect(self._set_aside)
         self.discard_btn.clicked.connect(self._discard)
         self.dest_table.itemSelectionChanged.connect(self._update_dest_actions)
@@ -478,15 +485,22 @@ class TransmissionPanel(QWidget):
             channels = effective_channels(cfg, d, profile) if profile else []
             where = " › ".join([d.well, d.wellbore, d.log_name or d.log])
             queued = _queue_text(s) if s else self._stored(cfg, d)
-            server = d.server if not d.use_panel_connection else "Panel Servidor WMLS"
+            key = "" if d.use_panel_connection else d.server
+            health = self.c.health_of(key) if hasattr(self.c, "health_of") else None
+            server = "● " + (d.server or d.server_label() if not d.use_panel_connection else "Panel Servidor WMLS")
             cells = [d.name, text, "—" if s.get("sent_rows") is None else str(s["sent_rows"]), queued,
                      f"{len(channels)}/{total}" + (" · propios" if d.channels else ""), server, where]
             tips = {6: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
                     1: s.get("message") or text,
-                    2: f"Último índice enviado: {s.get('last_index') or '—'}"}
+                    2: f"Último índice enviado: {s.get('last_index') or '—'}",
+                    5: (f"{health.label()}" + (f" · {health.message}" if health.message else "")
+                        + (f" · comprobado a las {health.checked_at}" if health.checked_at else ""))
+                    if health else ""}
             for c, v in enumerate(cells):
                 item = QTableWidgetItem(v)
                 item.setToolTip(tips.get(c, v))
+                if c == 5 and health is not None:
+                    item.setForeground(QColor(getattr(self._palette(), HEALTH_COLORS[health.state])))
                 if c == _STATE_COL:
                     item.setData(Qt.ItemDataRole.UserRole, state)
                     if color:
@@ -497,10 +511,21 @@ class TransmissionPanel(QWidget):
         card = self.cards["destinos"]
         card.value.setText(_plural(len(cfg.destinations), "destino", "destinos"))
         problems = sum(1 for s in states if s in ("auth", "data_error", "waiting"))
-        card.detail.setText("Sin destinos: agrega uno para transmitir." if not cfg.destinations else
-                            f"{problems} con problemas" if problems else
-                            "Todos al día" if self.c.is_running(cfg.name) else "Detenidos")
+        servers = {"" if d.use_panel_connection else d.server for d in cfg.destinations}
+        online = [self.c.health_of(x).state for x in servers] if hasattr(self.c, "health_of") else []
+        up = sum(1 for x in online if x == "online")
+        down = sum(1 for x in online if x not in ("online", "unknown"))
+        reach = " · ".join(t for t in (f"{up} en línea" if up else "", f"{down} sin conexión" if down else "") if t)
+        status = ("Sin destinos: agrega uno para transmitir." if not cfg.destinations else
+                  f"{problems} con problemas" if problems else
+                  "Todos al día" if self.c.is_running(cfg.name) else "Detenidos")
+        card.detail.setText(status + (f"\nServidores: {reach}" if reach else ""))
         self._update_dest_actions()
+
+    def _show_destinations_only(self) -> None:
+        cfg = self._source()
+        if cfg:
+            self._fill_destinations(cfg)
 
     def _stored(self, cfg: SourceConfig, d) -> str:
         spool = getattr(self.c, "spool", None)

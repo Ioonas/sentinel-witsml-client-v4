@@ -104,6 +104,7 @@ def build_window() -> MainWindow:
             logging.getLogger(__name__).warning("No se pudo comprimir la auditoría: %s", exc)
 
     compress_audit()
+    QTimer.singleShot(3000, wits0.check_servers)  # estado en línea de los servidores poco después de abrir
     window._audit_timer = QTimer(window)
     window._audit_timer.setInterval(24 * 3600 * 1000)
     window._audit_timer.timeout.connect(compress_audit)

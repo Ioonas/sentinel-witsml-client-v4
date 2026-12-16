@@ -116,7 +116,7 @@ def test_destination_table_shows_live_state(world):
     cols = [t.horizontalHeaderItem(i).text() for i in range(t.columnCount())]
     row = {cols[i]: t.item(0, i).text() for i in range(len(cols))}
     assert row["Estado"] == "Esperando para reintentar" and row["Enviadas"] == "10"
-    assert row["En cola"].startswith("3 filas") and row["Servidor"] == "rt"
+    assert row["En cola"].startswith("3 filas") and row["Servidor"] == "● rt"
     assert "105" in t.item(0, cols.index("Enviadas")).toolTip()
 
 
