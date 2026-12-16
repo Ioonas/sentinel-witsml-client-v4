@@ -482,6 +482,7 @@ class SourcesPanel(QWidget):
         self._reload()
         c = self.c
         c.sources_changed.connect(self._reload)
+        c.profiles_changed.connect(self._reload)  # el perfil de cada fuente aparece en su descripción
         c.raw.connect(self._on_raw)
         c.frame.connect(self._on_frame)
         c.status.connect(self._on_status)

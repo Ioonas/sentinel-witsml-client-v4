@@ -95,6 +95,7 @@ class MappingPanel(QWidget):
         self._loading = False
         self._build()
         self._reload_list()
+        self.c.profiles_changed.connect(self._sync_list)  # perfiles creados o importados en otro lugar
 
     # ---- construcción -------------------------------------------------------
 
@@ -314,6 +315,20 @@ class MappingPanel(QWidget):
         self.profiles.blockSignals(False)
 
     # ---- lista de perfiles --------------------------------------------------
+
+    def _sync_list(self) -> None:
+        """Perfiles cambiados desde otro lugar: actualiza la lista sin perder la edición en curso."""
+        names = [p.name for p in self.c.profiles]
+        if names == [self.profiles.item(i).text() for i in range(self.profiles.count())]:
+            return
+        if self._current in names:
+            self.profiles.blockSignals(True)
+            self.profiles.clear()
+            self.profiles.addItems(names)
+            self.profiles.blockSignals(False)
+            self._select_in_list(self._current)
+        else:
+            self._reload_list()
 
     def _reload_list(self, select: str = "") -> None:
         self.profiles.blockSignals(True)

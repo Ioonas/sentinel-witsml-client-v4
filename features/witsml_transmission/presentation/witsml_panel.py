@@ -456,6 +456,14 @@ class WitsmlPanel(QWidget):
         if key[0] == "root":
             self._update_empty_states()
 
+    def reload_node(self, key: tuple) -> None:
+        """Otro lugar (p. ej. Transmisión) creó algo bajo este nodo: se vuelve a cargar si ya estaba cargado."""
+        item = self._items.get(tuple(key))
+        if not self.c.is_connected or item is None:
+            return
+        if key[0] == "root" or item.data(0, _LOADED):
+            self.c.load_children(tuple(key))
+
     def _expand(self, item: QTreeWidgetItem) -> None:
         key = item.data(0, _ROLE + 2)
         if key and not item.data(0, _LOADED):

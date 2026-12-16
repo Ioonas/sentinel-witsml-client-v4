@@ -157,6 +157,8 @@ class WitsmlController(QObject):
     def wait(self, msecs: int = 30000) -> bool:
         return self._pool.waitForDone(msecs)
 
+    url = ""  # URL del servidor conectado (vacía sin conexión)
+
     @property
     def is_connected(self) -> bool:
         return self.store is not None
@@ -170,6 +172,7 @@ class WitsmlController(QObject):
             versions = store.version()
             caps = store.load_capabilities()
             self._port, self.store, self.wells = port, store, WellService(port)
+            self.url = url
             self.growing = GrowingService(port)
             return ServerInfo(url, versions, caps)
 
@@ -180,6 +183,7 @@ class WitsmlController(QObject):
         if close:
             close()
         self._port = self.store = self.wells = self.growing = None
+        self.url = ""
         self.disconnected.emit()
 
     # ---- explorador ------------------------------------------------------

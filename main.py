@@ -90,6 +90,11 @@ def build_window() -> MainWindow:
 
     sources.open_transmission.connect(open_transmission)
 
+    # Lo creado desde Transmisión (pozo, wellbore, log) aparece en el árbol del panel si es el mismo servidor.
+    witsml_panel = window.page("Servidor WMLS")
+    wits0.remote_changed.connect(
+        lambda url, key: witsml_panel.reload_node(key) if controller.url and controller.url == url else None)
+
     def compress_audit() -> None:  # la auditoría vieja pasa a .gz mensuales (al abrir y cada 24 h)
         days, now = wits0.config.settings.audit_compress_days, datetime.now().astimezone()
         try:

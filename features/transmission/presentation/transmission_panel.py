@@ -243,6 +243,8 @@ class TransmissionPanel(QWidget):
         self.start_btn.clicked.connect(lambda: self.c.start(self.selected()) if self.selected() else None)
         self.stop_btn.clicked.connect(lambda: self.c.stop(self.selected()) if self.selected() else None)
         self.c.sources_changed.connect(self._reload)
+        self.c.profiles_changed.connect(self._show)   # perfiles nuevos, renombrados o importados
+        self.c.servers_changed.connect(self._show)    # nombres del catálogo en la tabla
         self.c.running_changed.connect(lambda *_: self._reload())
         self.c.frame.connect(self._on_frame)
         self.c.send_state.connect(self._on_send_state)

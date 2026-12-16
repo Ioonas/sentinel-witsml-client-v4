@@ -106,6 +106,7 @@ class Wits0Controller(QObject):
     _done = Signal(object, object)        # interno: (callback, resultado) de vuelta al hilo de la interfaz
     metrics = Signal(str, object)         # fuente, métricas en vivo (StreamMetrics.snapshot)
     volume = Signal(object)               # VolumeReport de la cola en disco (cada 10 s)
+    remote_changed = Signal(str, object)  # URL, clave del nodo del árbol que cambió (pozo, wellbore o log creado)
 
     def __init__(self, store: ConfigStore, wmls: WitsmlController, *,
                  transport_factory=None, port_factory=None, secrets: Optional[SecretStore] = None,
@@ -332,12 +333,26 @@ class Wits0Controller(QObject):
             return [(i.uid, i.name) for i in ids]
         self._background(work, done)
 
+    def _server_url(self, server: str) -> str:
+        entry = self.server(server) if server else None
+        return entry.url if entry else self.wmls.url
+
+    def _announce(self, server: str, key: tuple, done: Callable[[object], None]) -> Callable[[object], None]:
+        """Tras crear algo en el servidor, avisa a los árboles y listas que muestran ese nodo."""
+        url = self._server_url(server)
+
+        def wrapped(result) -> None:
+            if result is True:
+                self.remote_changed.emit(url, key)
+            done(result)
+        return wrapped
+
     def create_well(self, server: str, uid: str, name: str, done: Callable[[object], None]) -> None:
         def work():
             StoreClient(self._browse_port(server)).add(ObjectType.WELL, o.well_xml(uid, name,
                                                                                   time_zone=local_offset()))
             return True
-        self._background(work, done)
+        self._background(work, self._announce(server, ("root",), done))
 
     def create_wellbore(self, server: str, well: str, uid: str, name: str, name_well: str,
                         done: Callable[[object], None]) -> None:
@@ -345,7 +360,7 @@ class Wits0Controller(QObject):
             StoreClient(self._browse_port(server)).add(ObjectType.WELLBORE,
                                                        o.wellbore_xml(well, uid, name, name_well=name_well))
             return True
-        self._background(work, done)
+        self._background(work, self._announce(server, ("well", well), done))
 
     # ---- contraseñas de otros servidores -------------------------------------
 
