@@ -278,6 +278,30 @@ class Wits0Controller(QObject):
                 return self.is_running(name)
         raise ValueError(f"No existe la fuente «{name}».")
 
+    def suggest_copy_name(self, source: str) -> str:
+        names = {s.name for s in self.config.sources}
+        name, n = f"{source} (copia)", 2
+        while name in names:
+            name, n = f"{source} (copia {n})", n + 1
+        return name
+
+    def duplicate_source(self, source: str, new_name: str) -> SourceConfig:
+        """Copia conexión, perfil, canales y destinos. Los destinos quedan sin log: dos fuentes no deben
+        escribir en el mismo log (se elige uno nuevo para cada destino)."""
+        cfg = self.source(source)
+        if cfg is None:
+            raise ValueError(f"No existe la fuente «{source}».")
+        new_name = new_name.strip()
+        if not new_name or self.source(new_name):
+            raise ValueError(f"Ya hay una fuente llamada «{new_name}»." if new_name else "Escribe un nombre.")
+        copy = replace(cfg, name=new_name, channels=list(cfg.channels),
+                       destinations=[replace(d, log="", log_name="", channels=list(d.channels))
+                                     for d in cfg.destinations])
+        self.config.sources.append(copy)
+        self._save_config()
+        self.sources_changed.emit()
+        return copy
+
     def set_profile(self, source: str, profile: str) -> bool:
         return self._update_source(source, profile_name=profile)
 

@@ -116,6 +116,10 @@ class TransmissionPanel(QWidget):
         head.addWidget(self.name_label)
         head.addStretch(1)
         head.addWidget(self.badge)
+        self.duplicate_btn = QPushButton("Duplicar…")
+        self.duplicate_btn.setToolTip("Copia conexión, perfil, canales y destinos a una fuente nueva "
+                                      "(cada destino de la copia elige su propio log).")
+        head.addWidget(self.duplicate_btn)
         head.addWidget(self.start_btn)
         head.addWidget(self.stop_btn)
         rv.addLayout(head)
@@ -124,6 +128,11 @@ class TransmissionPanel(QWidget):
         self.applies_note.setWordWrap(True)
         self.applies_note.hide()
         rv.addWidget(self.applies_note)
+        self.next_step = QLabel()  # siguiente paso sugerido (p. ej. tras duplicar)
+        self.next_step.setObjectName("Muted")
+        self.next_step.setWordWrap(True)
+        self.next_step.hide()
+        rv.addWidget(self.next_step)
 
         self.cards = {
             "fuente": StepCard(1, "Fuente", "Editar conexión…"),
@@ -247,6 +256,8 @@ class TransmissionPanel(QWidget):
         self.set_aside_btn.clicked.connect(self._set_aside)
         self.discard_btn.clicked.connect(self._discard)
         self.dest_table.itemSelectionChanged.connect(self._update_dest_actions)
+        self.duplicate_btn.clicked.connect(self.duplicate)
+        self.sources.currentItemChanged.connect(lambda *_: self.next_step.hide())
         self.start_btn.clicked.connect(lambda: self.c.start(self.selected()) if self.selected() else None)
         self.stop_btn.clicked.connect(lambda: self.c.stop(self.selected()) if self.selected() else None)
         self.c.sources_changed.connect(self._reload)
@@ -482,6 +493,9 @@ class TransmissionPanel(QWidget):
             state = s.get("state") or ("stopped" if d.enabled else "paused")
             states.append(state)
             text, color = _DEST_STATE.get(state, (state, ""))
+            missing = d.errors(profile) if profile and not s else []
+            if missing:  # configuración incompleta (p. ej. copia sin log): se dice qué falta
+                text, color = "Incompleto: " + missing[0].rstrip("."), "warning_text"
             channels = effective_channels(cfg, d, profile) if profile else []
             where = " › ".join([d.well, d.wellbore, d.log_name or d.log])
             queued = _queue_text(s) if s else self._stored(cfg, d)
@@ -491,7 +505,7 @@ class TransmissionPanel(QWidget):
             cells = [d.name, text, "—" if s.get("sent_rows") is None else str(s["sent_rows"]), queued,
                      f"{len(channels)}/{total}" + (" · propios" if d.channels else ""), server, where]
             tips = {6: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
-                    1: s.get("message") or text,
+                    1: s.get("message") or (" ".join(missing) if missing else text),
                     2: f"Último índice enviado: {s.get('last_index') or '—'}",
                     5: (f"{health.label()}" + (f" · {health.message}" if health.message else "")
                         + (f" · comprobado a las {health.checked_at}" if health.checked_at else ""))
@@ -650,6 +664,27 @@ class TransmissionPanel(QWidget):
                             [s.name for s in self.c.sources if not cfg or s.name != cfg.name],
                             gate=self.c.gate, profile_lookup=self.c.profile, link_tester=self.c.test_link,
                             port_lister=serial_ports, serial_detector=self.c.detect_serial, connection_only=True)
+
+    def duplicate(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        cfg = self._source()
+        if not cfg:
+            return
+        name, ok = QInputDialog.getText(self, "Duplicar transmisión", "Nombre de la fuente nueva",
+                                        text=self.c.suggest_copy_name(cfg.name))
+        if not ok:
+            return
+        try:
+            copy = self.c.duplicate_source(cfg.name, name)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Duplicar transmisión", str(exc))
+            return
+        self.select(copy.name)
+        self.tabs.setCurrentIndex(1)
+        steps = ["Elige un log nuevo para cada destino (Editar… › Elegir en el servidor…)"] if copy.destinations else []
+        steps.append("revisa la conexión si los dos equipos no deben usar la misma dirección o puerto")
+        self.next_step.setText(f"«{copy.name}» se creó como copia de «{cfg.name}». " + "; ".join(steps) + ".")
+        self.next_step.show()
 
     def _new_source(self) -> None:
         dlg = self._source_dialog()
