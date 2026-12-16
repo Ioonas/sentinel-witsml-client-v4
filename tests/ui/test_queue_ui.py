@@ -138,18 +138,28 @@ def test_set_aside_from_the_controller_is_audited(world):
     assert entry.operation == "QueueSetAside" and "2 filas" in entry.detail
 
 
+def tx_panel(w):
+    from features.transmission.presentation.transmission_panel import TransmissionPanel
+    panel = TransmissionPanel(w["ctrl"])
+    panel.select("Equipo")
+    return panel
+
+
+def queue_col(panel):
+    from features.transmission.presentation.transmission_panel import DEST_COLUMNS
+    return DEST_COLUMNS.index("En cola")
+
+
 def test_destination_table_shows_queue_and_set_aside_only_on_data_error(world, monkeypatch):
     w = world
-    panel = SourcesPanel(w["ctrl"])
-    panel.sources.setCurrentRow(0)
+    panel = tx_panel(w)
     w["ctrl"].start("Equipo")
     spin(w["app"], w["ctrl"], w["wmls"])
     run(w)
     go_down(w["port"])
     feed(w, 100, 101, 102)
     run(w)
-    col = panel.dest_column("En cola")
-    assert panel.dest_table.item(0, col).text().startswith("3 filas · ")
+    assert panel.dest_table.item(0, queue_col(panel)).text().startswith("3 filas · ")
     panel.dest_table.selectRow(0)
     assert not panel.rejection_bar.isVisibleTo(panel)
 
@@ -196,21 +206,22 @@ def test_stopped_source_shows_what_waits_on_disk(world):
     w["ctrl"].wait()
     panel = SourcesPanel(w["ctrl"])
     panel.sources.setCurrentRow(0)
-    assert panel.dest_table.item(0, panel.dest_column("En cola")).text().startswith("2 filas · ")
     assert "Datos en cola: 2 filas" in panel.sources.item(0).text()
+    tx = tx_panel(w)
+    assert tx.dest_table.item(0, queue_col(tx)).text().startswith("2 filas · ")
 
 
 def test_rejection_bar_offers_set_aside_on_data_error(world):
     w = world
-    panel = SourcesPanel(w["ctrl"])
-    panel.sources.setCurrentRow(0)
+    panel = tx_panel(w)
     w["ctrl"].start("Equipo")
     spin(w["app"], w["ctrl"], w["wmls"])
     run(w)
     w["port"].fail_next["update"] = WmlsResult(-1056, "fuera de orden")
     feed(w, 100, 101)
     run(w, 3)
-    panel.dest_table.selectRow(0)
+    # Sin elegir fila y desde la pestaña Canales: la barra se ve igual.
+    assert panel.tabs.currentIndex() == 0
     assert panel.rejection_bar.isVisibleTo(panel) and "-1056" in panel.rejection_text.text()
     panel.set_aside_btn.click()
     run(w, 2)

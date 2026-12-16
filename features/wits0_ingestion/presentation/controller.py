@@ -30,7 +30,7 @@ from features.audit.domain.entry import AuditEntry
 from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.presentation.witsml_controller import WitsmlController, describe_error
-from shared.config_store import ConfigStore
+from shared.config_store import ConfigStore, link_servers
 from features.witsml_transmission.application.store_client import StoreClient
 from features.witsml_transmission.domain import objects as o
 from features.witsml_transmission.domain.models import ObjectType
@@ -165,14 +165,14 @@ class Wits0Controller(QObject):
             raise ValueError(" ".join(problems))
         self.config.settings = settings
         self.config.server_url, self.config.server_user = server_url, server_user
-        self.store.save(self.config)
+        self._save_config()
         self._timer.setInterval(settings.send_interval_ms)
 
     def remember_server(self, url: str, user: str) -> None:
         """Recuerda la última URL y cuenta usadas (nunca el secreto)."""
         if (url, user) != (self.config.server_url, self.config.server_user):
             self.config.server_url, self.config.server_user = url, user
-            self.store.save(self.config)
+            self._save_config()
 
     # ---- perfiles -----------------------------------------------------------
 
@@ -193,18 +193,18 @@ class Wits0Controller(QObject):
         """Agrega perfiles y fuentes ya renombrados (plan de importación) y guarda una sola vez."""
         self.config.profiles = [*self.config.profiles, *profiles]
         self.config.sources = [*self.config.sources, *sources]
-        self.store.save(self.config)
+        self._save_config()
         self.profiles_changed.emit()
         self.sources_changed.emit()
 
     def save_profile_by_name(self, name: str) -> None:
         if self.profile(name) is None:
             raise ValueError(f"No existe el perfil {name}.")
-        self.store.save(self.config)
+        self._save_config()
 
     def delete_profile(self, name: str) -> None:
         self.config.profiles = [p for p in self.config.profiles if p.name != name]
-        self.store.save(self.config)
+        self._save_config()
         self.profiles_changed.emit()
 
     # ---- fuentes ------------------------------------------------------------
@@ -221,14 +221,14 @@ class Wits0Controller(QObject):
         if self.is_running(key):
             raise ValueError("Detén la fuente antes de modificarla.")
         self.config.sources = [s for s in self.config.sources if s.name not in (key, cfg.name)] + [cfg]
-        self.store.save(self.config)
+        self._save_config()
         self.sources_changed.emit()
 
     def delete_source(self, name: str) -> None:
         if self.is_running(name):
             raise ValueError("Detén la fuente antes de eliminarla.")
         self.config.sources = [s for s in self.config.sources if s.name != name]
-        self.store.save(self.config)
+        self._save_config()
         self.sources_changed.emit()
 
     # ---- ejecución ----------------------------------------------------------
@@ -242,6 +242,10 @@ class Wits0Controller(QObject):
     def is_running(self, name: str) -> bool:
         return name in self._pipelines
 
+    def _save_config(self) -> None:
+        link_servers(self.config)  # todo destino con URL propia queda en el catálogo de servidores
+        self.store.save(self.config)
+
     # ---- transmisión: perfil y canales de una fuente ------------------------------
 
     def _update_source(self, name: str, **changes) -> bool:
@@ -249,7 +253,7 @@ class Wits0Controller(QObject):
         for i, s in enumerate(self.config.sources):
             if s.name == name:
                 self.config.sources[i] = replace(s, **changes)
-                self.store.save(self.config)
+                self._save_config()
                 self.sources_changed.emit()
                 return self.is_running(name)
         raise ValueError(f"No existe la fuente «{name}».")
@@ -284,7 +288,7 @@ class Wits0Controller(QObject):
             for d in src.destinations:
                 if not d.use_panel_connection and d.server == old:
                     d.server, d.url, d.user = server.name, server.url, server.user
-        self.store.save(self.config)
+        self._save_config()
         self.servers_changed.emit()
         self.sources_changed.emit()
 
@@ -297,7 +301,7 @@ class Wits0Controller(QObject):
         if users:
             raise ValueError(f"No se puede quitar «{name}»: lo usan {', '.join(users)}.")
         self.config.servers = [s for s in self.config.servers if s.name != name]
-        self.store.save(self.config)
+        self._save_config()
         self.servers_changed.emit()
 
     def _browse_port(self, server: str):
@@ -531,7 +535,7 @@ class Wits0Controller(QObject):
                 return
             current.baudrate, current.bytesize = guess.baudrate, guess.bytesize
             current.parity, current.stopbits = guess.parity, guess.stopbits
-            self.store.save(self.config)
+            self._save_config()
             self.status.emit(cfg.name, "connecting", f"{cfg.serial_port}: {guess.baudrate} "
                                                      f"{guess.bytesize}{guess.parity}{guess.stopbits}")
             self._start_now(current, profile)

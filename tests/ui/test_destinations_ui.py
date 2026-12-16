@@ -235,10 +235,11 @@ def test_panel_shows_one_row_per_destination_and_retries(world):
     w = world
     w["secrets"].put(BACKUP.secret_key, "x")
     w["ctrl"].save_source(source(PRINCIPAL, BACKUP))
-    panel = SourcesPanel(w["ctrl"])
-    panel.sources.setCurrentRow(0)
+    from features.transmission.presentation.transmission_panel import DEST_COLUMNS, TransmissionPanel
+    panel = TransmissionPanel(w["ctrl"])
+    panel.select("Equipo")
     assert panel.dest_table.rowCount() == 2
-    assert panel.dest_table.item(1, 8).text() == "svc @ respaldo"
+    assert panel.dest_table.item(1, DEST_COLUMNS.index("Servidor")).text() == "respaldo"  # catálogo (host)
     panel.start_btn.click()
     spin(w["app"], w["ctrl"], w["wmls"])
     feed(w, 100)

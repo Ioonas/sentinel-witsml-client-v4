@@ -80,6 +80,7 @@ class TransmissionPanel(QWidget):
         self.c = controller
         self.trend = TrendHistory()
         self._live: Dict[str, List[dict]] = {}
+        self._rejected = None  # destino cuyo lote rechazado muestra la barra
         self._loading = False
         root = QVBoxLayout(self)
         title = QLabel("Transmisión")
@@ -173,10 +174,13 @@ class TransmissionPanel(QWidget):
         dbar = QHBoxLayout()
         self.add_dest_btn, self.edit_dest_btn = QPushButton("Agregar…"), QPushButton("Editar…")
         self.remove_dest_btn, self.retry_btn = QPushButton("Quitar"), QPushButton("Reintentar")
+        self.password_btn = QPushButton("Contraseña…")
+        self.password_btn.setToolTip("Escribe la contraseña de la cuenta del servidor del destino seleccionado.")
         self.remove_dest_btn.setObjectName("Danger")
         for b in (self.add_dest_btn, self.edit_dest_btn, self.remove_dest_btn):
             dbar.addWidget(b)
         dbar.addStretch(1)
+        dbar.addWidget(self.password_btn)
         dbar.addWidget(self.retry_btn)
         dv.addLayout(dbar)
         self.rejection_bar = QFrame()
@@ -191,7 +195,6 @@ class TransmissionPanel(QWidget):
         rb.addWidget(self.set_aside_btn)
         rb.addWidget(self.discard_btn)
         self.rejection_bar.hide()
-        dv.addWidget(self.rejection_bar)
         self.dest_table = QTableWidget(0, len(DEST_COLUMNS))
         self.dest_table.setHorizontalHeaderLabels(DEST_COLUMNS)
         self.dest_table.verticalHeader().hide()
@@ -204,6 +207,7 @@ class TransmissionPanel(QWidget):
         self.dest_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         dv.addWidget(self.dest_table, 1)
         self.tabs.addTab(de, "Destinos")
+        rv.addWidget(self.rejection_bar)  # sobre las pestañas: un rechazo se ve desde cualquier pestaña
         rv.addWidget(self.tabs, 1)
         self.empty = QLabel("Crea una fuente WITS0 para empezar a transmitir.")
         self.empty.setObjectName("EmptyState")
@@ -232,6 +236,7 @@ class TransmissionPanel(QWidget):
         self.dest_table.cellDoubleClicked.connect(lambda *_: self.edit_destination())
         self.remove_dest_btn.clicked.connect(self.remove_destination)
         self.retry_btn.clicked.connect(self._retry)
+        self.password_btn.clicked.connect(self._ask_password)
         self.set_aside_btn.clicked.connect(self._set_aside)
         self.discard_btn.clicked.connect(self._discard)
         self.dest_table.itemSelectionChanged.connect(self._update_dest_actions)
@@ -528,10 +533,20 @@ class TransmissionPanel(QWidget):
         state = item.data(Qt.ItemDataRole.UserRole) if item else ""
         running = self.c.is_running(self.selected())
         self.retry_btn.setEnabled(running and state in ("auth", "data_error", "waiting"))
-        rejected = running and state == "data_error"
-        if rejected:
-            self.rejection_text.setText(f"«{dest.name}»: el servidor rechazó un lote. {item.toolTip()}")
-        self.rejection_bar.setVisible(rejected)
+        self.password_btn.setEnabled(dest is not None and not dest.use_panel_connection)
+        # La barra muestra el destino rechazado elegido o, si no hay, el primero rechazado: se ve sin buscarlo.
+        self._rejected = None
+        if running:
+            rows = range(self.dest_table.rowCount())
+            states = {r: self.dest_table.item(r, _STATE_COL).data(Qt.ItemDataRole.UserRole) for r in rows}
+            pick = self.dest_table.currentRow() if states.get(self.dest_table.currentRow()) == "data_error" else \
+                next((r for r, st in states.items() if st == "data_error"), None)
+            cfg = self._source()
+            if pick is not None and cfg and pick < len(cfg.destinations):
+                self._rejected = cfg.destinations[pick]
+                tip = self.dest_table.item(pick, _STATE_COL).toolTip()
+                self.rejection_text.setText(f"«{self._rejected.name}»: el servidor rechazó un lote. {tip}")
+        self.rejection_bar.setVisible(self._rejected is not None)
 
     def _editor(self, dest=None):
         from features.transmission.presentation.destination_editor import DestinationEditor
@@ -570,18 +585,29 @@ class TransmissionPanel(QWidget):
             self.c.discard_queue(cfg.name, dest.name)
         self._note(self.c.set_destinations(cfg.name, [d for d in cfg.destinations if d is not dest]))
 
+    def _ask_password(self) -> None:
+        from features.wits0_ingestion.presentation.sources_panel import PasswordDialog
+        dest = self._current_destination()
+        if dest is None or dest.use_panel_connection:
+            return
+        dlg = PasswordDialog(self, dest)
+        if dlg.exec():
+            self.c.set_password(dest, dlg.password.text(), dlg.remember.isChecked())
+            if self.c.is_running(self.selected()):
+                self.c.retry_destination(self.selected(), dest.name)
+
     def _retry(self) -> None:
         dest = self._current_destination()
         if dest:
             self.c.retry_destination(self.selected(), dest.name)
 
     def _set_aside(self) -> None:
-        dest = self._current_destination()
+        dest = self._rejected
         if dest:
             self.c.set_aside(self.selected(), dest.name)
 
     def _discard(self) -> None:
-        dest = self._current_destination()
+        dest = self._rejected
         if dest and QMessageBox.question(
                 self, "Descartar lote",
                 f"¿Descartar el lote rechazado de «{dest.name}»? Esas filas no se enviarán y quedará registrado "

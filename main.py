@@ -67,10 +67,11 @@ def build_window() -> MainWindow:
     holder["wits0"] = wits0
     mapping = MappingPanel(wits0)
     transmission = TransmissionPanel(wits0)
+    sources = SourcesPanel(wits0)
     sections = [
         ("Servidor WMLS", WitsmlPanel(controller, defaults=wits0, gate=wits0.gate)),
         ("Transmisión", transmission),
-        ("Fuentes WITS0", SourcesPanel(wits0)),
+        ("Fuentes WITS0", sources),
         ("Mapeo de canales", mapping),
         ("Auditoría", AuditPanel(audit, gate=wits0.gate, xml_store=audit_xml)),
         ("Configuración", SettingsPanel(wits0, data_dir=config_path().parent, on_theme=apply_theme)),
@@ -82,6 +83,12 @@ def build_window() -> MainWindow:
         mapping.show_profile(name)
 
     transmission.open_profile.connect(open_profile)
+
+    def open_transmission(name: str) -> None:  # «Abrir en Transmisión» desde Fuentes WITS0
+        window.nav.setCurrentRow([t for t, _ in sections].index("Transmisión"))
+        transmission.select(name)
+
+    sources.open_transmission.connect(open_transmission)
 
     def compress_audit() -> None:  # la auditoría vieja pasa a .gz mensuales (al abrir y cada 24 h)
         days, now = wits0.config.settings.audit_compress_days, datetime.now().astimezone()
