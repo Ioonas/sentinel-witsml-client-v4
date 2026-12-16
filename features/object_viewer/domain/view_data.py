@@ -57,7 +57,7 @@ def log_view(data: LogData, curves: Sequence[str] = (), max_rows: int = MAX_ROWS
     time_index = _number(first) is None and _epoch(first) is not None
     parse = _epoch if time_index else _number
     keep = [(i, parse(r[0] if r else "")) for i, r in enumerate(rows)]
-    keep = [(i, x) for i, x in keep if x is not None]
+    keep = sorted(((i, x) for i, x in keep if x is not None), key=lambda t: t[1])  # logs decrecientes también
     available = mnemonics[1:]
     chosen = [c for c in curves if c in available] or available[:DEFAULT_CURVES]
     tracks = []

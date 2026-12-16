@@ -79,3 +79,8 @@ def test_mudlog_intervals_with_and_without_lithology():
 def test_lith_colors():
     assert lith_color("Sandstone") != lith_color("Shale")
     assert lith_color("Desconocida") == lith_color("")
+
+
+def test_log_view_sorts_decreasing_index():
+    view = log_view(LogData(["MD", "A"], ["m", ""], [["3", "30"], ["2", "20"], ["1", "10"]]))
+    assert view.index == [1.0, 2.0, 3.0] and view.tracks[0].values == [10.0, 20.0, 30.0]
