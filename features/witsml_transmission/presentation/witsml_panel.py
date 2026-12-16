@@ -2,9 +2,12 @@
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
     QStackedLayout,
+    QStyle,
     QDialog,
     QMenu,
     QToolButton,
@@ -29,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from features.witsml_transmission.domain.explorer import History, breadcrumb, short_time
 from features.witsml_transmission.domain.models import ObjectType
 from features.witsml_transmission.domain.readers import (
     ObjectId,
@@ -54,6 +58,7 @@ from shared.timefmt import local_offset
 DEFAULT_URL = "https://www.witsml.sentinel.com.mx/witsml"
 _ROLE = int(Qt.ItemDataRole.UserRole)
 _LOADED = _ROLE + 1
+_CONTENT_COLUMNS = ["Nombre", "Tipo", "UID", "Rango", "Último cambio"]
 _GROUPS = [(ObjectType.LOG, "Logs"), (ObjectType.TRAJECTORY, "Trayectorias"), (ObjectType.MUDLOG, "MudLogs")]
 
 
@@ -254,6 +259,33 @@ class WitsmlPanel(QWidget):
         actions.addWidget(self.delete_btn)
         root.addLayout(actions)
 
+        # Barra de navegación del explorador: atrás, adelante, arriba, ruta y filtro.
+        nav = QHBoxLayout()
+        self.back_btn, self.fwd_btn, self.up_btn = QToolButton(), QToolButton(), QToolButton()
+        for b, text, tip in ((self.back_btn, "←", "Atrás (Alt+←)"), (self.fwd_btn, "→", "Adelante (Alt+→)"),
+                             (self.up_btn, "↑", "Subir a la carpeta de arriba (Retroceso)")):
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setAccessibleName(tip)
+            nav.addWidget(b)
+        self.crumbs_box = QHBoxLayout()
+        self.crumbs_box.setSpacing(2)
+        nav.addSpacing(6)
+        nav.addLayout(self.crumbs_box)
+        nav.addStretch(1)
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("Filtrar esta carpeta por nombre o UID")
+        self.filter.setClearButtonEnabled(True)
+        self.filter.setMaximumWidth(280)
+        nav.addWidget(self.filter)
+        self.detail_toggle = QToolButton()
+        self.detail_toggle.setText("Detalle")
+        self.detail_toggle.setCheckable(True)
+        self.detail_toggle.setChecked(True)
+        self.detail_toggle.setToolTip("Mostrar u ocultar el resumen y el XML del objeto elegido")
+        nav.addWidget(self.detail_toggle)
+        root.addLayout(nav)
+
         split = QSplitter(Qt.Orientation.Horizontal)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Objeto"])
@@ -267,6 +299,28 @@ class WitsmlPanel(QWidget):
         self._tree_stack.addWidget(self.tree_empty)
         self._tree_stack.addWidget(self.tree)
         split.addWidget(left)
+
+        # Contenido de la carpeta actual (centro).
+        middle = QWidget()
+        self._contents_stack = QStackedLayout(middle)
+        self.contents_empty = QLabel()
+        self.contents_empty.setObjectName("EmptyState")
+        self.contents_empty.setWordWrap(True)
+        self.contents_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.contents = QTableWidget(0, len(_CONTENT_COLUMNS))
+        self.contents.setHorizontalHeaderLabels(_CONTENT_COLUMNS)
+        self.contents.verticalHeader().hide()
+        self.contents.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.contents.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.contents.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.contents.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        ch = self.contents.horizontalHeader()
+        ch.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        ch.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.contents.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self._contents_stack.addWidget(self.contents_empty)
+        self._contents_stack.addWidget(self.contents)
+        split.addWidget(middle)
 
         self.tabs = QTabWidget()
         self.summary = QTableWidget(0, 2)
@@ -289,8 +343,10 @@ class WitsmlPanel(QWidget):
         self._detail_stack.addWidget(self.detail_empty)
         self._detail_stack.addWidget(self.tabs)
         split.addWidget(right)
-        split.setSizes([380, 620])
+        self._detail_pane = right
+        split.setSizes([260, 520, 420])
         root.addWidget(split, 1)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
     def _wire(self) -> None:
         self.connect_btn.clicked.connect(self._toggle_connection)
@@ -307,6 +363,23 @@ class WitsmlPanel(QWidget):
         self.delete_btn.clicked.connect(self._delete)
         self.tree.itemExpanded.connect(self._expand)
         self.tree.currentItemChanged.connect(self._select)
+        self.tree.currentItemChanged.connect(self._tree_navigate)
+        self.contents.cellDoubleClicked.connect(lambda r, _c: self.open_row(r))
+        self.contents.itemSelectionChanged.connect(self._contents_selected)
+        self.contents.customContextMenuRequested.connect(lambda pos: self.context_menu().exec(
+            self.contents.viewport().mapToGlobal(pos)))
+        self.tree.customContextMenuRequested.connect(lambda pos: self.context_menu().exec(
+            self.tree.viewport().mapToGlobal(pos)))
+        self.back_btn.clicked.connect(self.go_back)
+        self.fwd_btn.clicked.connect(self.go_forward)
+        self.up_btn.clicked.connect(self.go_up)
+        self.filter.textChanged.connect(self._apply_filter)
+        self.detail_toggle.toggled.connect(self._detail_pane.setVisible)
+        for keys, slot in (("Alt+Left", self.go_back), ("Alt+Right", self.go_forward), ("Backspace", self.go_up)):
+            sc = QShortcut(QKeySequence(keys), self)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.activated.connect(slot)
+        self.c.folder_loaded.connect(self._on_folder)
 
         self.c.busy_changed.connect(self._busy)
         self.c.connected.connect(self._on_connected)
@@ -364,6 +437,8 @@ class WitsmlPanel(QWidget):
             f"últimos valores hasta {caps.max_request_latest_values or '—'}")
         self._update_actions()  # con un servidor vacío no hay cambio de selección que lo dispare
         self._refresh()
+        self.history = History(("root",))
+        self.navigate(("root",), push=False)
 
     def _on_error(self, message: str) -> None:
         if not self.c.is_connected and not self.connect_btn.isEnabled():
@@ -381,6 +456,10 @@ class WitsmlPanel(QWidget):
             w.setEnabled(True)
         self.tree.clear()
         self._items.clear()
+        self.contents.setRowCount(0)
+        self._rows = []
+        self.history = History(("root",))
+        self._render_crumbs()
         self._show_details(None, "")
         self.server_info.setText("Conéctate para ver la versión, las capacidades y los objetos del servidor.")
         self._update_actions()
@@ -680,8 +759,261 @@ class WitsmlPanel(QWidget):
 
     def _on_saved(self, text: str) -> None:
         self.message.show_message(text, "info")
+        if text.startswith("Descargado"):
+            return  # una descarga no cambia el servidor
         self._refresh()
+        self._reload_folder()
 
     def _on_deleted(self, item: ObjectId) -> None:
         self.message.show_message(f"{item.object_type} {item.uid} borrado.", "info")
         self._refresh()
+        self._reload_folder()
+
+    # ---- explorador de carpetas ----------------------------------------------------
+
+    def navigate(self, key: tuple, push: bool = True) -> None:
+        """Abre la carpeta: la consulta en el servidor y actualiza ruta, historial y botones."""
+        if not self.c.is_connected:
+            return
+        if push:
+            self.history.go(tuple(key))
+        self._folder = tuple(key)
+        self._rows = []
+        self.contents.blockSignals(True)
+        self.contents.setRowCount(0)
+        self.contents.blockSignals(False)
+        self.contents_empty.setText("Cargando…")
+        self._contents_stack.setCurrentWidget(self.contents_empty)
+        self._render_crumbs()
+        self.c.load_folder(self._folder)
+
+    def _reload_folder(self) -> None:
+        if self.c.is_connected and getattr(self, "_folder", None):
+            self.navigate(self._folder, push=False)
+
+    def go_back(self) -> None:
+        if self.history.can_back:
+            self.navigate(self.history.back(), push=False)
+
+    def go_forward(self) -> None:
+        if self.history.can_forward:
+            self.navigate(self.history.forward(), push=False)
+
+    def go_up(self) -> None:
+        parent = History.parent(getattr(self, "_folder", ("root",)))
+        if parent is not None:
+            self.navigate(parent)
+
+    def go_crumb(self, index: int) -> None:
+        crumbs = breadcrumb(self._folder, self._names)
+        if 0 <= index < len(crumbs):
+            self.navigate(crumbs[index][1])
+
+    def crumb_labels(self) -> List[str]:
+        return [label for label, _ in breadcrumb(getattr(self, "_folder", ("root",)), self._names)]
+
+    def _render_crumbs(self) -> None:
+        while self.crumbs_box.count():
+            w = self.crumbs_box.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        connected = self.c.is_connected
+        folder = getattr(self, "_folder", ("root",))
+        crumbs = breadcrumb(folder, self._names) if connected else []
+        for i, (label, _key) in enumerate(crumbs):
+            if i:
+                sep = QLabel("›")
+                sep.setObjectName("Muted")
+                self.crumbs_box.addWidget(sep)
+            b = QToolButton()
+            b.setText(label)
+            b.setAutoRaise(True)
+            b.setEnabled(i < len(crumbs) - 1)  # el último es donde estás
+            b.clicked.connect(lambda _=False, n=i: self.go_crumb(n))
+            self.crumbs_box.addWidget(b)
+        history = getattr(self, "history", None)
+        self.back_btn.setEnabled(connected and bool(history and history.can_back))
+        self.fwd_btn.setEnabled(connected and bool(history and history.can_forward))
+        self.up_btn.setEnabled(connected and History.parent(folder) is not None)
+        self.filter.setEnabled(connected)
+
+    def _on_folder(self, key: tuple, rows) -> None:
+        if tuple(key) != getattr(self, "_folder", None):
+            return  # llegó tarde: ya se navegó a otra carpeta
+        self._rows = list(rows)
+        for r in rows:
+            if r.uid:
+                self._names[r.uid] = r.name
+            for uid, name in r.parent_names:  # la ruta usa nombres aunque se llegue directo a la carpeta
+                if uid and name:
+                    self._names.setdefault(uid, name)
+        self._render_crumbs()
+        t = self.contents
+        t.blockSignals(True)
+        t.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            cells = [r.name, r.type_label, r.uid,
+                     r.range_text + (" ●" if r.growing else ""), short_time(r.last_change)]
+            for c, v in enumerate(cells):
+                item = QTableWidgetItem(v)
+                item.setToolTip(v if c else f"{r.name}\nUID {r.uid}" if r.uid else r.name)
+                if c == 0:  # íconos del sistema: carpeta o documento
+                    icon = QStyle.StandardPixmap.SP_DirIcon if r.kind == "folder" else QStyle.StandardPixmap.SP_FileIcon
+                    item.setIcon(self.style().standardIcon(icon))
+                if c == 3 and r.growing:
+                    item.setToolTip(f"{r.range_text} · creciendo (objectGrowing)")
+                t.setItem(i, c, item)
+        t.blockSignals(False)
+        if rows:
+            self._contents_stack.setCurrentWidget(self.contents)
+        else:
+            what = {"root": "pozos", "well": "wellbores"}.get(key[0]) or {
+                "log": "logs", "trajectory": "trayectorias", "mudLog": "mudLogs"}.get(key[1] if len(key) > 1 else "", "")
+            self.contents_empty.setText(f"Esta carpeta no tiene {what}. Usa «Nuevo» para crear uno.")
+            self._contents_stack.setCurrentWidget(self.contents_empty)
+        self._apply_filter()
+
+    def _apply_filter(self) -> None:
+        needle = self.filter.text().strip().lower()
+        for i, r in enumerate(getattr(self, "_rows", [])):
+            self.contents.setRowHidden(i, bool(needle) and needle not in f"{r.name} {r.uid}".lower())
+
+    def _row(self, index: int):
+        rows = getattr(self, "_rows", [])
+        return rows[index] if 0 <= index < len(rows) else None
+
+    def open_row(self, index: int) -> None:
+        """Doble clic: entra en la carpeta, o muestra el detalle del objeto."""
+        r = self._row(index)
+        if r is None:
+            return
+        if r.kind == "folder":
+            self.navigate(r.key)
+        else:
+            self.contents.selectRow(index)
+            self.detail_toggle.setChecked(True)
+
+    def _object_id(self, r) -> Optional[ObjectId]:
+        if r is None:
+            return None
+        if r.kind == "object":
+            kind, w, b, uid = r.key
+            return ObjectId(kind, uid, r.name, w, b)
+        if r.key[0] == "well":
+            return ObjectId("well", r.uid, r.name)
+        if r.key[0] == "wellbore":
+            return ObjectId("wellbore", r.uid, r.name, r.key[1])
+        return None
+
+    def _contents_selected(self) -> None:
+        rows = self.contents.selectionModel().selectedRows()
+        if not rows:
+            return  # al recargar la tabla no se pierde lo elegido en el árbol
+        r = self._row(rows[0].row())
+        oid = self._object_id(r)
+        if r is not None and oid is None and r.key and r.key[0] == "group":
+            data = {"group": r.key[1], "wellbore": ObjectId("wellbore", r.key[3],
+                                                                         self._names.get(r.key[3], ""), r.key[2])}
+        else:
+            data = {"id": oid} if oid else None
+            if data is None and self._folder[0] == "group":
+                data = {"group": self._folder[1],
+                        "wellbore": ObjectId("wellbore", self._folder[3], self._names.get(self._folder[3], ""),
+                                             self._folder[2])}
+        self._select_data(data)
+
+    def _select_data(self, data) -> None:
+        self._selected = data.get("id") if isinstance(data, dict) else None
+        self._context = self._wellbore_context(data)
+        self._detail_xml = ""
+        self._update_actions()
+        if self._selected:
+            self.c.load_details(self._selected)
+        else:
+            self._show_details(None, "")
+
+    def _tree_navigate(self, item: Optional[QTreeWidgetItem], _prev=None) -> None:
+        """Elegir en el árbol abre esa carpeta en el contenido (un objeto abre su carpeta)."""
+        data = item.data(0, _ROLE) if item else None
+        if not isinstance(data, dict) or not self.c.is_connected:
+            return
+        if "group" in data:
+            wb = data["wellbore"]
+            key = ("group", str(getattr(data["group"], "value", data["group"])), wb.uid_well, wb.uid)
+        else:
+            oid = data.get("id")
+            if oid is None:
+                return
+            key = {"well": ("well", oid.uid), "wellbore": ("wellbore", oid.uid_well, oid.uid)}.get(
+                oid.object_type, ("group", oid.object_type, oid.uid_well, oid.uid_wellbore))
+        if key != getattr(self, "_folder", None):
+            self.navigate(key)
+
+    def _path_of(self, oid: ObjectId) -> str:
+        labels = self.crumb_labels()
+        return " › ".join(labels + ([oid.name or oid.uid] if oid else []))
+
+    def copy_uid(self) -> None:
+        if self._selected:
+            QApplication.clipboard().setText(self._selected.uid)
+
+    def copy_path(self) -> None:
+        if self._selected:
+            QApplication.clipboard().setText(self._path_of(self._selected))
+
+    def download_to(self, path: str) -> None:
+        if self._selected and self._selected.object_type in ("log", "trajectory", "mudLog"):
+            self.message.show_message("Descargando…", "info")
+            self.c.download(self._selected, path)
+
+    def _download(self) -> None:
+        sel = self._selected
+        if not sel:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Descargar datos", f"{sel.name or sel.uid}.csv", "CSV (*.csv)")
+        if path:
+            self.download_to(path)
+
+    def _save_xml(self) -> None:
+        sel = self._selected
+        if not sel or not self._detail_xml:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Guardar XML", f"{sel.name or sel.uid}.xml", "XML (*.xml)")
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self._detail_xml)
+            self.message.show_message(f"XML guardado en {path}.", "info")
+
+    def context_menu(self) -> QMenu:
+        """Clic derecho: las acciones del objeto o la carpeta elegida, habilitadas según su tipo."""
+        menu = QMenu(self)
+        sel = self._selected
+        kind = sel.object_type if sel else ""
+        growing = kind in ("log", "trajectory", "mudLog")
+        rows = self.contents.selectionModel().selectedRows()
+        r = self._row(rows[0].row()) if rows else None
+        if r is not None and r.kind == "folder":
+            menu.addAction("Abrir", lambda: self.navigate(r.key))
+            menu.addSeparator()
+        for action in (self.new_well_btn, self.new_wellbore_btn, self.new_log_btn, self.new_traj_btn,
+                       self.new_mud_btn):
+            if action.isEnabled():
+                menu.addAction(f"Nuevo {action.text().lower()}…", action.trigger)
+        menu.addSeparator()
+        if growing:
+            menu.addAction("Agregar datos…", self._append)
+        if kind:
+            menu.addAction("Editar…", self._edit)
+        if growing:
+            menu.addAction("Descargar datos…", self._download)
+        if sel:
+            menu.addAction("Guardar XML…", self._save_xml)
+            menu.addAction("Copiar UID", self.copy_uid)
+            menu.addAction("Copiar ruta", self.copy_path)
+            menu.addSeparator()
+        if growing:
+            menu.addAction("Borrar datos…", self._delete_data)
+        if sel:
+            menu.addAction("Borrar…", self._delete)
+        return menu
+

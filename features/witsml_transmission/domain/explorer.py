@@ -28,6 +28,7 @@ class FolderRow:
     growing: bool
     last_change: str
     key: Optional[tuple]  # carpeta a la que lleva, o (tipo, pozo, wellbore, uid) del objeto
+    parent_names: tuple = ()  # (pozo, nombre) y (wellbore, nombre) que trae el servidor, para la ruta
 
 
 def folder_query(key: tuple) -> Optional[Tuple[ObjectType, str]]:
@@ -102,7 +103,8 @@ def parse_folder(key: tuple, xml_out: str) -> List[FolderRow]:
                                   ("well", uid)))
         elif kind == "wellbore":
             rows.append(FolderRow("folder", uid, name, "Wellbore", "", False, changed,
-                                  ("wellbore", el.get("uidWell", ""), uid)))
+                                  ("wellbore", el.get("uidWell", ""), uid),
+                                  ((el.get("uidWell", ""), _text(el, "nameWell")),)))
         else:
             if kind == "log":
                 is_time = "time" in _text(el, "indexType")
@@ -122,7 +124,9 @@ def parse_folder(key: tuple, xml_out: str) -> List[FolderRow]:
                 span, label = _span(_text(el, "startMd"), _text(el, "endMd"), sm.get("uom", "") if sm is not None else ""), \
                     _TYPE.get(kind, kind)
             rows.append(FolderRow("object", uid, name, label, span, growing, changed,
-                                  (kind, el.get("uidWell", ""), el.get("uidWellbore", ""), uid)))
+                                  (kind, el.get("uidWell", ""), el.get("uidWellbore", ""), uid),
+                                  ((el.get("uidWell", ""), _text(el, "nameWell")),
+                                   (el.get("uidWellbore", ""), _text(el, "nameWellbore")))))
     return sorted(rows, key=lambda r: r.name.lower())
 
 

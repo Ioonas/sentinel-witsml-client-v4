@@ -18,6 +18,7 @@ from features.witsml_transmission.application.well_service import WellService
 from features.witsml_transmission.domain import objects as obj
 from features.witsml_transmission.domain.survey import SurveyRow
 from features.witsml_transmission.domain.capabilities import DataObjectCap, ServerCapabilities
+from features.witsml_transmission.domain.explorer import FolderRow, folder_query, parse_folder
 from features.witsml_transmission.domain.models import ObjectType
 from features.witsml_transmission.domain.readers import ObjectId, trajectory_vs_azimuth
 from features.witsml_transmission.ports.wmls_port import WmlsPort
@@ -112,6 +113,7 @@ class WitsmlController(QObject):
     append_ready = Signal(object, object)     # ObjectId, frozenset de UIDs de sub-nodos existentes
     subnodes_ready = Signal(object, object)   # ObjectId, [(uid, detalle)] de estaciones o intervalos
     error = Signal(str)
+    folder_loaded = Signal(object, object)    # clave de carpeta, [FolderRow]
 
     def __init__(self, port_factory: PortFactory, pool: Optional[QThreadPool] = None) -> None:
         super().__init__()
@@ -200,6 +202,72 @@ class WitsmlController(QObject):
             return store.list_ids(ObjectType(key[1]), key[2], key[3])
 
         self._run(work, lambda items: self.children_loaded.emit(key, items))
+
+    def load_folder(self, key: tuple) -> None:
+        """Contenido de una carpeta con rango y último cambio (returnElements=requested); si el servidor no acepta
+        esa consulta, solo nombre y UID (id-only)."""
+        store = self._require()
+
+        def work():
+            query = folder_query(key)
+            if query is None:
+                return parse_folder(key, "")
+            object_type, template = query
+            try:
+                r = store._port.get_from_store(object_type, template, "returnElements=requested")
+                if r.result.ok:
+                    return parse_folder(key, r.xml_out)
+            except Exception:  # noqa: BLE001 - se intenta la consulta mínima
+                pass
+            if key[0] == "root":
+                ids = store.list_ids(ObjectType.WELL)
+            elif key[0] == "well":
+                ids = store.list_ids(ObjectType.WELLBORE, key[1])
+            else:
+                ids = store.list_ids(ObjectType(key[1]), key[2], key[3])
+            rows = []
+            for i in ids:
+                if i.object_type == "well":
+                    rows.append(FolderRow("folder", i.uid, i.name or i.uid, "Pozo", "", False, "", ("well", i.uid)))
+                elif i.object_type == "wellbore":
+                    rows.append(FolderRow("folder", i.uid, i.name or i.uid, "Wellbore", "", False, "",
+                                          ("wellbore", i.uid_well, i.uid)))
+                else:
+                    rows.append(FolderRow("object", i.uid, i.name or i.uid, i.object_type, "", False, "",
+                                          (i.object_type, i.uid_well, i.uid_wellbore, i.uid)))
+            return sorted(rows, key=lambda r: r.name.lower())
+
+        self._run(work, lambda rows: self.folder_loaded.emit(key, rows))
+
+    def download(self, item: ObjectId, path: str) -> None:
+        """Datos del objeto a CSV (encabezado de mnemónicos y unidades), leídos por tramos."""
+        store = self._require()
+
+        def work() -> str:
+            import csv
+            kind = item.object_type
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f)
+                if kind == "log":
+                    data, _ = store.read_log(item.uid_well, item.uid_wellbore, item.uid)
+                    writer.writerow(data.mnemonics)
+                    writer.writerow(data.units)
+                    writer.writerows(data.rows)
+                    n = len(data.rows)
+                else:
+                    reader = store.read_trajectory if kind == "trajectory" else store.read_mudlog
+                    items, _ = reader(item.uid_well, item.uid_wellbore, item.uid)
+                    columns = []
+                    for s in items:
+                        columns += [c for c in s.values if c not in columns]
+                    writer.writerow(["uid", *columns])
+                    for s in items:
+                        writer.writerow([s.uid, *[s.values.get(c, "") for c in columns]])
+                    n = len(items)
+            label = {"log": "filas", "trajectory": "estaciones"}.get(kind, "intervalos")
+            return f"Descargado: {n} {label} en {path}."
+
+        self._run(work, self.saved.emit)
 
     def load_details(self, item: ObjectId) -> None:
         store = self._require()
