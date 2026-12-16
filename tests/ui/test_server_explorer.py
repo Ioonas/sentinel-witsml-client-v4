@@ -118,3 +118,80 @@ def test_saving_reloads_the_current_folder(setup):
     controller.saved.emit("ok")
     settle(app, controller)
     assert "Tercero" in names(panel)
+
+
+# ---- refinamiento: visor, conexión plegada, árbol oculto, columnas ----------------------------
+
+def test_double_click_on_object_opens_the_view_tab(setup):
+    app, port, controller, panel = world(setup)
+    panel.navigate(("group", "log", "W1", "B1"))
+    settle(app, controller)
+    panel.open_row(0)
+    settle(app, controller)
+    assert panel.tabs.currentWidget() is panel.viewer and panel._view_item.uid == "L1"
+    assert panel.viewer.current() in (panel.viewer.log_view, panel.viewer.empty)
+
+
+def test_late_view_result_for_other_object_is_ignored(setup):
+    app, port, controller, panel = world(setup)
+    from features.witsml_transmission.domain.readers import ObjectId
+    panel._view_item = ObjectId("log", "L1", "Tiempo real", "W1", "B1")
+    panel.viewer.show_message("esperando")
+    controller.view_loaded.emit(ObjectId("log", "OTRO", "", "W1", "B1"), ("message", "tarde"))
+    assert panel.viewer.empty.text() == "esperando"
+
+
+def test_connection_row_folds_when_connected(setup):
+    app, port, controller, panel = world(setup)
+    assert panel.conn_row.isHidden() and not panel.conn_summary.isHidden()
+    assert "svc" in panel.conn_summary_label.text()
+    panel.change_conn_btn.click()
+    assert not panel.conn_row.isHidden()
+
+
+def test_tree_hidden_by_default_and_toggles(setup):
+    app, port, controller, panel = world(setup)
+    assert panel.tree_pane.isHidden()
+    panel.tree_btn.setChecked(True)
+    assert not panel.tree_pane.isHidden()
+    panel.tree_btn.setChecked(False)
+
+
+def test_contents_have_three_columns_with_uid_in_tooltip(setup):
+    app, port, controller, panel = world(setup)
+    t = panel.contents
+    assert [t.horizontalHeaderItem(c).text() for c in range(t.columnCount())] == ["Nombre", "Tipo", "Rango"]
+    assert "W1" in t.item(names(panel).index("Pozo uno"), 0).toolTip()
+
+
+def test_frequent_actions_are_icon_buttons_with_tooltips(setup):
+    app, port, controller, panel = world(setup)
+    for b in (panel.refresh_btn, panel.view_btn, panel.append_btn, panel.edit_btn, panel.download_btn,
+              panel.back_btn, panel.fwd_btn, panel.up_btn, panel.tree_btn, panel.detail_toggle):
+        assert b.text() == "" and " · " in b.toolTip() and b.accessibleName()
+    assert panel.delete_btn.text() == "Borrar"  # lo destructivo conserva el texto
+
+
+def test_follow_reloads_view_on_timer(setup):
+    app, port, controller, panel = world(setup)
+    panel.navigate(("group", "log", "W1", "B1"))
+    settle(app, controller)
+    panel.open_row(0)
+    settle(app, controller)
+    calls = []
+    controller.load_view = lambda item, curves=(): calls.append(item.uid)
+    panel.viewer.follow.setEnabled(True)  # el falso no marca el log como creciente
+    panel.viewer.follow.setChecked(True)
+    panel._follow_timer.timeout.emit()
+    assert calls == ["L1", "L1"] and panel._follow_timer.isActive()
+    panel.viewer.follow.setChecked(False)
+    assert not panel._follow_timer.isActive()
+
+
+def test_follow_disabled_for_objects_that_do_not_grow(setup):
+    app, port, controller, panel = world(setup)
+    panel.navigate(("group", "log", "W1", "B1"))
+    settle(app, controller)
+    panel._rows[0] = panel._rows[0].__class__(**{**panel._rows[0].__dict__, "growing": False})
+    panel.open_row(0)
+    assert not panel.viewer.follow.isEnabled() and "no está creciendo" in panel.viewer.follow.toolTip()

@@ -382,11 +382,12 @@ class SurveyPreview(QWidget):
         grid = pal.color(QPalette.ColorRole.Mid)
         w, h = self.width(), self.height()
         half = w // 2
-        panels = [(QRectF(8, 24, half - 16, h - 40), "Planta (N arriba, E a la derecha)",
-                   [(ew, ns) for ns, ew, _, _ in self.points], False),
-                  (QRectF(half + 8, 24, half - 16, h - 40), "Perfil (TVD hacia abajo)",
-                   [(vs, tvd) for _, _, tvd, vs in self.points], True)]
-        for rect, title, pts, down in panels:
+        fh = painter.fontMetrics().height()
+        panels = [(QRectF(8, 24, half - 16, h - 32 - fh), "Planta (N arriba, E a la derecha)",
+                   [(ew, ns) for ns, ew, _, _ in self.points], False, ("E/W", "N/S")),
+                  (QRectF(half + 8, 24, half - 16, h - 32 - fh), "Perfil (TVD hacia abajo)",
+                   [(vs, tvd) for _, _, tvd, vs in self.points], True, ("Sec. vert.", "TVD"))]
+        for rect, title, pts, down, (xname, yname) in panels:
             painter.setPen(text)
             painter.drawText(QPointF(rect.left(), rect.top() - 8), title)
             painter.setPen(grid)
@@ -396,6 +397,9 @@ class SurveyPreview(QWidget):
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Sin estaciones suficientes")
                 continue
             xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            painter.setPen(pal.color(QPalette.ColorRole.PlaceholderText))
+            painter.drawText(QRectF(rect.left(), rect.bottom() + 2, rect.width(), fh), Qt.AlignmentFlag.AlignLeft,
+                             f"{xname} {min(xs):.0f} … {max(xs):.0f} · {yname} {min(ys):.0f} … {max(ys):.0f} {self.unit}")
             span = max(max(xs) - min(xs), max(ys) - min(ys), 1e-6)
             cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
             scale = (min(rect.width(), rect.height()) - 16) / span

@@ -84,3 +84,12 @@ def test_lith_colors():
 def test_log_view_sorts_decreasing_index():
     view = log_view(LogData(["MD", "A"], ["m", ""], [["3", "30"], ["2", "20"], ["1", "10"]]))
     assert view.index == [1.0, 2.0, 3.0] and view.tracks[0].values == [10.0, 20.0, 30.0]
+
+
+def test_nice_ticks_round_depths_and_times():
+    from features.object_viewer.domain.view_data import nice_ticks
+    assert nice_ticks(2031.5, 3531.0) == [2200.0, 2400.0, 2600.0, 2800.0, 3000.0, 3200.0, 3400.0]
+    assert nice_ticks(0.0, 1.0)[:3] == [0.0, 0.2, 0.4]
+    ticks = nice_ticks(0.0, 7200.0, time_index=True)  # dos horas
+    assert all(t % 900 == 0 for t in ticks) and 4 <= len(ticks) <= 9
+    assert nice_ticks(5.0, 5.0) == [5.0]

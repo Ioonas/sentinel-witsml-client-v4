@@ -40,6 +40,12 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
         padding-right: 22px; }}
     QToolButton#Primary:disabled {{ background: {p.bg_elevated}; color: {p.text_disabled};
         border-color: {p.border_default}; }}
+    QToolButton[iconOnly="true"] {{ padding: 5px; }}
+    QToolButton[iconOnly="true"]:checked {{ background: {p.bg_surface}; border-color: {p.focus}; }}
+    QToolButton:hover {{ border-color: {p.focus}; }}
+    QToolButton[crumb="true"] {{ background: transparent; border: none; padding: 4px 4px; color: {p.text_secondary}; }}
+    QToolButton[crumb="true"]:hover {{ color: {p.text_primary}; text-decoration: underline; }}
+    QToolButton[crumb="true"]:disabled {{ color: {p.text_primary}; font-weight: 600; }}
     QToolButton::menu-indicator {{ subcontrol-position: right center; right: 6px; }}
     QCheckBox::indicator, QListWidget::indicator, QTableWidget::indicator, QRadioButton::indicator {{
         width: 14px; height: 14px; border: 1px solid {p.text_secondary}; background: {p.bg_surface}; }}

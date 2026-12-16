@@ -114,6 +114,7 @@ class WitsmlController(QObject):
     subnodes_ready = Signal(object, object)   # ObjectId, [(uid, detalle)] de estaciones o intervalos
     error = Signal(str)
     folder_loaded = Signal(object, object)    # clave de carpeta, [FolderRow]
+    view_loaded = Signal(object, object)      # ObjectId, (tipo, datos) para la pestaña Vista
 
     def __init__(self, port_factory: PortFactory, pool: Optional[QThreadPool] = None) -> None:
         super().__init__()
@@ -278,6 +279,33 @@ class WitsmlController(QObject):
             return f"Descargado: {n} {label} en {path}."
 
         self._run(work, self.saved.emit)
+
+    def load_view(self, item: ObjectId, curves=()) -> None:
+        """Datos para dibujar el objeto: ("log", LogView), ("trajectory", (puntos, marcadas, uom)),
+        ("mudLog", [Interval]) o ("message", texto)."""
+        from features.object_viewer.domain.view_data import log_view, mudlog_intervals, survey_points
+        from features.witsml_transmission.domain import readers
+
+        store = self._require()
+        kind = item.object_type
+
+        def work():
+            if kind == "log":
+                header = store.get_header(ObjectType.LOG, item.uid_well, item.uid_wellbore, item.uid).xml_out
+                data, _ = store.read_log(item.uid_well, item.uid_wellbore, item.uid,
+                                         time_index=readers.log_is_time_indexed(header))
+                return ("log", log_view(data, curves))
+            if kind == "trajectory":
+                stations, _ = store.read_trajectory(item.uid_well, item.uid_wellbore, item.uid)
+                uom = next((s.values.get("md_uom") for s in stations if s.values.get("md_uom")), "m")
+                points, flagged = survey_points(stations, uom)
+                return ("trajectory", (points, flagged, uom))
+            if kind == "mudLog":
+                intervals, _ = store.read_mudlog(item.uid_well, item.uid_wellbore, item.uid)
+                return ("mudLog", mudlog_intervals(intervals))
+            return ("message", "La vista gráfica está disponible para logs, trayectorias y mudLogs.")
+
+        self._run(work, lambda payload: self.view_loaded.emit(item, payload))
 
     def load_details(self, item: ObjectId) -> None:
         store = self._require()

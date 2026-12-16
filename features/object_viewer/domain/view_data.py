@@ -86,6 +86,26 @@ def decimate(index: Sequence[float], values: Sequence[Optional[float]], pixels: 
     return out
 
 
+_TIME_STEPS = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400)
+
+
+def nice_ticks(lo: float, hi: float, target: int = 6, time_index: bool = False) -> List[float]:
+    """Marcas redondas dentro de [lo, hi]: 1-2-5 × 10^n, o pasos de reloj si el índice es de tiempo."""
+    import math
+    span = hi - lo
+    if span <= 0:
+        return [lo]
+    raw = span / target
+    if time_index:
+        step = min(_TIME_STEPS, key=lambda st: abs(st - raw)) if raw <= 86400 else math.ceil(raw / 86400) * 86400
+    else:
+        mag = 10 ** math.floor(math.log10(raw))
+        step = min((m * mag for m in (1, 2, 5, 10)), key=lambda st: abs(st - raw))  # el paso redondo más cercano
+    first = math.ceil(lo / step) * step
+    count = int((hi - first) / step + 1e-9) + 1
+    return [round(first + k * step, 10) for k in range(count)]
+
+
 def survey_points(stations: Sequence[Station], uom: str = "m"):
     """Puntos (N/S, E/W, TVD, sección vertical) y estaciones con dogleg alto; lo que falte se calcula."""
     def num(s: Station, key: str) -> Optional[float]:

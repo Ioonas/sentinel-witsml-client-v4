@@ -7,7 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
-from features.object_viewer.domain.view_data import Interval, LogView, decimate, lith_color
+from features.object_viewer.domain.view_data import Interval, LogView, decimate, lith_color, nice_ticks
 from ui.styles.tokens import palette_named
 
 AXIS_W = 78
@@ -19,9 +19,10 @@ def _pal():
     return palette_named((app.property("theme_name") if app else None) or "dark")
 
 
-def _fmt_index(value: float, time_index: bool) -> str:
+def _fmt_index(value: float, time_index: bool, span: float = 0.0) -> str:
     if time_index:
-        return datetime.fromtimestamp(value).strftime("%d/%m %H:%M:%S")
+        fmt = "%H:%M:%S" if span < 600 else "%H:%M" if span < 86400 else "%d/%m %H:%M"
+        return datetime.fromtimestamp(value).strftime(fmt)
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
@@ -89,7 +90,11 @@ class LogTracksView(QWidget):
         self.update()
 
     # ---- geometría --------------------------------------------------------------------
+    def _header_h(self) -> int:
+        return 2 * QFontMetrics(self.font()).height() + 10  # nombre y escala, crece con letra grande
+
     def _plot(self) -> QRectF:
+        HEADER_H = self._header_h()
         return QRectF(AXIS_W, HEADER_H, max(10, self.width() - AXIS_W - 8), max(10, self.height() - HEADER_H - 8))
 
     def _y(self, value: float, plot: QRectF) -> float:
@@ -157,19 +162,20 @@ class LogTracksView(QWidget):
         width = plot.width() / n
         fm = QFontMetrics(self.font())
         a, b = self._range
-        # eje del índice con 6 marcas
-        for k in range(7):
-            value = a + (b - a) * k / 6
+        HEADER_H = self._header_h()
+        # eje del índice con marcas redondas (1-2-5, o pasos de reloj)
+        for value in nice_ticks(a, b, max(3, int(plot.height() // (fm.height() * 3))), self.view.time_index):
             y = self._y(value, plot)
             p.setPen(QPen(grid, 1, Qt.PenStyle.DotLine))
             p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
             p.setPen(muted)
-            label = _fmt_index(value, self.view.time_index)
+            label = _fmt_index(value, self.view.time_index, b - a)
             p.drawText(QRectF(0, y - fm.height() / 2, AXIS_W - 6, fm.height()),
                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, label)
         p.setPen(muted)
+        index_label = f"{self.view.index_name} ({self.view.index_unit})" if self.view.index_unit else self.view.index_name
         p.drawText(QRectF(0, 4, AXIS_W - 6, HEADER_H - 8), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
-                   f"{self.view.index_name}\n{self.view.index_unit}".strip())
+                   fm.elidedText(index_label, Qt.TextElideMode.ElideRight, AXIS_W - 6))
         idx = self.view.index
         i0, i1 = max(0, bisect_left(idx, a) - 1), min(len(idx), bisect_right(idx, b) + 1)
         for k, track in enumerate(self.view.tracks):
@@ -265,8 +271,7 @@ class MudLogColumnView(QWidget):
         def y_of(d: float) -> float:
             return rect.top() + (d - top) / span * rect.height()
 
-        for k in range(7):
-            d = top + span * k / 6
+        for d in nice_ticks(top, top + span, max(3, int(rect.height() // (fm.height() * 3)))):
             y = y_of(d)
             p.setPen(muted)
             p.drawText(QRectF(0, y - fm.height() / 2, AXIS_W - 6, fm.height()),

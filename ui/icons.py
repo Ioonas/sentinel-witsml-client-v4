@@ -80,3 +80,4 @@ def icon_button(button: QAbstractButton, name: str, tip: str, role: str = "text"
     button.setToolTip(tip)
     button.setAccessibleName(tip.split(" · ")[0])
     button.setIconSize(QSize(18, 18))
+    button.setProperty("iconOnly", True)  # la hoja de estilo le quita el relleno de los botones de texto
