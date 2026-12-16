@@ -182,11 +182,13 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
     rows = [(e.text or "").split(",") for e in _all(root, "data")]
     decreasing = _text(root, "direction") == "decreasing"
 
-    if ctx.code == -1056 and rows:
-        bad = _out_of_order(rows, decreasing)
-        if bad:
-            a, b = bad[0]
-            d.findings.append(f"{_plural(len(bad), 'salto', 'saltos')} de orden; el primero: {b} viene después de {a}.")
+    disorder = _out_of_order(rows, decreasing) if rows else []
+    if (ctx.code == -1056 and rows) or disorder:  # también con otro código: evita un segundo rechazo
+        if disorder:
+            a, b = disorder[0]
+            extra = "" if ctx.code == -1056 else "Además: "
+            d.findings.append(f"{extra}{_plural(len(disorder), 'salto', 'saltos')} de orden; el primero: {b} viene "
+                              f"después de {a}.")
         d.fixes.append(Fix("sort_rows", "Ordenar las filas", "Ordena por índice y quita los índices repetidos."))
     if ctx.code == -1051 and rows and mnemonics:
         bad = _bad_rows(rows, len(mnemonics))
@@ -205,6 +207,7 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
                                "Reemplaza cada unidad desconocida por la sugerida en todo el XML."))
     if ctx.code == -452:
         curves = {(_text(c, "mnemonic")): _text(c, "unit") for c in _all(root, "logCurveInfo")}
+        curves.update(server_units(ctx.message))  # el DataStore dice en su mensaje qué unidad espera
         listed = [u.strip() for u in _text(root, "unitList").split(",")]
         if curves and mnemonics:
             expected = [curves.get(m, u) for m, u in zip(mnemonics, listed + [""] * len(mnemonics))]
@@ -338,11 +341,12 @@ def apply_fix(fix_id: str, ctx: ErrorContext, *, max_nodes: int = 10000, max_poi
                        summary="Unidades: " + ", ".join(f"{a} → {b}" for a, b in mapping.items()) + ".")
     if fix_id == "rebuild_unitlist":
         curves = {_text(c, "mnemonic"): _text(c, "unit") for c in _all(root, "logCurveInfo")}
+        curves.update(server_units(ctx.message))
         for ul in _all(root, "unitList"):
             old = [u.strip() for u in (ul.text or "").split(",")]
             ul.text = ",".join(curves.get(m, u) for m, u in zip(mnemonics, old + [""] * len(mnemonics)))
         xml = _serialize(root)
-        return replace(result, xml_in=xml, batches=[xml], summary="unitList rearmada desde logCurveInfo.")
+        return replace(result, xml_in=xml, batches=[xml], summary="unitList rearmada con las unidades de las curvas.")
     if fix_id == "swap_top_bottom":
         swapped = []
         for iv in _bad_intervals(root):
@@ -388,6 +392,15 @@ def fix_rows(fix_id: str, rows: Rows, mnemonics: Sequence[str], decreasing: bool
         bad = set(_bad_rows(rows, len(mnemonics)))
         return [r for i, r in enumerate(rows) if i not in bad], f"{_plural(len(bad), 'fila quitada', 'filas quitadas')}"
     raise ValueError(f"Corrección desconocida para filas: {fix_id}")
+
+
+_UNIT_MISMATCH = re.compile(r"unidad de '([^']+)' en unitList \('([^']*)'\) no coincide con logCurveInfo "
+                            r"\('([^']*)'\)")
+
+
+def server_units(message: str) -> Dict[str, str]:
+    """{mnemónico: unidad del log} leídos del mensaje -452 del DataStore."""
+    return {m: log_unit for m, _, log_unit in _UNIT_MISMATCH.findall(message or "")}
 
 
 _MISSING = re.compile(r"no tiene las curvas (.+?) del perfil")

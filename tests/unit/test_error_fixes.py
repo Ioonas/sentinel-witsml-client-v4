@@ -122,3 +122,14 @@ def test_other_problems_are_reported_and_fixed_together():
     r = apply_fix("all", d.context)
     assert "<unitList>m,ft/h</unitList>" in r.xml_in and r.xml_in.index("<data>99,2") < r.xml_in.index("<data>100,1")
     assert "reordenada" in r.summary and "ft/hr → ft/h" in r.summary
+
+
+def test_unitlist_rebuilt_from_the_server_message():
+    msg = "La unidad de 'ROPA' en unitList ('m/h') no coincide con logCurveInfo ('min/m')."
+    xml = log([("10", "1"), ("12", "1"), ("11", "1")])
+    d = diagnose(ErrorContext("UpdateInStore", "log", -452, msg, xml))
+    assert any("ROPA: m/h → min/m" in f for f in d.findings)
+    assert ids(d)[0] == "all" and "rebuild_unitlist" in ids(d) and "sort_rows" in ids(d)
+    r = apply_fix("all", d.context)
+    assert "<unitList>m,min/m</unitList>" in r.xml_in
+    assert r.xml_in.index("<data>11,1") < r.xml_in.index("<data>12,1")

@@ -42,3 +42,7 @@ Registro local de todo lo que el cliente escribe en el servidor: altas, actualiz
 
 Los cambios de nivel de la cola en disco y las decisiones sobre lotes rechazados también quedan aquí: «Cola en aviso», «Cola alta», «Cola crítica», «Cola normal», «Lote a cuarentena» y «Filas descartadas». Ver `docs/cola-de-transmision.md`.
 
+## Cómo corregirlo
+
+El detalle de un error del servidor («Ver detalle y corregir…») incluye la sección «Cómo corregirlo», con la explicación, los hallazgos y las correcciones con vista previa y reenvío confirmado. Ver `docs/correccion-de-errores.md`.
+

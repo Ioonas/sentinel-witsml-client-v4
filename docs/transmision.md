@@ -48,3 +48,24 @@ Un destino recibe sus propios canales si los tiene («Solo estos para este desti
 ## Verificado en vivo
 
 `tests/integration/test_live_transmission.py` (15-dic-2026): desde un servidor del catálogo con la contraseña de la sesión, se crearon un pozo y un wellbore SWC-TEST y se listaron pozos, wellbores y logs contra el DataStore; al terminar se borraron.
+
+## Novedades del 16-dic-2026
+
+- **Primeros pasos.** Sin fuentes, la página muestra los cuatro pasos (servidor de destino, perfil, fuente y destinos), con lo hecho marcado y el siguiente botón resaltado. «Crear perfil…» abre el asistente en Mapeo.
+- **Servidores en línea.**
+  - Cada 30 s, al abrir la app, al cambiar una contraseña o con «Comprobar servidores», se hace `GetVersion` a cada servidor que usa algún destino. El resultado puede ser: En línea (con latencia), Sin conexión, Servidor ocupado, Falta la contraseña o Contraseña rechazada.
+  - La columna Servidor lo muestra con un punto de color, con el detalle en el tooltip, y la tarjeta Destinos cuenta cuántos servidores están en línea y cuántos sin conexión, aunque la fuente esté detenida.
+  - Tras un 401/403 no se vuelve a probar con la misma contraseña, para no bloquear la cuenta.
+- **Log al momento.** En el selector, «＋ Log nuevo…» con nombre crea el log en el servidor al pulsar «Crear log y usarlo», con la curva índice y todas las curvas del perfil.
+- **Duplicar transmisión.** «Duplicar…» copia conexión, perfil, canales y destinos con un nombre libre («(copia)»). Los destinos de la copia quedan sin log, para que dos fuentes no escriban en el mismo, y la página dice el siguiente paso. Un destino incompleto aparece como «Incompleto: …».
+- **Rechazos y corrección.**
+  - La barra de rechazo aparece sobre las pestañas, con el primer destino rechazado aunque no haya fila elegida, y trae «Cómo corregirlo…».
+  - «Cuarentena (N)» abre los lotes apartados y «Contraseña…» queda en la barra de Destinos.
+  - Ver `docs/correccion-de-errores.md`.
+- **Fuentes WITS0.** Quedó para la conexión, la consola y las tramas, con «Abrir en Transmisión». La tabla de destinos ya no está ahí.
+- **Selectores al día.** Perfiles, fuentes, servidores y objetos nuevos aparecen sin reabrir la sección:
+  - Transmisión escucha perfiles, servidores y la conexión del panel;
+  - Mapeo actualiza su lista sin perder la edición en curso;
+  - el asistente agrega las fuentes que empiezan a recibir;
+  - lo que Transmisión crea en un servidor aparece en el árbol del panel Servidor WMLS si es el mismo servidor.
+
