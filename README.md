@@ -2,7 +2,7 @@
 
 Cliente WMLS 1.4.1.1 para Sentinel RT&WS WITSML DataStore 1.0.3.
 
-**Estado:** Fase 1. La capa de servicio cubre la API WMLS completa del DataStore. El panel *Servidor WMLS* funciona como explorador de archivos del servidor (ruta, Atrás/Adelante/Arriba, filtro, menú contextual y descarga a CSV; ver `docs/explorador-servidor.md`) y permite conectar, explorar `well → wellbore → log / trayectoria / mudLog`, ver resumen y XML, crear y editar pozos y wellbores; crear log (profundidad o tiempo), trayectoria y mudLog con datos pegados desde Excel o CSV; agregar filas, estaciones o intervalos; borrar filas por rango, una curva, estaciones o intervalos; renombrar; y borrar objetos de abajo hacia arriba. Los datos que exige cada objeto están en `docs/datos-de-creacion.md`.
+**Estado:** Fase 1. La capa de servicio cubre la API WMLS completa del DataStore. El panel *Servidor WMLS* funciona como explorador de archivos del servidor (ruta, Atrás/Adelante/Arriba, filtro, menú contextual y descarga a CSV; ver `docs/explorador-servidor.md`), dibuja logs, trayectorias y mudLogs en la pestaña Vista (`docs/visor-de-objetos.md`) y permite conectar, explorar `well → wellbore → log / trayectoria / mudLog`, ver resumen y XML, crear y editar pozos y wellbores; crear log (profundidad o tiempo), trayectoria y mudLog con datos pegados desde Excel o CSV; agregar filas, estaciones o intervalos; borrar filas por rango, una curva, estaciones o intervalos; renombrar; y borrar objetos de abajo hacia arriba. Los datos que exige cada objeto están en `docs/datos-de-creacion.md`.
 
 Los paneles *Fuentes WITS0* y *Mapeo de canales* reciben datos WITS nivel 0 por TCP, UDP o serie y los envían a un log del servidor en tiempo real (`docs/wits0-y-mapeo.md`). Para puertos serie instala `pyserial`.
 
@@ -45,3 +45,5 @@ pytest
 Las pruebas de esquema usan `WITSML_XSD_DIR`; las de integración usan `WMLS_URL`, `WMLS_USER`, `WMLS_PASS` y, para escribir, `WMLS_ALLOW_WRITES=1`. Sin esas variables se omiten.
 
 Las dependencias de Python 3.14 se verifican en la Fase 1.
+
+Íconos: Lucide (licencia ISC), en `assets/icons/` con su licencia.

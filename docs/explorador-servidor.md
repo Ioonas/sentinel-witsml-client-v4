@@ -6,29 +6,19 @@ Diseño: `docs/superpowers/specs/2026-12-16-explorador-servidor-design.md`.
 
 ## La página
 
-- **Barra de navegación**, debajo de las acciones:
-  - Atrás (Alt+←), Adelante (Alt+→) y Arriba (Retroceso);
-  - la ruta, por ejemplo «Servidor › Akal 7 › Agujero principal › Logs»: cada tramo es un botón que lleva a esa carpeta, y el último, donde estás, queda deshabilitado;
-  - un filtro de la carpeta actual que busca por nombre o por UID;
-  - «Detalle», que muestra u oculta el panel de resumen y XML para dar más ancho a la tabla.
-- **Tres paneles:**
-  1. el árbol de siempre; elegir algo en él abre su carpeta;
-  2. el contenido de la carpeta, con las columnas Nombre, Tipo, UID, Rango y Último cambio. Los objetos que siguen creciendo (`objectGrowing`) llevan «●» en el rango. Los nombres largos se recortan al centro y se ven completos en el tooltip;
-  3. el detalle (Resumen y XML) del objeto elegido, sea en el árbol o en la carpeta.
-- **Doble clic** entra en una carpeta, o muestra el detalle si es un objeto.
-- **Clic derecho**, en el árbol o en la tabla, abre un menú con las acciones del tipo elegido:
-  - Abrir;
-  - Nuevo (lo que se puede crear ahí);
-  - Agregar datos…;
-  - Editar…;
-  - Descargar datos… (CSV);
-  - Guardar XML…;
-  - Copiar UID y Copiar ruta;
-  - Borrar datos… y Borrar….
-- **Estados de la carpeta:**
-  - «Cargando…» mientras responde el servidor;
-  - una carpeta vacía dice qué falta e invita a usar «Nuevo»;
-  - después de guardar o borrar, la carpeta se vuelve a cargar.
+- **Conexión plegada:** una vez conectado, la fila de conexión se reduce a «cuenta @ servidor · versión». El botón del enchufe la despliega para desconectar o cambiar de cuenta.
+- **Una sola barra:**
+  - a la izquierda, Atrás (Alt+←), Adelante (Alt+→), Arriba (Retroceso) y la ruta; cada tramo de la ruta lleva a esa carpeta y el último, donde estás, va en negritas;
+  - después, Nuevo, Actualizar (F5), Ver, Agregar datos, Editar y Descargar, con íconos;
+  - luego el filtro y los botones para mostrar el árbol y el detalle;
+  - al final, Borrar datos… y Borrar, que conservan su texto.
+- **Paneles:**
+  1. el árbol, oculto por defecto (el botón lo muestra y la app recuerda la elección);
+  2. el contenido de la carpeta: Nombre con ícono por tipo, Tipo y Rango («●» si crece). El UID y el último cambio van en el tooltip de la fila;
+  3. el detalle, con las pestañas Vista (ver `docs/visor-de-objetos.md`), Resumen y XML.
+- **Doble clic:** sobre una carpeta entra en ella; sobre un log, trayectoria o mudLog lo abre en la Vista.
+- **Clic derecho:** en el árbol o en la tabla abre las acciones del tipo elegido.
+- **Estados:** «Cargando…»; carpeta vacía con invitación a «Nuevo»; desconectado, la indicación de conectarse; después de guardar o borrar, la carpeta se recarga.
 
 ## Cómo se consulta
 
