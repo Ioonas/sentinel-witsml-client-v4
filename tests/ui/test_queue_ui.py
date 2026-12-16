@@ -264,3 +264,39 @@ def test_fix_rejected_batch_in_place_and_retry(world):
     assert "reordenada" in summary
     run(w, 3)
     assert w["ctrl"].queued("Equipo") == 0  # se reintentó y salió
+
+
+def test_how_to_fix_from_the_rejection_bar_and_quarantine_dialog(world):
+    from features.error_fixes.application.fix_service import FixService
+    from features.transmission.presentation.transmission_panel import TransmissionPanel
+    w = world
+    panel = TransmissionPanel(w["ctrl"], fixer=FixService(w["ctrl"]))
+    panel.select("Equipo")
+    w["ctrl"].start("Equipo")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    run(w)
+    w["port"].fail_next["update"] = WmlsResult(-1056, "fuera de orden")
+    feed(w, 100, 101)
+    run(w, 3)
+    assert panel.fix_btn.isVisibleTo(panel)
+    dlg = panel.open_fix()
+    assert "orden" in dlg.view.title.text().lower()
+    dlg.run_fix("sort_rows")
+    assert "Corregido en la cola" in dlg.view.result.text()
+    run(w, 3)
+    assert w["ctrl"].queued("Equipo") == 0
+    dlg.close()
+    # Un segundo rechazo apartado a cuarentena se reintegra desde su diálogo.
+    w["port"].fail_next["update"] = WmlsResult(-1056, "fuera de orden")
+    feed(w, 102, 103)
+    run(w, 3)
+    w["ctrl"].set_aside("Equipo", "Respaldo")
+    panel.tabs.setCurrentIndex(1)
+    panel.dest_table.selectRow(0)
+    assert panel.quarantine_btn.text() == "Cuarentena (2)" and panel.quarantine_btn.isEnabled()
+    q = panel.open_quarantine()
+    assert q.batches.count() == 1
+    q.apply("sort_rows")
+    q.requeue()
+    run(w, 3)
+    assert q.batches.count() == 0 and w["ctrl"].queued("Equipo") == 0

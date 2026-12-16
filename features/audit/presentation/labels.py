@@ -7,11 +7,11 @@ OPERATIONS = {"AddToStore": "Alta", "UpdateInStore": "Actualización", "DeleteFr
               "SourceSilent": "Fuente callada", "SourceResumed": "Fuente reanudada",
               "QueueNormal": "Cola normal", "QueueWarning": "Cola en aviso", "QueueHigh": "Cola alta",
               "QueueCritical": "Cola crítica", "QueueSetAside": "Lote a cuarentena",
-              "QueueDiscarded": "Filas descartadas"}
+              "QueueDiscarded": "Filas descartadas", "QueueRequeued": "Lote reintegrado"}
 # Eventos del equipo (fuentes y cola): aviso, no error del servidor.
 WARNINGS = {"SourceSilent", "QueueWarning", "QueueHigh", "QueueCritical", "QueueSetAside", "QueueDiscarded"}
 SOURCE_EVENTS = {"SourceSilent", "SourceResumed", "QueueNormal", "QueueWarning", "QueueHigh", "QueueCritical",
-                 "QueueSetAside", "QueueDiscarded"}  # sin intercambio con el servidor: el detalle es solo la ficha
+                 "QueueSetAside", "QueueDiscarded", "QueueRequeued"}  # sin intercambio con el servidor: el detalle es solo la ficha
 
 
 def when(iso: str) -> str:

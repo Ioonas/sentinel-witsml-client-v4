@@ -49,11 +49,12 @@ def _cells(e: AuditEntry):
 
 class AuditPanel(QWidget):
     def __init__(self, log: AuditLog, gate: Optional[LicenseGate] = None,
-                 xml_store: Optional[AuditXmlStore] = None) -> None:
+                 xml_store: Optional[AuditXmlStore] = None, fixer=None) -> None:
         super().__init__()
         self.gate = gate or AllowAllGate()
         self.log = log
         self.xml_store = xml_store
+        self.fixer = fixer  # FixService: correcciones desde el detalle de un error
         self._bridge = _Bridge()
         self._bridge.arrived.connect(self._prepend)
         log.subscribe(self._bridge.arrived.emit)
@@ -195,7 +196,7 @@ class AuditPanel(QWidget):
     def open_detail(self, row: int) -> AuditDetailDialog:
         e = self.entry_at(row)
         xml = self.xml_store.get(e.id) if (self.xml_store and not e.ok) else None
-        return AuditDetailDialog(self, e, xml)
+        return AuditDetailDialog(self, e, xml, fixer=self.fixer)
 
     def _open_selected(self) -> None:
         rows = self.table.selectionModel().selectedRows()

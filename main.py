@@ -19,6 +19,7 @@ from features.audit.adapters.auditing_port import AuditingWmlsPort
 from features.audit.presentation.audit_panel import AuditPanel
 from features.channel_mapping.presentation.mapping_panel import MappingPanel
 from features.settings.presentation.settings_panel import SettingsPanel
+from features.error_fixes.application.fix_service import FixService
 from features.transmission.presentation.transmission_panel import TransmissionPanel
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.wits0_ingestion.presentation.sources_panel import SourcesPanel
@@ -66,14 +67,15 @@ def build_window() -> MainWindow:
                             secrets=default_secret_store(config_path().parent), audit=audit, spool=spool)
     holder["wits0"] = wits0
     mapping = MappingPanel(wits0)
-    transmission = TransmissionPanel(wits0)
+    fixer = FixService(wits0)  # módulo de corrección de errores (Auditoría y Transmisión)
+    transmission = TransmissionPanel(wits0, fixer=fixer)
     sources = SourcesPanel(wits0)
     sections = [
         ("Servidor WMLS", WitsmlPanel(controller, defaults=wits0, gate=wits0.gate)),
         ("Transmisión", transmission),
         ("Fuentes WITS0", sources),
         ("Mapeo de canales", mapping),
-        ("Auditoría", AuditPanel(audit, gate=wits0.gate, xml_store=audit_xml)),
+        ("Auditoría", AuditPanel(audit, gate=wits0.gate, xml_store=audit_xml, fixer=fixer)),
         ("Configuración", SettingsPanel(wits0, data_dir=config_path().parent, on_theme=apply_theme)),
     ]
     window = MainWindow(sections)

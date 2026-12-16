@@ -76,9 +76,10 @@ class StepCard(QFrame):
 class TransmissionPanel(QWidget):
     open_profile = Signal(str)
 
-    def __init__(self, controller) -> None:
+    def __init__(self, controller, fixer=None) -> None:
         super().__init__()
         self.c = controller
+        self.fixer = fixer  # módulo de corrección (Cómo corregirlo, Cuarentena)
         self.trend = TrendHistory()
         self._live: Dict[str, List[dict]] = {}
         self._rejected = None  # destino cuyo lote rechazado muestra la barra
@@ -190,6 +191,9 @@ class TransmissionPanel(QWidget):
         for b in (self.add_dest_btn, self.edit_dest_btn, self.remove_dest_btn):
             dbar.addWidget(b)
         dbar.addStretch(1)
+        self.quarantine_btn = QPushButton("Cuarentena")
+        self.quarantine_btn.setToolTip("Lotes apartados del destino seleccionado: corregir, reintegrar o descartar.")
+        dbar.addWidget(self.quarantine_btn)
         self.check_btn = QPushButton("Comprobar servidores")
         self.check_btn.setToolTip("Pregunta ahora a cada servidor si responde (se comprueba solo cada 30 s).")
         dbar.addWidget(self.check_btn)
@@ -204,7 +208,9 @@ class TransmissionPanel(QWidget):
         self.rejection_text = QLabel()
         self.rejection_text.setWordWrap(True)
         self.set_aside_btn, self.discard_btn = QPushButton("Apartar y continuar"), QPushButton("Descartar lote…")
+        self.fix_btn = QPushButton("Cómo corregirlo…")
         rb.addWidget(self.rejection_text, 1)
+        rb.addWidget(self.fix_btn)
         rb.addWidget(self.set_aside_btn)
         rb.addWidget(self.discard_btn)
         self.rejection_bar.hide()
@@ -251,6 +257,8 @@ class TransmissionPanel(QWidget):
         self.retry_btn.clicked.connect(self._retry)
         self.password_btn.clicked.connect(self._ask_password)
         self.check_btn.clicked.connect(lambda: self.c.check_servers(force=True))
+        self.fix_btn.clicked.connect(self.open_fix)
+        self.quarantine_btn.clicked.connect(self.open_quarantine)
         if hasattr(self.c, "health"):
             self.c.health.connect(lambda *_: self._show_destinations_only())
         self.set_aside_btn.clicked.connect(self._set_aside)
@@ -575,6 +583,9 @@ class TransmissionPanel(QWidget):
         running = self.c.is_running(self.selected())
         self.retry_btn.setEnabled(running and state in ("auth", "data_error", "waiting"))
         self.password_btn.setEnabled(dest is not None and not dest.use_panel_connection)
+        quarantined = self._quarantined(dest) if dest else 0
+        self.quarantine_btn.setText(f"Cuarentena ({quarantined})" if quarantined else "Cuarentena")
+        self.quarantine_btn.setEnabled(bool(quarantined) and self.fixer is not None)
         # La barra muestra el destino rechazado elegido o, si no hay, el primero rechazado: se ve sin buscarlo.
         self._rejected = None
         if running:
@@ -588,6 +599,7 @@ class TransmissionPanel(QWidget):
                 tip = self.dest_table.item(pick, _STATE_COL).toolTip()
                 self.rejection_text.setText(f"«{self._rejected.name}»: el servidor rechazó un lote. {tip}")
         self.rejection_bar.setVisible(self._rejected is not None)
+        self.fix_btn.setVisible(self.fixer is not None)
 
     def _editor(self, dest=None):
         from features.transmission.presentation.destination_editor import DestinationEditor
@@ -625,6 +637,29 @@ class TransmissionPanel(QWidget):
         if queued:
             self.c.discard_queue(cfg.name, dest.name)
         self._note(self.c.set_destinations(cfg.name, [d for d in cfg.destinations if d is not dest]))
+
+    def _quarantined(self, dest) -> int:
+        spool = getattr(self.c, "spool", None)
+        cfg = self._source()
+        return spool.summary(self.c.queue_key(cfg.name, dest)).quarantined_rows if spool and cfg else 0
+
+    def open_fix(self):
+        from features.error_fixes.presentation.queue_dialogs import RejectedBatchDialog
+        if self._rejected is None or self.fixer is None:
+            return None
+        dlg = RejectedBatchDialog(self, self.fixer, self.selected(), self._rejected.name)
+        dlg.open()
+        return dlg
+
+    def open_quarantine(self):
+        from features.error_fixes.presentation.queue_dialogs import QuarantineDialog
+        dest = self._current_destination()
+        if dest is None or self.fixer is None:
+            return None
+        dlg = QuarantineDialog(self, self.fixer, self.selected(), dest.name)
+        dlg.finished.connect(lambda *_: self._show_destinations_only())
+        dlg.open()
+        return dlg
 
     def _ask_password(self) -> None:
         from features.wits0_ingestion.presentation.sources_panel import PasswordDialog

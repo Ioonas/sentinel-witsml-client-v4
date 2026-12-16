@@ -66,9 +66,10 @@ class _XmlView(QWidget):
 
 
 class AuditDetailDialog(QDialog):
-    def __init__(self, parent: Optional[QWidget], entry: AuditEntry, xml: Optional[dict]) -> None:
+    def __init__(self, parent: Optional[QWidget], entry: AuditEntry, xml: Optional[dict], fixer=None) -> None:
         super().__init__(parent)
-        self.entry, self.xml = entry, xml
+        self.entry, self.xml, self.fixer = entry, xml, fixer
+        self.diagnosis = None  # DiagnosisView en los errores del servidor
         self.tabs: Optional[QTabWidget] = None
         self.sent: Optional[QPlainTextEdit] = None
         self.received: Optional[QPlainTextEdit] = None
@@ -119,6 +120,8 @@ class AuditDetailDialog(QDialog):
                               "o la operación es anterior a esta versión.")
         else:
             self._build_tabs(root)
+        if entry.operation not in SOURCE_EVENTS and not entry.ok:
+            self._build_diagnosis(root)
 
         if self.tabs is None:
             root.addStretch(1)  # sin XML: el espacio sobrante va abajo, no entre el título y la ficha
@@ -178,6 +181,97 @@ class AuditDetailDialog(QDialog):
         bar.addWidget(copy)
         bar.addWidget(save)
         root.addLayout(bar)
+
+    # ---- cómo corregirlo -------------------------------------------------------------
+
+    def context(self):
+        from features.error_fixes.domain.diagnose import ErrorContext
+        x = self.xml or {}
+        return ErrorContext(self.entry.operation, self.entry.object_type, self.entry.code, self.entry.message,
+                            x.get("xml_in", ""), x.get("options_in", self.entry.options_in),
+                            self.entry.http_status, x.get("error", ""))
+
+    def _build_diagnosis(self, root: QVBoxLayout) -> None:
+        from features.error_fixes.domain.diagnose import diagnose
+        from features.error_fixes.presentation.diagnosis_view import DiagnosisView
+        self.diagnosis = DiagnosisView(self)
+        self._diag = diagnose(self.context())
+        if not self.xml:  # sin XML guardado solo se puede explicar
+            self._diag.fixes = [f for f in self._diag.fixes if f.id == "password"]
+        if self.fixer is None:
+            self._diag.fixes = []
+        self.diagnosis.show_diagnosis(self._diag)
+        self.diagnosis.fix_requested.connect(self.run_fix)
+        root.insertWidget(root.count() - (1 if self.tabs is None else 2), self.diagnosis)
+
+    def _target(self) -> str:
+        server = self.fixer.server_for_url(self.entry.server) if self.fixer else None
+        return "la conexión del panel" if server == "" else f"«{server}»" if server else self.entry.server
+
+    def run_fix(self, fix_id: str, confirm=None) -> None:
+        """Prepara la corrección, la muestra y la reenvía solo si el operador confirma."""
+        from features.error_fixes.domain.diagnose import apply_fix
+        from features.error_fixes.presentation.diagnosis_view import FixPreviewDialog
+        ctx = self.context()
+        if fix_id == "password":
+            self._ask_password()
+            return
+        if fix_id == "create_parents":
+            if (confirm or self._confirm)("Crear el padre que falta",
+                                          f"Se creará en {self._target()} el pozo o wellbore que falta y después se "
+                                          "reenviará el XML original. ¿Continuar?"):
+                self.fixer.create_parents(self.entry.server, ctx, lambda r: self._after_parents(r, ctx))
+            return
+        try:
+            result = apply_fix(fix_id, ctx)
+        except ValueError as exc:
+            self.diagnosis.show_result(str(exc), False)
+            return
+        if confirm is not None:
+            accepted = confirm("preview", result)
+        else:
+            accepted = FixPreviewDialog(self, result, ctx.xml_in, self._target()).exec()
+        if accepted:
+            self.last_fix = result
+            self.diagnosis.show_result("Reenviando…", True)
+            self.fixer.resend(self.entry.server, result.operation, self.entry.object_type,
+                              result.batches or [result.xml_in], result.options_in, self._sent)
+
+    def _confirm(self, title: str, text: str) -> bool:
+        from PySide6.QtWidgets import QMessageBox
+        return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
+
+    def _after_parents(self, result, ctx) -> None:
+        if isinstance(result, str):
+            self.diagnosis.show_result(f"No se pudo crear: {result}", False)
+            return
+        created = ", ".join(result) or "nada (ya existían)"
+        self.diagnosis.show_result(f"Creado: {created}. Reenviando…", True)
+        self.fixer.resend(self.entry.server, ctx.operation, ctx.object_type, [ctx.xml_in], ctx.options_in, self._sent)
+
+    def _sent(self, result) -> None:
+        if isinstance(result, str):
+            self.diagnosis.show_result(f"No se pudo reenviar: {result}", False)
+        elif result and result[0] > 0:
+            self.diagnosis.show_result("Reenviado: el servidor lo aceptó. Queda una entrada nueva en Auditoría.", True)
+        else:
+            code, msg = result if result else (0, "")
+            self.diagnosis.show_result(f"El servidor volvió a rechazarlo ({code}): {msg}", False)
+
+    def _ask_password(self) -> None:
+        from features.wits0_ingestion.presentation.sources_panel import PasswordDialog
+        name = self.fixer.server_for_url(self.entry.server) if self.fixer else None
+        if not name:
+            self.diagnosis.show_result("Es la conexión del panel: vuelve a conectarte en «Servidor WMLS» con la "
+                                       "contraseña correcta." if name == "" else
+                                       "Ese servidor no está en el catálogo (Configuración › Servidores de destino).",
+                                       False)
+            return
+        server = self.fixer.c.server(name)
+        dlg = PasswordDialog(self, server)
+        if dlg.exec():
+            self.fixer.c.set_password(server, dlg.password.text(), dlg.remember.isChecked())
+            self.diagnosis.show_result("Contraseña guardada. Los destinos de ese servidor se reintentan.", True)
 
     def _current(self) -> str:
         return "sent" if self.tabs is None or self.tabs.currentIndex() == 0 else "received"

@@ -117,3 +117,45 @@ def test_include_archive_shows_compressed_entries(env):
     assert panel.table.rowCount() == 0
     panel.include_archive.setChecked(True)
     assert panel.table.rowCount() == 1 and panel.entry_at(0).correlation_id == "viejo-1234"
+
+
+def test_error_detail_offers_fix_and_resends_only_after_confirmation(env):
+    import dataclasses as dc
+    from features.error_fixes.domain.diagnose import FixResult
+    from features.witsml_transmission.domain import objects as o
+    log, xml = env
+    bad = o.log_append_xml("W", "B", "L", ["DMEA", "ROPA"], ["m", "m/h"], [["2", "1"], ["1", "1"]])
+    xml.put("id1", xml_in=bad, options_in="", response="<r>-1056</r>", error="")
+    log.append(dc.replace(rich(1, code=-1056), operation="UpdateInStore", server="https://rt/witsml"))
+
+    class Fixer:
+        sent = []
+
+        def server_for_url(self, url):
+            return "rt"
+
+        def resend(self, url, op, typ, batches, options, done):
+            self.sent.append((url, op, typ, batches))
+            done((1, ""))
+    fixer = Fixer()
+    dlg = AuditPanel(log, xml_store=xml, fixer=fixer).open_detail(0)
+    assert dlg.diagnosis is not None and "orden" in dlg.diagnosis.title.text().lower()
+    assert [b.text() for b in dlg.diagnosis.fix_buttons] == ["Ordenar las filas"]
+    dlg.run_fix("sort_rows", confirm=lambda kind, result: False)  # el operador cancela: no se envía nada
+    assert fixer.sent == []
+    dlg.run_fix("sort_rows", confirm=lambda kind, result: isinstance(result, FixResult))
+    url, op, typ, batches = fixer.sent[0]
+    assert (url, op, typ) == ("https://rt/witsml", "UpdateInStore", "log")
+    assert batches[0].index("<data>1,1</data>") < batches[0].index("<data>2,1</data>")
+    assert "aceptó" in dlg.diagnosis.result.text()
+
+
+def test_rotated_error_still_explains_without_fixes(env):
+    log, xml = env
+    log.append(rich(1, code=-1056))
+
+    class Fixer:
+        def server_for_url(self, url):
+            return None
+    dlg = AuditPanel(log, xml_store=xml, fixer=Fixer()).open_detail(0)
+    assert dlg.diagnosis is not None and dlg.diagnosis.fix_buttons == []

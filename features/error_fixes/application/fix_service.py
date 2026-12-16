@@ -141,6 +141,19 @@ class FixService:
 
     # ---- cuarentena ------------------------------------------------------------------
 
+    def requeue(self, source: str, dest_name: str, seg_id: int, rows) -> None:
+        """Reintegra a la cola un lote de cuarentena y avisa al emisor en marcha para que lo envíe."""
+        cfg = self.c.source(source)
+        dest = next((d for d in (cfg.destinations if cfg else []) if d.name == dest_name), None)
+        self.c.spool.requeue(seg_id, rows)
+        sender = self.c._sender_of(source, dest_name)
+        if sender is not None and dest is not None:
+            buffer = sender.feeder.buffer
+            buffer._stored = self.c.spool.summary(self.c.queue_key(source, dest)).rows  # lo que hay en disco
+            self.c.retry_destination(source, dest_name)
+        self.c._audit_queue("QueueRequeued", f"{len(rows)} filas reintegradas desde la cuarentena",
+                            f"{source} › {dest_name}", 1)
+
     def quarantined(self, source: str, dest_name: str):
         cfg = self.c.source(source)
         dest = next((d for d in (cfg.destinations if cfg else []) if d.name == dest_name), None)
