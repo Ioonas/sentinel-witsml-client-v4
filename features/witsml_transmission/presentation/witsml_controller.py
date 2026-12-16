@@ -115,6 +115,7 @@ class WitsmlController(QObject):
     error = Signal(str)
     folder_loaded = Signal(object, object)    # clave de carpeta, [FolderRow]
     view_loaded = Signal(object, object)      # ObjectId, (tipo, datos) para la pestaña Vista
+    view_progress = Signal(object, int)       # ObjectId, filas leídas hasta ahora
 
     def __init__(self, port_factory: PortFactory, pool: Optional[QThreadPool] = None) -> None:
         super().__init__()
@@ -289,11 +290,17 @@ class WitsmlController(QObject):
         store = self._require()
         kind = item.object_type
 
-        def work():
+        def read():
             if kind == "log":
                 header = store.get_header(ObjectType.LOG, item.uid_well, item.uid_wellbore, item.uid).xml_out
+                seen = [0]
+
+                def chunk(part) -> None:  # avance para la Vista: filas leídas hasta ahora
+                    seen[0] += len(part.rows)
+                    self.view_progress.emit(item, seen[0])
+
                 data, _ = store.read_log(item.uid_well, item.uid_wellbore, item.uid,
-                                         time_index=readers.log_is_time_indexed(header))
+                                         time_index=readers.log_is_time_indexed(header), on_chunk=chunk)
                 return ("log", log_view(data, curves))
             if kind == "trajectory":
                 stations, _ = store.read_trajectory(item.uid_well, item.uid_wellbore, item.uid)
@@ -304,6 +311,13 @@ class WitsmlController(QObject):
                 intervals, _ = store.read_mudlog(item.uid_well, item.uid_wellbore, item.uid)
                 return ("mudLog", mudlog_intervals(intervals))
             return ("message", "La vista gráfica está disponible para logs, trayectorias y mudLogs.")
+
+        def work():
+            # Un fallo de lectura se muestra en la propia Vista, con Reintentar.
+            try:
+                return read()
+            except Exception as exc:  # noqa: BLE001
+                return ("error", str(exc) or exc.__class__.__name__)
 
         self._run(work, lambda payload: self.view_loaded.emit(item, payload))
 

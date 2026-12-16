@@ -66,7 +66,7 @@ def test_trajectory_and_empty_message(app):
     v.show_trajectory([(0, 0, 0, 0), (1, 2, 50, 2)], set(), "m")
     assert v.current() is v.survey_view
     v.show_message("Este log no tiene datos.")
-    assert v.current() is v.empty and "no tiene datos" in v.empty.text()
+    assert v.current() is v.empty_page and "no tiene datos" in v.empty.text()
 
 
 def test_truncated_log_warns(app):
@@ -75,3 +75,86 @@ def test_truncated_log_warns(app):
     view.truncated = True
     v.show_log(view)
     assert "20 000" in v.note.text()
+
+
+# ---- interacción del visor ---------------------------------------------------------------
+
+def test_readout_follows_the_cursor_and_marks_gaps(app):
+    v = ObjectViewer()
+    v.resize(800, 500)
+    v.show_log(_log())
+    v.log_view.set_cursor(1010.0)
+    assert v.log_view.readout() == {"index": "1010", "ROP": "10", "WOB": "—"}
+    v.grab()  # dibuja la línea del cursor sin errores
+    v.log_view.set_cursor(None)
+    assert v.log_view.readout() == {}
+
+
+def test_range_label_reports_what_is_visible(app):
+    v = ObjectViewer()
+    v.show_log(_log())
+    assert "1000 – 1199" in v.range_label.text()
+    v.log_view.zoom(2)
+    assert "de 1000 – 1199" in v.range_label.text() and v.range_label.text() != "1000 – 1199 m"
+    assert "." not in v.range_label.text().split(" de ")[0]  # tramo de 100 m: sin decimales
+
+
+def test_keyboard_zoom_pan_and_fit(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    v = ObjectViewer()
+    v.resize(800, 500)
+    v.show_log(_log())
+    full = v.log_view.visible_range()
+    QTest.keyClick(v.log_view, Qt.Key.Key_Plus)
+    zoomed = v.log_view.visible_range()
+    assert zoomed[1] - zoomed[0] < full[1] - full[0]
+    QTest.keyClick(v.log_view, Qt.Key.Key_PageDown)
+    assert v.log_view.visible_range()[0] > zoomed[0]
+    QTest.keyClick(v.log_view, Qt.Key.Key_End)
+    assert v.log_view.visible_range()[1] == full[1]
+    QTest.keyClick(v.log_view, Qt.Key.Key_Home)
+    assert v.log_view.visible_range() == full
+
+
+def test_error_state_offers_retry(app):
+    v = ObjectViewer()
+    asked = []
+    v.retry.connect(lambda: asked.append(True))
+    v.show_error("Tiempo de espera agotado")
+    assert v.current() is v.empty_page and "Tiempo de espera" in v.empty.text() and v.retry_btn.isVisibleTo(v)
+    v.retry_btn.click()
+    assert asked == [True]
+    assert not v.follow.isVisibleTo(v)
+    v.show_message("x")
+    assert not v.retry_btn.isVisibleTo(v)
+
+
+def test_progress_while_reading(app):
+    v = ObjectViewer()
+    v.show_loading("Tiempo real")
+    v.show_progress(12000)
+    assert "12 000" in v.empty.text() and "Tiempo real" in v.empty.text()
+
+
+def test_track_header_menu_removes_or_replaces_a_curve(app):
+    v = ObjectViewer()
+    v.resize(800, 500)
+    view = log_view(__import__("features.witsml_transmission.domain.readers", fromlist=["LogData"]).LogData(
+        ["MD", "A", "B", "C"], ["m", "", "", ""], [["1", "1", "2", "3"], ["2", "1", "2", "3"]]), curves=["A", "B"])
+    v.show_log(view)
+    got = []
+    v.curves_changed.connect(got.append)
+    menu = v.track_menu(0)
+    assert [a.text() for a in menu.actions()][:1] == ["Quitar A"]
+    replace = next(a for a in menu.actions() if a.menu()).menu()
+    next(a for a in replace.actions() if a.text() == "C").trigger()
+    assert got[-1] == ["C", "B"]
+    v.track_menu(1).actions()[0].trigger()
+    assert got[-1] == ["A"]
+
+
+def test_fit_and_focus_icons_are_distinct(app):
+    v = ObjectViewer()
+    assert v.fit_btn.toolTip().startswith("Ver todo") and v.focus_btn.toolTip().startswith("Ampliar")
+    assert v.focus_btn.isCheckable()

@@ -1,6 +1,10 @@
 # Visor de objetos WITSML
 
-La pestaña «Vista» del explorador (Servidor WMLS) dibuja el objeto elegido. Se abre de tres maneras: con doble clic, con el ícono del ojo en la barra o con «Ver» en el menú contextual.
+La pestaña «Vista» del explorador (Servidor WMLS) dibuja el objeto elegido. Es la pestaña que se abre por defecto. Con ella abierta, elegir un log, una trayectoria o un mudLog lo dibuja sin más clics. Al bajar con las flechas por la lista se espera 250 ms antes de leer, para no leer cada objeto que se cruza. Con el Resumen o el XML abiertos no se leen datos; al volver a la Vista se lee lo elegido.
+
+- **Leyendo:** el visor muestra «Leyendo …» con las filas leídas hasta ahora.
+- **Error:** si la lectura falla, la Vista dice por qué y ofrece «Reintentar».
+- **Ampliar:** el botón de la esquina (o Esc para salir) oculta la carpeta y el árbol para que la gráfica ocupe el ancho.
 
 Diseño: `docs/superpowers/specs/2026-12-16-refinamiento-ui-y-visor-design.md`.
 
@@ -13,7 +17,10 @@ Diseño: `docs/superpowers/specs/2026-12-16-refinamiento-ui-y-visor-design.md`.
   - la rueda del ratón acerca o aleja alrededor del cursor;
   - arrastrar desplaza la vista;
   - doble clic, o el ícono de ver todo, vuelve al log completo.
-- **Valores:** al pasar el cursor se ven el índice y el valor de cada curva en esa fila.
+- **Cursor:** una línea punteada sigue al ratón. El índice aparece resaltado sobre el eje, y el valor de cada curva en esa fila, en negritas bajo el nombre de su pista.
+- **Tramo visible:** la barra muestra qué tramo se ve y de cuánto («2410 – 2910 de 2032 – 3531 m»).
+- **Encabezado de pista:** un clic en el nombre de la curva abre un menú para quitarla, reemplazarla por otra o agregar una curva.
+- **Teclado** (con la gráfica enfocada): + y − para el zoom, ↑ ↓ RePág AvPág para desplazarse, Inicio para ver todo y Fin para ir al último dato.
 - **Límites:**
   - se dibujan como máximo las últimas 20 000 filas, y la barra avisa cuando hay más;
   - con más filas que píxeles, cada franja dibuja su mínimo y su máximo, de modo que ningún pico desaparece.

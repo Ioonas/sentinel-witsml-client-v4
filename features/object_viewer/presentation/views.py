@@ -3,7 +3,7 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime
 from typing import List, Optional, Tuple
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
@@ -33,16 +33,29 @@ def _fmt(value: Optional[float]) -> str:
 
 
 class LogTracksView(QWidget):
-    """Índice hacia abajo, una pista por curva. Rueda: zoom alrededor del cursor. Arrastre: desplazar."""
+    """
+    Índice hacia abajo, una pista por curva.
+    Ratón: rueda = zoom alrededor del cursor, arrastre = desplazar, doble clic = ver todo,
+    clic en el encabezado de una pista = menú de la curva. La línea del cursor muestra los valores
+    en el encabezado de cada pista.
+    Teclado: + / − zoom, RePág / AvPág desplazar, Inicio = ver todo, Fin = ir al último dato.
+    """
+
+    range_changed = Signal()
+    header_clicked = Signal(int, QPoint)  # pista, posición global
 
     def __init__(self) -> None:
         super().__init__()
         self.view: Optional[LogView] = None
         self._range: Tuple[float, float] = (0.0, 1.0)
         self._drag: Optional[Tuple[float, float, float]] = None
+        self._cursor: Optional[float] = None
         self.setMouseTracking(True)
         self.setMinimumHeight(260)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Gráfica del log")
+        self.setToolTip("Rueda: zoom · arrastre: desplazar · doble clic: ver todo · clic en el nombre: cambiar curva\n"
+                        "Teclado: + / − zoom, RePág / AvPág desplazar, Inicio ver todo, Fin último dato")
 
     # ---- datos y rango ---------------------------------------------------------------
     def set_view(self, view: LogView, keep_range: bool = False) -> None:
@@ -53,6 +66,7 @@ class LogTracksView(QWidget):
             self._clamp()
         else:
             self.fit()
+        self.range_changed.emit()
         self.update()
 
     def _full(self) -> Tuple[float, float]:
@@ -61,7 +75,19 @@ class LogTracksView(QWidget):
 
     def fit(self) -> None:
         self._range = self._full()
+        self._changed()
+
+    def _changed(self) -> None:
+        self.range_changed.emit()
         self.update()
+
+    def pan(self, fraction: float) -> None:
+        """Desplaza una fracción de la ventana visible (positivo: hacia abajo)."""
+        a, b = self._range
+        shift = (b - a) * fraction
+        self._range = (a + shift, b + shift)
+        self._clamp()
+        self._changed()
 
     def visible_range(self) -> Tuple[float, float]:
         return self._range
@@ -80,18 +106,18 @@ class LogTracksView(QWidget):
         ratio = (c - a) / (b - a) if b > a else 0.5
         self._range = (c - span * ratio, c - span * ratio + span)
         self._clamp()
-        self.update()
+        self._changed()
 
     def scroll_to_end(self) -> None:
         """Al seguir un log que crece, la ventana visible se desplaza al último dato."""
         lo, hi = self._full()
         span = self._range[1] - self._range[0]
         self._range = (max(lo, hi - span), hi)
-        self.update()
+        self._changed()
 
     # ---- geometría --------------------------------------------------------------------
     def _header_h(self) -> int:
-        return 2 * QFontMetrics(self.font()).height() + 10  # nombre y escala, crece con letra grande
+        return 3 * QFontMetrics(self.font()).height() + 10  # nombre, escala y valor bajo el cursor
 
     def _plot(self) -> QRectF:
         HEADER_H = self._header_h()
@@ -105,6 +131,35 @@ class LogTracksView(QWidget):
         plot = self._plot()
         a, b = self._range
         return a + (y - plot.top()) / plot.height() * (b - a)
+
+    def set_cursor(self, index_value: Optional[float]) -> None:
+        self._cursor = index_value
+        self.update()
+
+    def _row_at(self, index_value: float) -> Optional[int]:
+        if not self.view or not self.view.index:
+            return None
+        idx = self.view.index
+        k = bisect_left(idx, index_value)
+        return min((i for i in (k - 1, k) if 0 <= i < len(idx)), key=lambda i: abs(idx[i] - index_value))
+
+    def readout(self) -> dict:
+        """Índice y valor de cada pista en la fila bajo el cursor ({} sin cursor)."""
+        if self._cursor is None:
+            return {}
+        i = self._row_at(self._cursor)
+        if i is None:
+            return {}
+        out = {"index": _fmt_index(self.view.index[i], self.view.time_index, self._range[1] - self._range[0])}
+        out.update({t.mnemonic: _fmt(t.values[i]) for t in self.view.tracks})
+        return out
+
+    def track_at(self, x: float) -> Optional[int]:
+        if not self.view or not self.view.tracks:
+            return None
+        plot = self._plot()
+        k = int((x - plot.left()) // (plot.width() / len(self.view.tracks)))
+        return k if 0 <= k < len(self.view.tracks) and x >= plot.left() else None
 
     def text_at(self, index_value: float) -> str:
         """Índice y valores de cada pista en la fila más cercana: lo que muestra el tooltip."""
@@ -126,8 +181,14 @@ class LogTracksView(QWidget):
         self.zoom(factor, self._value_at(event.position().y()))
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag = (event.position().y(), *self._range)
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if event.position().y() < self._plot().top():
+            k = self.track_at(event.position().x())
+            if k is not None:
+                self.header_clicked.emit(k, event.globalPosition().toPoint())
+            return
+        self._drag = (event.position().y(), *self._range)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         y = event.position().y()
@@ -136,9 +197,37 @@ class LogTracksView(QWidget):
             shift = (y0 - y) / self._plot().height() * (b - a)
             self._range = (a + shift, b + shift)
             self._clamp()
-            self.update()
-        elif self._plot().contains(event.position()):
-            QToolTip.showText(event.globalPosition().toPoint(), self.text_at(self._value_at(y)), self)
+            self._changed()
+        plot = self._plot()
+        inside = plot.contains(event.position())
+        self.set_cursor(self._value_at(y) if inside else None)
+        over_header = event.position().y() < plot.top() and self.track_at(event.position().x()) is not None
+        self.setCursor(Qt.CursorShape.PointingHandCursor if over_header
+                       else Qt.CursorShape.ClosedHandCursor if self._drag else Qt.CursorShape.CrossCursor)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.set_cursor(None)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        key = event.key()
+        if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.zoom(1.5)
+        elif key in (Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
+            self.zoom(1 / 1.5)
+        elif key == Qt.Key.Key_PageDown:
+            self.pan(0.8)
+        elif key == Qt.Key.Key_PageUp:
+            self.pan(-0.8)
+        elif key == Qt.Key.Key_Down:
+            self.pan(0.1)
+        elif key == Qt.Key.Key_Up:
+            self.pan(-0.1)
+        elif key == Qt.Key.Key_Home:
+            self.fit()
+        elif key == Qt.Key.Key_End:
+            self.scroll_to_end()
+        else:
+            super().keyPressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         self._drag = None
@@ -177,6 +266,7 @@ class LogTracksView(QWidget):
         p.drawText(QRectF(0, 4, AXIS_W - 6, HEADER_H - 8), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
                    fm.elidedText(index_label, Qt.TextElideMode.ElideRight, AXIS_W - 6))
         idx = self.view.index
+        readout = self.readout()
         i0, i1 = max(0, bisect_left(idx, a) - 1), min(len(idx), bisect_right(idx, b) + 1)
         for k, track in enumerate(self.view.tracks):
             color = colors[k % len(colors)]
@@ -190,8 +280,20 @@ class LogTracksView(QWidget):
                                      Qt.TextElideMode.ElideRight, int(head.width())))
             p.setPen(muted)
             scale = f"{_fmt(track.lo)}  —  {_fmt(track.hi)}" if track.lo is not None else "sin datos"
-            p.drawText(head, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+            p.drawText(QRectF(head.left(), head.top() + fm.height(), head.width(), fm.height()),
+                       Qt.AlignmentFlag.AlignHCenter,
                        fm.elidedText(scale, Qt.TextElideMode.ElideRight, int(head.width())))
+            value = readout.get(track.mnemonic)
+            if value is not None:
+                p.setPen(text)
+                f = p.font()
+                f.setBold(True)
+                p.setFont(f)
+                p.drawText(head, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+                           fm.elidedText(f"{value} {track.unit}".strip() if value != "—" else "—",
+                                         Qt.TextElideMode.ElideRight, int(head.width())))
+                f.setBold(False)
+                p.setFont(f)
             if track.lo is None:
                 continue
             span = (track.hi - track.lo) or 1.0
@@ -216,6 +318,15 @@ class LogTracksView(QWidget):
                     p.drawLine(prev, point)
                 prev = point
             p.restore()
+        if readout:  # línea del cursor y etiqueta del índice sobre el eje
+            y = self._y(self.view.index[self._row_at(self._cursor)], plot)
+            p.setPen(QPen(text, 1, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
+            label = readout["index"]
+            box = QRectF(2, y - fm.height() / 2 - 2, AXIS_W - 6, fm.height() + 4)
+            p.fillRect(box, QColor(pal.focus))
+            p.setPen(QColor(pal.on_accent))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, fm.elidedText(label, Qt.TextElideMode.ElideRight, AXIS_W - 8))
         p.end()
 
 

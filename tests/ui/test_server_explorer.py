@@ -129,7 +129,7 @@ def test_double_click_on_object_opens_the_view_tab(setup):
     panel.open_row(0)
     settle(app, controller)
     assert panel.tabs.currentWidget() is panel.viewer and panel._view_item.uid == "L1"
-    assert panel.viewer.current() in (panel.viewer.log_view, panel.viewer.empty)
+    assert panel.viewer.current() in (panel.viewer.log_view, panel.viewer.empty_page)
 
 
 def test_late_view_result_for_other_object_is_ignored(setup):
@@ -201,3 +201,66 @@ def test_disconnected_explorer_guides_and_disables_navigation(setup):
     app, port, controller, panel = setup
     assert not panel.back_btn.isEnabled() and not panel.up_btn.isEnabled() and not panel.filter.isEnabled()
     assert "Conéctate" in panel.contents_empty.text()
+
+
+# ---- flujo de la Vista ------------------------------------------------------------------
+
+def _logs_folder(setup):
+    app, port, controller, panel = world(setup)
+    panel.navigate(("group", "log", "W1", "B1"))
+    settle(app, controller)
+    return app, port, controller, panel
+
+
+def test_view_is_the_default_tab_and_follows_the_selection(setup):
+    app, port, controller, panel = _logs_folder(setup)
+    assert panel.tabs.currentWidget() is panel.viewer
+    calls = []
+    controller.load_view = lambda item, curves=(): calls.append(item.uid)
+    panel.contents.selectRow(0)
+    panel._view_timer.timeout.emit()  # la espera corta que evita leer en cada flecha
+    assert calls == ["L1"] and panel._view_item.uid == "L1"
+
+
+def test_selection_does_not_read_data_while_summary_is_open(setup):
+    app, port, controller, panel = _logs_folder(setup)
+    panel.tabs.setCurrentWidget(panel.summary)
+    calls = []
+    controller.load_view = lambda item, curves=(): calls.append(item.uid)
+    panel.contents.selectRow(0)
+    panel._view_timer.timeout.emit()
+    assert calls == []
+    panel.tabs.setCurrentWidget(panel.viewer)  # al volver a la Vista se lee lo elegido
+    panel._view_timer.timeout.emit()
+    assert calls == ["L1"]
+
+
+def test_view_error_offers_retry_that_reads_again(setup):
+    app, port, controller, panel = _logs_folder(setup)
+    from features.witsml_transmission.domain.readers import ObjectId
+    item = ObjectId("log", "L1", "Tiempo real", "W1", "B1")
+    panel._view_item = item
+    controller.view_loaded.emit(item, ("error", "Tiempo de espera agotado"))
+    assert panel.viewer.retry_btn.isVisibleTo(panel.viewer) and "Tiempo de espera" in panel.viewer.empty.text()
+    calls = []
+    controller.load_view = lambda it, curves=(): calls.append(it.uid)
+    panel.viewer.retry_btn.click()
+    assert calls == ["L1"]
+
+
+def test_progress_reaches_the_view(setup):
+    app, port, controller, panel = _logs_folder(setup)
+    from features.witsml_transmission.domain.readers import ObjectId
+    item = ObjectId("log", "L1", "Tiempo real", "W1", "B1")
+    panel._view_item = item
+    panel.viewer.show_loading("Tiempo real")
+    controller.view_progress.emit(item, 15000)
+    assert "15 000" in panel.viewer.empty.text()
+
+
+def test_focus_mode_hides_the_folder_and_restores_it(setup):
+    app, port, controller, panel = _logs_folder(setup)
+    panel.viewer.focus_btn.setChecked(True)
+    assert panel.contents_pane.isHidden() and panel.tree_pane.isHidden()
+    panel.viewer.focus_btn.setChecked(False)
+    assert not panel.contents_pane.isHidden()

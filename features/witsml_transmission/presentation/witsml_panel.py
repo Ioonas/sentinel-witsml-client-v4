@@ -345,6 +345,7 @@ class WitsmlPanel(QWidget):
 
         # Contenido de la carpeta actual (centro).
         middle = QWidget()
+        self.contents_pane = middle
         self._contents_stack = QStackedLayout(middle)
         self.contents_empty = QLabel()
         self.contents_empty.setObjectName("EmptyState")
@@ -385,7 +386,11 @@ class WitsmlPanel(QWidget):
         self.tabs.setTabToolTip(0, "Vista · el objeto dibujado (log, trayectoria o mudLog)")
         self.tabs.setTabToolTip(1, "Resumen · los campos principales del objeto")
         self.tabs.setTabToolTip(2, "XML · la respuesta completa del servidor")
-        self.tabs.setCurrentIndex(1)
+        self.tabs.setCurrentWidget(self.viewer)  # lo primero que se quiere de un log es verlo
+        # Espera corta tras elegir: al bajar con las flechas no se lee cada objeto que se cruza.
+        self._view_timer = QTimer(self)
+        self._view_timer.setSingleShot(True)
+        self._view_timer.setInterval(250)
         self._follow_timer = QTimer(self)
         self._follow_timer.setInterval(10_000)
         self.detail_empty = QLabel()
@@ -398,7 +403,7 @@ class WitsmlPanel(QWidget):
         self._detail_stack.addWidget(self.tabs)
         split.addWidget(right)
         self._detail_pane = right
-        split.setSizes([230, 560, 560])
+        split.setSizes([230, 440, 680])  # la gráfica necesita más ancho que la lista
         left.setVisible(_tree_visible())
         root.addWidget(split, 1)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -439,6 +444,16 @@ class WitsmlPanel(QWidget):
         self.viewer.follow.toggled.connect(self._follow_toggled)
         self._follow_timer.timeout.connect(lambda: self._load_view(keep_range=True))
         self.c.view_loaded.connect(self._on_view)
+        self.c.view_progress.connect(lambda item, rows: self.viewer.show_progress(rows)
+                                     if item == self._view_item else None)
+        self.viewer.retry.connect(lambda: self._load_view())
+        self.viewer.focus_toggled.connect(self._focus_view)
+        esc = QShortcut(QKeySequence("Escape"), self)
+        esc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        esc.activated.connect(lambda: self.viewer.focus_btn.setChecked(False))
+        self._view_timer.timeout.connect(self._auto_view)
+        self.tabs.currentChanged.connect(lambda _i: self._view_timer.start()
+                                         if self.tabs.currentWidget() is self.viewer else None)
         sc = QShortcut(QKeySequence("F5"), self)
         sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         sc.activated.connect(self._refresh_all)
@@ -958,7 +973,7 @@ class WitsmlPanel(QWidget):
                 t.setItem(i, c, item)
         t.blockSignals(False)
         t.resizeColumnToContents(0)
-        t.setColumnWidth(0, max(140, min(t.columnWidth(0), 300)))  # nombres largos: recorte al centro + tooltip
+        t.setColumnWidth(0, max(140, min(t.columnWidth(0), 220)))  # deja ver Tipo y Rango sin barra horizontal  # nombres largos: recorte al centro + tooltip
         if rows:
             self._contents_stack.setCurrentWidget(self.contents)
         else:
@@ -1025,6 +1040,7 @@ class WitsmlPanel(QWidget):
         self._update_empty_states()  # el detalle sale del estado vacío también al elegir en la carpeta
         if self._selected:
             self.c.load_details(self._selected)
+            self._view_timer.start()
         else:
             self._show_details(None, "")
 
@@ -1134,8 +1150,20 @@ class WitsmlPanel(QWidget):
             else "Seguir · no disponible: este objeto no está creciendo (objectGrowing = false)")
         self.detail_toggle.setChecked(True)
         self.tabs.setCurrentWidget(self.viewer)
-        self.viewer.show_message(f"Leyendo {sel.name or sel.uid}…")
+        self.viewer.show_loading(sel.name or sel.uid)
         self._load_view()
+
+    def _auto_view(self) -> None:
+        """Con la Vista abierta, elegir un log, trayectoria o mudLog lo dibuja sin más clics."""
+        sel = self._selected
+        if self.tabs.currentWidget() is not self.viewer or not self.detail_toggle.isChecked():
+            return  # con el Resumen o el XML abiertos, o el detalle oculto, no se leen datos
+        if sel and sel.object_type in ("log", "trajectory", "mudLog"):
+            if sel != self._view_item:
+                self.open_view()
+        elif sel and self._view_item is None:
+            self.viewer.show_message(f"{sel.name or sel.uid} es una carpeta: elige un log, trayectoria o mudLog "
+                                     "para verlo aquí.")
 
     def _load_view(self, keep_range: bool = False) -> None:
         if self._view_item is None or not self.c.is_connected:
@@ -1147,7 +1175,9 @@ class WitsmlPanel(QWidget):
         if item != self._view_item:
             return  # llegó tarde: ya se eligió otro objeto
         kind, data = payload
-        if kind == "log":
+        if kind == "error":
+            self.viewer.show_error(data)
+        elif kind == "log":
             self.viewer.show_log(data, keep_range=getattr(self, "_keep_range", False))
         elif kind == "trajectory":
             self.viewer.show_trajectory(*data)
@@ -1166,6 +1196,13 @@ class WitsmlPanel(QWidget):
             self._load_view(keep_range=True)
         else:
             self._follow_timer.stop()
+
+    def _focus_view(self, on: bool) -> None:
+        """Ampliar: la gráfica ocupa el espacio de la carpeta y del árbol; Esc o el botón lo deshacen."""
+        self.contents_pane.setVisible(not on)
+        self.tree_pane.setVisible(not on and self.tree_btn.isChecked())
+        if on:
+            self.detail_toggle.setChecked(True)
 
     def _toggle_tree(self, on: bool) -> None:
         self.tree_pane.setVisible(on)
