@@ -1,7 +1,8 @@
 """Ventana principal: navegación lateral y secciones de la aplicación."""
 from typing import List, Tuple
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
+from ui.icons import icon
 from PySide6.QtWidgets import (
     QMessageBox,
     QHBoxLayout,
@@ -32,6 +33,16 @@ def placeholder(title: str, text: str) -> QWidget:
     return page
 
 
+
+_NAV = {  # ícono y qué se hace en cada sección
+    "Servidor WMLS": ("server", "Explora el servidor: pozos, wellbores, logs, trayectorias y mudLogs, y dibújalos"),
+    "Transmisión": ("send", "Fuente → mapeo → canales → servidores, con el estado de cada destino y su cola"),
+    "Fuentes WITS0": ("radio-tower", "Conexiones de los equipos WITS0 y la consola de tramas recibidas"),
+    "Mapeo de canales": ("shuffle", "Perfiles que convierten códigos WITS0 en curvas WITSML"),
+    "Auditoría": ("clipboard-list", "Cada operación con el servidor, sus errores y cómo corregirlos"),
+    "Configuración": ("settings", "Servidores, cola, tema y datos de la app"),
+}
+
 class MainWindow(QMainWindow):
     def __init__(self, sections: List[Tuple[str, QWidget]]) -> None:
         super().__init__()
@@ -47,9 +58,15 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         for name, widget in sections:
             self.nav.addItem(name)
+            item = self.nav.item(self.nav.count() - 1)
+            if name in _NAV:
+                glyph, tip = _NAV[name]
+                item.setIcon(icon(glyph))
+                item.setToolTip(tip)
             self.pages.addWidget(widget)
+        self.nav.setIconSize(QSize(18, 18))
         # Ancho según el texto: con letra grande del sistema no se corta ni aparece barra horizontal.
-        self.nav.setFixedWidth(max(200, self.nav.sizeHintForColumn(0) + 48))
+        self.nav.setFixedWidth(max(200, self.nav.sizeHintForColumn(0) + 56))
         self.nav.currentRowChanged.connect(self._navigate)
         self.nav.setCurrentRow(0)
         layout.addWidget(self.nav)

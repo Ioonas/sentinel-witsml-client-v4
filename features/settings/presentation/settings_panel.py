@@ -126,6 +126,7 @@ class SettingsPanel(QWidget):
         self.queue_dir.setToolTip("Puede ser otro disco. El cambio aplica al volver a abrir la app.")
         self._queue_dir_value = st.queue_dir
         change = QPushButton("Cambiar…")
+        change.setToolTip("Cambiar carpeta · elige dónde se guarda la cola; aplica al volver a abrir la app")
         change.clicked.connect(self._pick_queue_dir)
         qdir.addWidget(self.queue_dir, 1)
         qdir.addWidget(change)
@@ -185,6 +186,7 @@ class SettingsPanel(QWidget):
         self.folder = QLabel(str(self.data_dir))
         self.folder.setObjectName("Muted")
         open_btn = QPushButton("Abrir carpeta")
+        open_btn.setToolTip("Abrir carpeta · muestra la configuración y la auditoría en el explorador de archivos")
         open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.data_dir))))
         folder.addWidget(self.folder, 1)
         folder.addWidget(open_btn)
@@ -200,6 +202,7 @@ class SettingsPanel(QWidget):
         self.status = QLabel()
         self.status.setObjectName("Muted")
         self.save_btn = QPushButton("Guardar")
+        self.save_btn.setToolTip("Guardar · aplica la configuración de esta página")
         self.save_btn.setObjectName("Primary")
         bar.addWidget(self.errors, 1)
         bar.addWidget(self.status)

@@ -81,3 +81,36 @@ def icon_button(button: QAbstractButton, name: str, tip: str, role: str = "text"
     button.setAccessibleName(tip.split(" · ")[0])
     button.setIconSize(QSize(18, 18))
     button.setProperty("iconOnly", True)  # la hoja de estilo le quita el relleno de los botones de texto
+
+
+def decorate(button: QAbstractButton, name: str, tip: str, role: str = "text") -> None:
+    """Ícono junto al texto, más el tooltip «Acción · qué pasa después»."""
+    button.setIcon(icon(name, role))
+    button.setIconSize(QSize(16, 16))
+    button.setToolTip(tip)
+
+
+def apply_icons(owner, spec) -> None:
+    """
+    spec: (atributo, ícono o "", tooltip, solo_ícono). Un atributo que no existe es un error de escritura.
+    Si el botón ya tenía un tooltip propio (una licencia que falta, un aviso), ese se conserva.
+    """
+    for attr, name, tip, icon_only in spec:
+        button = getattr(owner, attr)
+        action = tip.split(" · ")[0]
+        tip = button.toolTip() or tip
+        if icon_only:
+            icon_button(button, name, tip)
+        elif name:
+            decorate(button, name, tip)
+        else:
+            button.setToolTip(tip)
+        button.setAccessibleName(action)
+
+
+def header_tips(table, tips) -> None:
+    """Tooltip por encabezado de columna: qué muestra cada una."""
+    for c, tip in enumerate(tips):
+        item = table.horizontalHeaderItem(c)
+        if item is not None:
+            item.setToolTip(tip)

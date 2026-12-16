@@ -6,9 +6,10 @@ Sección «Transmisión»: el recorrido completo de una fuente en una página.
 destino y su cola en disco debajo. Los cambios se guardan al momento; con la
 fuente recibiendo aplican al reiniciarla.
 """
+import re
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
@@ -34,6 +35,7 @@ from features.wits0_ingestion.domain.destinations import effective_channels
 from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.wits0_ingestion.presentation.sources_panel import _DEST_STATE, _queue_text
 from features.wits0_ingestion.presentation.sparkline import SparklineDelegate, TrendHistory
+from ui.icons import apply_icons, header_tips
 
 CHANNEL_COLUMNS = ["Enviar", "Código", "Mnemónico", "Unidad", "Último valor", "Tendencia"]
 # Lo que se vigila primero (estado y cola) a la izquierda; la ubicación al final, recortada al centro si no cabe.
@@ -70,7 +72,23 @@ class StepCard(QFrame):
         lay.addStretch(1)
         self.button = QPushButton(button) if button else None
         if self.button:
+            self.button.setToolTip(f"{button.rstrip('…')} · paso {number}: {title.lower()}")
             lay.addWidget(self.button, 0, Qt.AlignmentFlag.AlignLeft)
+
+
+    # Con texto que se parte en varias líneas (letra grande), la tarjeta pide el alto que de verdad
+    # necesita a su ancho actual; si no, el layout la aplasta y el texto se encima.
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        base = super().minimumSizeHint()
+        lay = self.layout()
+        if self.width() > 0 and lay is not None and lay.hasHeightForWidth():
+            return QSize(base.width(), max(base.height(), lay.totalHeightForWidth(self.width())))
+        return base
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self.updateGeometry()
 
 
 class FirstSteps(QFrame):
@@ -109,6 +127,7 @@ class FirstSteps(QFrame):
             grid.addWidget(label, r, 1)
             btn = QPushButton(button) if button else None
             if btn:
+                btn.setToolTip(f"{button.rstrip('…')} · {text}")
                 grid.addWidget(btn, r, 2, Qt.AlignmentFlag.AlignTop)
             self.rows[key] = (mark, btn)
         grid.setColumnStretch(1, 1)
@@ -222,6 +241,7 @@ class TransmissionPanel(QWidget):
             self.card_grid.addWidget(card, 0, i)
             self.card_grid.setColumnStretch(i, 1)
         rv.addLayout(self.card_grid)
+        self._card_cols = 4
 
         self.tabs = QTabWidget()
         # Canales
@@ -275,13 +295,17 @@ class TransmissionPanel(QWidget):
         self.rejection_bar = QFrame()
         self.rejection_bar.setObjectName("Message")
         self.rejection_bar.setProperty("kind", "error")
-        rb = QHBoxLayout(self.rejection_bar)
-        rb.setContentsMargins(10, 6, 6, 6)
+        rb_outer = QVBoxLayout(self.rejection_bar)  # mensaje arriba y acciones abajo: cabe con letra grande
+        rb_outer.setContentsMargins(10, 6, 6, 6)
+        rb_outer.setSpacing(4)
         self.rejection_text = QLabel()
         self.rejection_text.setWordWrap(True)
         self.set_aside_btn, self.discard_btn = QPushButton("Apartar y continuar"), QPushButton("Descartar lote…")
         self.fix_btn = QPushButton("Cómo corregirlo…")
-        rb.addWidget(self.rejection_text, 1)
+        rb_outer.addWidget(self.rejection_text)
+        rb = QHBoxLayout()
+        rb.addStretch(1)
+        rb_outer.addLayout(rb)
         rb.addWidget(self.fix_btn)
         rb.addWidget(self.set_aside_btn)
         rb.addWidget(self.discard_btn)
@@ -353,6 +377,25 @@ class TransmissionPanel(QWidget):
 
     # ---- lista -----------------------------------------------------------------------
 
+        apply_icons(self, (
+            ("new_source_btn", "plus", "Nueva fuente · crea una fuente WITS0 y su transmisión", False),
+            ("start_btn", "play", "Iniciar · empieza a recibir de la fuente y a transmitir", False),
+            ("stop_btn", "square", "Detener · deja de recibir; lo pendiente queda en la cola", False),
+            ("duplicate_btn", "copy-plus", "Duplicar · copia esta transmisión con otro nombre (los destinos quedan sin log)", True),
+            ("all_btn", "", "Todos · marca todos los canales del perfil", False),
+            ("none_btn", "", "Ninguno · desmarca todo; la curva índice se transmite siempre", False),
+            ("with_data_btn", "", "Solo con datos · marca los canales que llegaron en la última trama", False),
+            ("add_dest_btn", "plus", "Agregar destino · envía esta fuente a otro servidor o log", False),
+            ("edit_dest_btn", "pencil", "Editar destino · cambia el servidor, la ubicación o los canales", True),
+            ("remove_dest_btn", "", "Quitar destino · deja de enviar ahí; pide confirmación si hay datos en cola", False),
+            ("retry_btn", "rotate-ccw", "Reintentar · vuelve a enviar ya lo pendiente del destino elegido", True),
+            ("password_btn", "key-round", "Contraseña · guarda la contraseña del servidor de este destino", True),
+            ("quarantine_btn", "shield-alert", "Cuarentena · lotes apartados por error: revísalos, corrígelos o reenvíalos", False),
+            ("check_btn", "activity", "Comprobar servidores · prueba ahora la conexión a cada servidor (GetVersion)", True),
+            ("set_aside_btn", "", "Apartar y continuar · mueve el lote rechazado a cuarentena y sigue enviando", False),
+            ("discard_btn", "", "Descartar lote · borra el lote rechazado; no se puede deshacer", False),
+            ("fix_btn", "wrench", "Cómo corregirlo · muestra el diagnóstico y las correcciones posibles", False),
+        ))
     def selected(self) -> str:
         item = self.sources.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else ""
@@ -676,7 +719,12 @@ class TransmissionPanel(QWidget):
             if pick is not None and cfg and pick < len(cfg.destinations):
                 self._rejected = cfg.destinations[pick]
                 tip = self.dest_table.item(pick, _STATE_COL).toolTip()
-                self.rejection_text.setText(f"«{self._rejected.name}»: el servidor rechazó un lote. {tip}")
+                code = re.search(r"código (-?\d+)", tip)
+                self.rejection_text.setText(
+                    f"«{self._rejected.name}»: el servidor rechazó un lote"
+                    + (f" (error {code.group(1)})" if code else "")
+                    + ". Los datos siguientes esperan en la cola.")
+                self.rejection_text.setToolTip(tip)
         self.rejection_bar.setVisible(self._rejected is not None)
         self.fix_btn.setVisible(self.fixer is not None)
 
@@ -819,3 +867,36 @@ class TransmissionPanel(QWidget):
             new = dlg.config()
             self.c.save_source(new, previous_name=cfg.name)
             self.select(new.name)
+
+    # ---- tarjetas que se acomodan --------------------------------------------------------
+
+    def _card_need(self) -> int:
+        """Ancho mínimo de una tarjeta: su botón completo más márgenes."""
+        widths = [c.button.sizeHint().width() for c in self.cards.values() if c.button is not None]
+        return max(widths + [160]) + 32
+
+    def _reflow_cards(self) -> None:
+        host = self.cards["fuente"].parentWidget()
+        if host is None or host.width() <= 0:
+            return
+        cols = 4 if host.width() >= 4 * self._card_need() + 3 * self.card_grid.spacing() else 2
+        if cols == self._card_cols:
+            return
+        self._card_cols = cols
+        for i, card in enumerate(self.cards.values()):
+            self.card_grid.removeWidget(card)
+        for c in range(4):
+            self.card_grid.setColumnStretch(c, 0)
+        for i, card in enumerate(self.cards.values()):
+            self.card_grid.addWidget(card, i // cols, i % cols)
+        for c in range(cols):
+            self.card_grid.setColumnStretch(c, 1)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._reflow_cards()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._reflow_cards()
+

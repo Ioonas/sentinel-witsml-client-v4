@@ -28,6 +28,7 @@ from features.audit.presentation.detail_dialog import AuditDetailDialog
 from features.audit.presentation.labels import OPERATIONS, SOURCE_EVENTS, WARNINGS, result, when
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import DARK
+from ui.icons import apply_icons, header_tips
 
 COLUMNS = ["Hora", "Operación", "Objeto", "UID", "Pozo / wellbore", "Detalle", "Resultado", "Mensaje", "ms",
            "Correlación"]
@@ -61,6 +62,10 @@ class AuditPanel(QWidget):
         self._build()
         self._reload()
 
+        apply_icons(self, (
+            ("export_btn", "download", "Exportar CSV · guarda en un CSV las entradas que se ven con el filtro", True),
+            ("detail_btn", "", "Ver detalle · la petición, la respuesta y cómo corregir el error", False),
+        ))
     def _reload(self) -> None:
         """Reconstruye la tabla: lo comprimido (si se pidió), luego lo reciente; lo más nuevo arriba."""
         self.table.setRowCount(0)

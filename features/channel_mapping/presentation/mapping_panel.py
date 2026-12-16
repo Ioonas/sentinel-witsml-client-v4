@@ -34,6 +34,7 @@ from features.channel_mapping.presentation.mapping_wizard import MappingWizard
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.witsml_transmission.domain import units
 from features.witsml_transmission.presentation.growing_dialogs import UnitDelegate
+from ui.icons import apply_icons, header_tips
 
 COLUMNS = ["Activo", "Código", "Mnemónico", "Unidad", "Factor", "Despl.", "Descripción"]
 _COLUMN_TIPS = {4: "Valor enviado = valor recibido × factor + desplazamiento",
@@ -99,6 +100,18 @@ class MappingPanel(QWidget):
 
     # ---- construcción -------------------------------------------------------
 
+        apply_icons(self, (
+            ("wizard_btn", "sliders-horizontal", "Asistente · crea un perfil paso a paso con una fuente en vivo", False),
+            ("from_template_btn", "", "Desde plantilla · crea un perfil con los canales WITS0 típicos", False),
+            ("blank_btn", "", "En blanco · crea un perfil vacío para llenarlo a mano", False),
+            ("duplicate_btn", "copy-plus", "Duplicar · copia el perfil elegido con otro nombre", True),
+            ("delete_btn", "", "Eliminar · borra el perfil; pide confirmación", False),
+            ("import_btn", "", "Importar · carga perfiles desde un archivo JSON", False),
+            ("export_btn", "download", "Exportar · guarda el perfil elegido en un archivo JSON", True),
+            ("add_channel_btn", "plus", "Agregar canal · añade una fila al mapeo", False),
+            ("remove_channel_btn", "", "Quitar seleccionados · elimina del perfil los canales seleccionados", False),
+            ("save_btn", "save", "Guardar perfil · guarda los cambios del perfil", False),
+        ))
     def _build(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)

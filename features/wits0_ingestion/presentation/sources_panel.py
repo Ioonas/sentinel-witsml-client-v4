@@ -45,6 +45,7 @@ from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.wits0_ingestion.presentation.destination_dialog import DestinationDialog
 from features.wits0_ingestion.presentation.sparkline import MAX_POINTS, SparklineDelegate, TrendHistory
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
+from ui.icons import apply_icons, header_tips
 
 _KINDS = list(TRANSPORT_LABELS)
 _STATE_TEXT = {
@@ -491,6 +492,18 @@ class SourcesPanel(QWidget):
         c.metrics.connect(self._on_metrics)
         c.error.connect(self._on_error)
 
+        apply_icons(self, (
+            ("new_btn", "plus", "Nueva fuente · crea una fuente WITS0 (serie, TCP o UDP)", False),
+            ("edit_btn", "pencil", "Editar · cambia la conexión de la fuente elegida", True),
+            ("delete_btn", "", "Eliminar · borra la fuente; pide confirmación", False),
+            ("start_btn", "play", "Iniciar · empieza a recibir tramas de la fuente", False),
+            ("stop_btn", "square", "Detener · deja de recibir; lo pendiente queda en la cola", False),
+            ("open_tx_btn", "send", "Abrir en Transmisión · el mapeo, los canales y los destinos de esta fuente", False),
+            ("pause_btn", "", "Pausar consola · congela la vista; la recepción sigue", False),
+            ("clear_btn", "eraser", "Limpiar · vacía la consola; no afecta los datos", True),
+            ("export_btn", "download", "Exportar TXT · guarda la consola en un archivo de texto", True),
+            ("inject_btn", "", "Inyectar trama de prueba · simula una trama para probar el mapeo sin equipo", False),
+        ))
     def _build(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)

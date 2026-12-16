@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from features.wits0_ingestion.domain.destinations import ServerConfig
+from ui.icons import apply_icons, header_tips
 
 COLUMNS = ["Nombre", "URL", "Usuario", "Lo usan"]
 
@@ -111,6 +112,16 @@ class ServersGroup(QGroupBox):
         self.c.sources_changed.connect(self.reload)
         self.reload()
 
+        apply_icons(self, (
+            ("add_btn", "plus", "Agregar servidor · registra un servidor WITSML de destino", False),
+            ("edit_btn", "pencil", "Editar · cambia el nombre, la URL o el usuario; actualiza los destinos que lo usan", True),
+            ("password_btn", "key-round", "Contraseña · guarda la contraseña del servidor elegido", True),
+            ("test_btn", "activity", "Probar conexión · pide GetVersion al servidor elegido", False),
+            ("remove_btn", "", "Quitar · borra el servidor del catálogo; pide confirmación si lo usan destinos", False),
+        ))
+        header_tips(self.table, ("Nombre con el que eliges el servidor en los destinos",
+                                 "Dirección del servicio WITSML (WMLS)", "Cuenta con la que se envía",
+                                 "Cuántos destinos usan este servidor"))
     def reload(self) -> None:
         keep = self.selected()
         servers = self.c.servers

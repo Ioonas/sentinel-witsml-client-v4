@@ -195,3 +195,9 @@ def test_follow_disabled_for_objects_that_do_not_grow(setup):
     panel._rows[0] = panel._rows[0].__class__(**{**panel._rows[0].__dict__, "growing": False})
     panel.open_row(0)
     assert not panel.viewer.follow.isEnabled() and "no está creciendo" in panel.viewer.follow.toolTip()
+
+
+def test_disconnected_explorer_guides_and_disables_navigation(setup):
+    app, port, controller, panel = setup
+    assert not panel.back_btn.isEnabled() and not panel.up_btn.isEnabled() and not panel.filter.isEnabled()
+    assert "Conéctate" in panel.contents_empty.text()

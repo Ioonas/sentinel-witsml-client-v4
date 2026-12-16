@@ -183,6 +183,7 @@ class WitsmlPanel(QWidget):
         self._wire()
         self._update_actions()
         self._update_empty_states()
+        self._render_crumbs()
         if defaults is not None:
             cfg = defaults.config
             if cfg.server_url:
@@ -219,6 +220,7 @@ class WitsmlPanel(QWidget):
         for w, text in ((self.user, "Cuenta de servicio"), (self.password, "Contraseña")):
             w.setMinimumWidth(fm.horizontalAdvance(text) + 28)  # el texto de ayuda no se corta con letra grande
         self.connect_btn = QPushButton("Conectar")
+        self.connect_btn.setToolTip("Conectar · valida la cuenta con GetVersion y lee las capacidades (GetCap)")
         self.connect_btn.setObjectName("Primary")
         conn.addWidget(QLabel("URL"))
         conn.addWidget(self.url, 3)
@@ -584,6 +586,10 @@ class WitsmlPanel(QWidget):
             self.tree_empty.setText("El servidor no tiene pozos visibles para esta cuenta.\n"
                                     "Crea el primero con Nuevo ▸ Pozo.")
         self._tree_stack.setCurrentWidget(self.tree if connected and has_wells else self.tree_empty)
+        if not connected:
+            self.contents_empty.setText("Conéctate al servidor para explorar sus carpetas: pozos, wellbores, "
+                                        "logs, trayectorias y mudLogs.")
+            self._contents_stack.setCurrentWidget(self.contents_empty)
         if self._selected is None:
             self.detail_empty.setText("Selecciona un objeto en el árbol o en la carpeta para ver su resumen y su XML."
                                       if connected else "Sin datos: conéctate al servidor.")
