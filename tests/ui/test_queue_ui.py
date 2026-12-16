@@ -246,3 +246,21 @@ def test_removing_a_destination_with_queued_rows_asks_and_discards_on_save(world
     dlg.destination_list.setCurrentRow(0)
     dlg._remove_destination()
     assert "2 filas en cola" in asked[0] and dlg.discarded[0].name == "Respaldo"
+
+
+def test_fix_rejected_batch_in_place_and_retry(world):
+    from features.error_fixes.application.fix_service import FixService
+    w = world
+    w["ctrl"].start("Equipo")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    run(w)
+    w["port"].fail_next["update"] = WmlsResult(-1056, "fuera de orden")
+    feed(w, 100, 101)
+    run(w, 3)
+    fx = FixService(w["ctrl"])
+    diagnosis, rows, mnemonics = fx.rejected_batch("Equipo", "Respaldo")
+    assert diagnosis.code == -1056 and [f.id for f in diagnosis.fixes][0] == "sort_rows" and len(rows) == 2
+    summary = fx.fix_rejected("Equipo", "Respaldo", "sort_rows")
+    assert "reordenada" in summary
+    run(w, 3)
+    assert w["ctrl"].queued("Equipo") == 0  # se reintentó y salió

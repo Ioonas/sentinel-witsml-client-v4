@@ -155,6 +155,14 @@ def log_xml(
     return _wrap(ObjectType.LOG, f"<log{_attrs(well_uid, wellbore_uid, uid)}>{body}</log>")
 
 
+def log_add_curves_xml(well_uid: str, wellbore_uid: str, uid: str, curves: Sequence[Curve]) -> str:
+    """UpdateInStore que agrega curvas a un log existente (solo su logCurveInfo)."""
+    info = "".join(
+        f"<logCurveInfo uid={quoteattr(curve_uid(c.mnemonic))}>{_el('mnemonic', c.mnemonic)}"
+        f"{_el('unit', c.unit)}{_el('typeLogData', c.type_log_data)}</logCurveInfo>" for c in curves)
+    return _wrap(ObjectType.LOG, f"<log{_attrs(well_uid, wellbore_uid, uid)}>{info}</log>")
+
+
 def log_data_xml(mnemonics: Sequence[str], units: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
     data = "".join(f"<data>{escape(','.join(str(v) for v in row))}</data>" for row in rows)
     return (f"<logData>{_el('mnemonicList', ','.join(mnemonics))}"

@@ -157,6 +157,22 @@ class SpoolStore:
                                data, first, last, attempts, state, err))
         return out
 
+    def quarantined(self, dest_key: str) -> List[Segment]:
+        """Lotes apartados del destino, del más viejo al más nuevo."""
+        with self._lock:
+            ids = [r[0] for r in self._db.execute(
+                "select id from segments where dest_key=? and state=? order by id", (dest_key, QUARANTINE))]
+        return self._load(ids) if ids else []
+
+    def requeue(self, seg_id: int, rows: Sequence[Sequence[str]]) -> None:
+        """Vuelve a la cola un lote de cuarentena (corregido). Conserva su lugar: sale antes que lo más nuevo."""
+        if not rows:
+            self.delete([seg_id])
+            return
+        with self._lock:
+            self._db.execute("update segments set state='pending', last_error='', payload=?, rows=?, first_index=?,"
+                             " last_index=? where id=?", (_pack(rows), len(rows), rows[0][0], rows[-1][0], seg_id))
+
     def last_index(self, dest_key: str) -> Optional[str]:
         with self._lock:
             row = self._db.execute("select last_index from segments where dest_key=? order by id desc limit 1",
