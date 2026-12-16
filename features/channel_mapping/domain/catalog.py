@@ -1,14 +1,63 @@
 """
-Catálogo WITS0 → mnemónico y unidad WITSML. Dominio puro.
+Catálogo WITS → mnemónico, unidad WITSML y descripción. Dominio puro.
 
-Derivado del cliente anterior (Sentinel-Witslm-Cliente) con unidades corregidas
-al diccionario WITSML 1.4.1.1: deg→dega, deg/30m→dega/30m, ton→Mgf (tonelada-fuerza
-métrica), unitless→Euc y "date time" como unidad → sin unidad.
+- WITS_CHANNELS: la especificación WITS estándar, 25 registros (wits_catalog.json, generado con
+  tools/gen_wits_catalog.py). Manda sobre cualquier otra fuente.
+- EXTENSIONS: canales que usan los equipos y no son WITS estándar: códigos fuera de la
+  especificación (MPD 0156-0181, tiempo del equipo en los x99) o canales de reserva (SPARE)
+  usados para otra medición. Vienen del cliente anterior y de las plantillas de servicio.
+- WITS0_CATALOG: la vista simple código → (mnemónico, unidad, descripción) que usan el asistente
+  y la tabla de mapeo: estándar sin reservas + extensiones.
 """
+import json
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Tuple
 
-# Código WITS0 → (mnemónico, unidad, descripción)
-WITS0_CATALOG: Dict[str, Tuple[str, str, str]] = {
+_FILE = Path(__file__).with_name("wits_catalog.json")
+
+
+@dataclass(frozen=True)
+class WitsChannel:
+    code: str
+    record: int
+    mnemonic: str
+    long_mnemonic: str
+    description: str
+    description_es: str
+    unit: str            # unidad WITSML con la que se envía (métrica)
+    source_unit: str     # unidad en la que llega (difiere solo para KDN → kdaN)
+    unit_fps: str
+    wits_metric: str
+    wits_fps: str
+    note: str
+    spare: bool
+
+
+@dataclass(frozen=True)
+class Extension:
+    code: str
+    mnemonic: str
+    unit: str
+    description: str
+    services: Tuple[str, ...] = ()
+    alternatives: Tuple[str, ...] = ()   # otros mnemónicos que algún servicio da al mismo código
+
+
+def _load() -> Dict[str, WitsChannel]:
+    data = json.loads(_FILE.read_text(encoding="utf-8"))
+    return {c["code"]: WitsChannel(c["code"], c["record"], c["mnemonic"], c["long_mnemonic"], c["description"],
+                                   c["description_es"], c["unit"], c["source_unit"], c["unit_fps"],
+                                   c["wits_metric"], c["wits_fps"], c["note"], c["spare"])
+            for c in data["channels"]}
+
+
+WITS_CHANNELS: Dict[str, WitsChannel] = _load()
+WITS_RECORDS: Dict[int, str] = {r["record"]: r["name_es"]
+                                for r in json.loads(_FILE.read_text(encoding="utf-8"))["records"]}
+
+# Catálogo del cliente anterior (histórico): solo se conserva lo que no es estándar.
+_LEGACY: Dict[str, Tuple[str, str, str]] = {
     "0108": ('DBTM', 'm', 'Profundidad Agujero Desarrollada'),
     "0109": ('DMCK', 'm', ''),
     "0110": ('DMEA', 'm', 'Profundidad del Agujero desarrollada'),
@@ -155,7 +204,7 @@ SERVICE_PROFILES: Dict[str, List[Tuple[str, str, str, str]]] = {
         ('1799', 'TIME', 's', 'Tiempo de Operación'),
     ],
     'Cromatografía_Depth': [
-        ('1208', 'DMEA12', 'm', 'Profundidad del retorno del gas (lag depth)'),
+        ('1208', 'DCHM', 'm', 'Profundidad de la muestra del cromatógrafo (retorno, lag depth)'),
         ('1210', 'DBTM12', 'm', 'Profundidad de la barrena (mdbmr)'),
         ('1212', 'METH', 'ppm', 'Metano'),
         ('1213', 'ETH', 'ppm', 'Etano'),
@@ -167,7 +216,7 @@ SERVICE_PROFILES: Dict[str, List[Tuple[str, str, str, str]]] = {
         ('1222', 'CO2', 'ppm', 'Dioxido de Carbono'),
     ],
     'Cromatografía_Time': [
-        ('1208', 'DMEA12', 'm', 'Profundidad del retorno del gas (lag depth)'),
+        ('1208', 'DCHM', 'm', 'Profundidad de la muestra del cromatógrafo (retorno, lag depth)'),
         ('1212', 'METH', 'ppm', 'Metano'),
         ('1213', 'ETH', 'ppm', 'Etano'),
         ('1214', 'PRP', 'ppm', 'Propano'),
@@ -250,7 +299,7 @@ SERVICE_PROFILES: Dict[str, List[Tuple[str, str, str, str]]] = {
         ('1199', 'DMEA11', 'm', 'Profundidad Medida 11'),
     ],
     'Drill_Doc_Depth_RN': [
-        ('0108', 'DMEA', 'm', 'Profundidad Agujero Desarrollada'),
+        ('0108', 'DBTM', 'm', 'Profundidad de la barrena medida (MD)'),
         ('0138', 'DCBA', 'N.m', 'Momento de Flexion'),
         ('0139', 'DCTA', 'N.m', 'Torque Promedio'),
         ('0140', 'DCTX', 'N.m', 'Torque Maximo'),
@@ -269,7 +318,7 @@ SERVICE_PROFILES: Dict[str, List[Tuple[str, str, str, str]]] = {
         ('0708', 'DSVM', 'm', 'Profundidad Desarrollada del MWD'),
         ('0709', 'DSVV', 'm', 'Profundidad Vertical del MWD'),
         ('0713', 'SINC', 'dega', 'Angulo de Inclinacion'),
-        ('0714', 'SAZ', 'dega', 'Azimuth'),
+        ('0714', 'SAZU', 'dega', 'Azimuth'),
         ('0715', 'SAZC', 'dega', 'Azimuth (corregido)'),
         ('0716', 'SMTF', 'dega', 'Orientacion Cara Herramienta/Toolface'),
         ('0717', 'SGTF', 'dega', 'Gravedad cara herramienta/Gravity toolface'),
@@ -382,3 +431,83 @@ SERVICE_PROFILES: Dict[str, List[Tuple[str, str, str, str]]] = {
         ('1199', 'RIGTIME-11', 's', 'RIGTIME-11'),
     ],
 }
+
+
+# Códigos estándar que algunos equipos usan a propósito para otra medición; se conservan como
+# extensión y el tooltip avisa que no coinciden con WITS.
+#   0115 HKLX → ROP en m/h (Depth/Time_RN), 0138-0140 LSTK/DRTM/GASA → Drill Doc,
+#   1210 DCHR (fecha de la muestra) → DBTM12, profundidad de la barrena (cromatografía).
+_REDEFINED = {"0115", "0138", "0139", "0140", "1210"}
+
+
+def _extensions() -> Dict[str, Extension]:
+    """Un código no estándar toma el mnemónico que usan más plantillas; el catálogo viejo desempata."""
+    from collections import Counter
+
+    def is_extension(code: str) -> bool:
+        std = WITS_CHANNELS.get(code)
+        return std is None or std.spare or code in _REDEFINED
+
+    uses: Dict[str, List[Tuple[str, str, str, str]]] = {}
+    for service, items in SERVICE_PROFILES.items():
+        for code, mnem, unit, desc in items:
+            if is_extension(code):
+                uses.setdefault(code, []).append((service, mnem, unit, desc))
+    out: Dict[str, Extension] = {}
+    for code in sorted(set(uses) | {c for c in _LEGACY if is_extension(c)}):
+        found = uses.get(code, [])
+        legacy = _LEGACY.get(code)
+        counts = Counter(m for _, m, _, _ in found)
+        if legacy:
+            counts[legacy[0]] += 0.5  # desempate a favor del catálogo anterior
+        mnem = counts.most_common(1)[0][0]
+        same = [u for u in found if u[1] == mnem]
+        unit = same[0][2] if same else legacy[1]
+        desc = next((d for _, _, _, d in same if d), legacy[2] if legacy and legacy[0] == mnem else "")
+        out[code] = Extension(code, mnem, unit, desc, tuple(dict.fromkeys(s for s, _, _, _ in found)),
+                              tuple(m for m in counts if m != mnem))
+    return out
+
+
+EXTENSIONS: Dict[str, Extension] = _extensions()
+
+WITS0_CATALOG: Dict[str, Tuple[str, str, str]] = {
+    **{c.code: (c.mnemonic, c.unit, c.description_es or c.description)
+       for c in WITS_CHANNELS.values() if not c.spare},
+    **{e.code: (e.mnemonic, e.unit, e.description) for e in EXTENSIONS.values()
+       if e.code not in WITS_CHANNELS or WITS_CHANNELS[e.code].spare},
+}
+
+
+def source_unit(code: str) -> str:
+    """Unidad en la que llega el canal (kdaN para los KDN de WITS); si no se conoce, la de envío."""
+    std = WITS_CHANNELS.get(code)
+    if std is not None and not std.spare:
+        return std.source_unit
+    return WITS0_CATALOG.get(code, ("", "", ""))[1]
+
+
+def describe_code(code: str) -> str:
+    """Texto para tooltips: qué es el código según WITS y, si aplica, cómo lo usan los equipos."""
+    std = WITS_CHANNELS.get(code)
+    ext = EXTENSIONS.get(code)
+    parts = []
+    if std is not None:
+        head = f"WITS {code} · registro {std.record} ({WITS_RECORDS.get(std.record, '')}): {std.mnemonic}"
+        parts.append(f"{head} — {std.description_es or std.description}")
+        units = " / ".join(u for u in (std.wits_metric, std.wits_fps) if u and not u.startswith("-"))
+        if units:
+            parts.append(f"Unidades WITS: {units}")
+        if std.note:
+            parts.append(std.note)
+    else:
+        parts.append(f"{code}: fuera de la especificación WITS estándar")
+    if ext is not None:
+        where = f" en {', '.join(ext.services)}" if ext.services else ""
+        parts.append(f"Extensión del equipo{where}: {ext.mnemonic} — {ext.description}".rstrip(" —"))
+        if std is not None and not std.spare and code in _REDEFINED:
+            parts.append(f"Atención: redefine el código estándar ({std.mnemonic}); el servidor recibirá {ext.mnemonic}")
+        if ext.alternatives:
+            parts.append(f"Otros equipos lo usan como: {', '.join(ext.alternatives)}")
+    return "\n".join(parts)
+

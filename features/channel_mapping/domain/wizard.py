@@ -9,7 +9,7 @@ origen antes de convertir: y = a·(x + calibración) + b.
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG
+from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG, source_unit
 from features.channel_mapping.domain.conversion import conversion
 from features.channel_mapping.domain.mapping import (
     FORBIDDEN_MNEMONIC_CHARS, ChannelMapping, MappingProfile, TimeSource, _fmt, _is_code, _number,
@@ -38,7 +38,7 @@ class Candidate:
 
 def _from_catalog_code(code: str, live: Optional[str] = None, selected: bool = True) -> Candidate:
     mnem, unit, desc = WITS0_CATALOG.get(code, ("", "", "Código fuera del catálogo"))
-    return Candidate(code, mnem, unit, unit, desc, live, selected)
+    return Candidate(code, mnem, source_unit(code) if code in WITS0_CATALOG else unit, unit, desc, live, selected)
 
 
 def from_template(service: str) -> List[Candidate]:

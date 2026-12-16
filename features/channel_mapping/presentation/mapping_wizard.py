@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from features.channel_mapping.domain.catalog import SERVICE_PROFILES
+from features.channel_mapping.domain.catalog import SERVICE_PROFILES, describe_code
 from features.channel_mapping.domain.conversion import targets
 from features.channel_mapping.domain.mapping import MappingProfile, TimeSource
 from features.channel_mapping.domain.wizard import (
@@ -368,7 +368,7 @@ class MappingWizard(QDialog):
                     flags |= Qt.ItemFlag.ItemIsEditable
                 item.setFlags(flags)
                 self.table.setItem(r, col, item)
-            self.table.item(r, COL_CODE).setToolTip(c.description)
+            self.table.item(r, COL_CODE).setToolTip(describe_code(c.code))
             if unit_locked and c.source_unit:
                 self.table.item(r, COL_UNIT).setToolTip(requirement_hint(Module.UOM_CONVERSION))
         self._filling = False

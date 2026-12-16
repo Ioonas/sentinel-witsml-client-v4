@@ -16,8 +16,8 @@ def cand(code="0121", mnem="SPPA", src="psi", unit="psi", **kw):
 
 
 def test_from_live_uses_catalog_and_flags_unknown_codes():
-    cands = from_live({"0999": "17", "0110": "2012"})
-    assert [c.code for c in cands] == ["0110", "0999"]
+    cands = from_live({"0998": "17", "0110": "2012"})
+    assert [c.code for c in cands] == ["0110", "0998"]
     assert cands[0].mnemonic == "DMEA" and cands[0].live == "2012" and cands[0].selected
     assert cands[1].mnemonic == ""
     assert status(cands[1], cands, INDEX)[0] == "error"
@@ -87,3 +87,9 @@ def test_time_index_from_clock_keeps_all_codes_as_channels():
                            time_source=TimeSource.CLOCK)
     cands = from_live({"0110": "1"})
     assert status(cands[0], cands, clock)[0] == "ok"
+
+
+def test_catalog_candidate_knows_kdn_arrives_in_kdan():
+    from features.channel_mapping.domain.wizard import from_live
+    (hook,) = from_live({"0114": "25"})
+    assert (hook.mnemonic, hook.source_unit, hook.unit) == ("HKLA", "kdaN", "kN")

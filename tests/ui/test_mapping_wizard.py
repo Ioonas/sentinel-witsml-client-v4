@@ -37,16 +37,16 @@ def test_template_path_builds_a_new_profile(env):
 
 def test_live_codes_need_a_mnemonic_before_applying(env):
     _, _, _, ctrl, _, _ = env
-    ctrl._remember_frame("Equipo", {"0110": "2012", "0113": "20", "0999": "1"})
+    ctrl._remember_frame("Equipo", {"0110": "2012", "0113": "20", "0998": "1"})
     w = MappingWizard(ctrl, None)
     assert w.src_live.isEnabled()
     w.src_live.setChecked(True)
     w.name_edit.setText("Vivo")
     w.next_btn.click()
-    r = row_of(w, "0999")
+    r = row_of(w, "0998")
     assert w.table.item(r, COL_STATUS).text().startswith("✗")
     w.next_btn.click()
-    assert not w.apply_btn.isEnabled() and "0999" in w.issues_text()
+    assert not w.apply_btn.isEnabled() and "0998" in w.issues_text()
     # Un clic en el hallazgo lleva a la fila que lo causa.
     w.issues.setCurrentRow(0)
     w.issues.itemActivated.emit(w.issues.item(0))
@@ -133,7 +133,7 @@ def test_review_polish_details(env):
 
 def test_review_lists_each_problem_once(env):
     _, _, _, ctrl, _, _ = env
-    ctrl._remember_frame("Equipo", {"0110": "1", "0199": "1734203400", "0999": "7"})
+    ctrl._remember_frame("Equipo", {"0110": "1", "0199": "1734203400", "0998": "7"})
     w = MappingWizard(ctrl, None)
     w.next_btn.click()
     assert w.table.item(row_of(w, "0199"), COL_SEND).text() == "1734203400"

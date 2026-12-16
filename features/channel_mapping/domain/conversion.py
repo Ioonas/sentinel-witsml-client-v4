@@ -18,11 +18,16 @@ def _units() -> Dict[str, List]:
     return json.loads(_FILE.read_text(encoding="utf-8"))["units"]
 
 
+# Unidades de origen que usa WITS y no existen en el diccionario WITSML: solo sirven para convertir
+# lo que llega; nunca se ofrecen como unidad de envío.
+_SOURCE_ONLY = {"kdaN": ["N", 0.0, 10000.0, 1.0]}  # kilodecanewton (KDN en WITS) = 10 kN
+
+
 def conversion(src: str, dst: str) -> Optional[Tuple[float, float]]:
     """(a, b) con dst = a·src + b, o None si no son de la misma magnitud."""
     if src == dst:
         return (1.0, 0.0)
-    u = _units()
+    u = {**_units(), **_SOURCE_ONLY}
     if src not in u or dst not in u or u[src][0] != u[dst][0]:
         return None
     _, a1, b1, c1 = u[src]

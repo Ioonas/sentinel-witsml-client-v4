@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG
+from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG, describe_code
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, profile_from_service
 from features.channel_mapping.adapters.profile_files import ProfileFileError, read_profiles, write_profiles
 from features.channel_mapping.domain.profile_io import plan_import
@@ -504,6 +504,8 @@ class MappingPanel(QWidget):
         values = [ch.code, ch.mnemonic, ch.unit, _num_text(ch.factor), _num_text(ch.offset), ch.description]
         for c, v in enumerate(values, start=1):
             self.channels.setItem(r, c, QTableWidgetItem(v))
+        if ch.code:
+            self.channels.item(r, 1).setToolTip(describe_code(ch.code))
 
     def _add_row(self) -> None:
         self._append_row(ChannelMapping("", "", ""))
@@ -524,6 +526,9 @@ class MappingPanel(QWidget):
             return
         if item.column() == 1:
             # Al escribir un código conocido se completan mnemónico, unidad y descripción vacíos.
+            self._loading = True
+            item.setToolTip(describe_code(item.text().strip()) if item.text().strip() else "")
+            self._loading = False
             known = WITS0_CATALOG.get(item.text().strip())
             if known:
                 self._loading = True
