@@ -127,6 +127,10 @@ def geology_intervals(xml_out: str) -> List[Station]:
         if _local(el.tag) == "geologyInterval":
             values = {_local(c.tag): (c.text or "").strip() for c in el}
             values["md_uom"] = next((c.get("uom", "") for c in el if _local(c.tag) == "mdTop"), "")
+            # Litologías anidadas: tipo, porcentaje y descripción separados por \x1f, una por \x1e.
+            values["lithologies"] = "\x1e".join(
+                "\x1f".join((_child_text(c, "type"), _child_text(c, "lithPc"), _child_text(c, "description")))
+                for c in el if _local(c.tag) == "lithology")
             top = values.get("mdTop")
             out.append(Station(el.get("uid", ""), float(top) if top else None, values))
     return out

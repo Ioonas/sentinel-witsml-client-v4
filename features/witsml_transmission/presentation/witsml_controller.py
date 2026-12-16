@@ -261,8 +261,18 @@ class WitsmlController(QObject):
                     for s in items:
                         columns += [c for c in s.values if c not in columns]
                     writer.writerow(["uid", *columns])
+                    def cell(s, c):  # las litologías anidadas se escriben legibles: «Sandstone 80%; Shale 20%»
+                        v = s.values.get(c, "")
+                        if c != "lithologies":
+                            return v
+                        out = []
+                        for part in filter(None, v.split("\x1e")):
+                            lith, pct, desc = (part.split("\x1f") + ["", "", ""])[:3]
+                            out.append(" ".join(x for x in (lith, f"{pct}%" if pct else "", desc) if x))
+                        return "; ".join(out)
+
                     for s in items:
-                        writer.writerow([s.uid, *[s.values.get(c, "") for c in columns]])
+                        writer.writerow([s.uid, *[cell(s, c) for c in columns]])
                     n = len(items)
             label = {"log": "filas", "trajectory": "estaciones"}.get(kind, "intervalos")
             return f"Descargado: {n} {label} en {path}."
