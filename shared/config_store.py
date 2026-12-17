@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from typing import List
 
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource
+from features.channel_mapping.domain.routing import ChannelRoute
 from features.wits0_ingestion.domain.destinations import Destination, ServerConfig
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
 
@@ -73,6 +74,7 @@ def _source(d: dict) -> SourceConfig:
     d = dict(d)
     d["kind"] = TransportKind(d["kind"])
     d["destinations"] = [Destination(**x) for x in d.get("destinations", [])]
+    d["routes"] = [ChannelRoute(**x) for x in d.get("routes", [])]  # configuraciones viejas: sin rutas
     return SourceConfig(**d)  # migra target_* a un destino «Principal» si hace falta
 
 

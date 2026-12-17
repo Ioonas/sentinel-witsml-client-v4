@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
+from features.channel_mapping.domain.routing import ChannelRoute, clean_routes, route_problems, routed
 from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
 from features.channel_mapping.domain.mapping import MappingProfile
 from features.wits0_ingestion.adapters import serial_tools
@@ -307,6 +308,31 @@ class Wits0Controller(QObject):
 
     def set_channels(self, source: str, channels: List[str]) -> bool:
         return self._update_source(source, channels=list(channels))
+
+    def set_routes(self, source: str, routes: List[ChannelRoute]) -> str:
+        """
+        Guarda el re-enrutamiento físico de la fuente. Lanza ValueError si hay errores; devuelve el
+        mensaje para el usuario, con los avisos que conviene revisar.
+        """
+        cfg = self.source(source)
+        profile = self.profile(cfg.profile_name) if cfg else None
+        if cfg is None or profile is None:
+            raise ValueError("La transmisión necesita un perfil de mapeo para re-enrutar canales.")
+        routes = clean_routes(routes)
+        errors, warnings = route_problems(profile, routes, previous=cfg.routes, gate=self.gate,
+                                          frame=self.last_frame(source) or None)
+        if errors:
+            raise ValueError(" ".join(errors))
+        self._update_source(source, routes=routes)
+        if routes:
+            text = "Re-enrutamiento guardado: " + ", ".join(f"{r.code} → {r.physical}" for r in routes) + "."
+        else:
+            text = "Sin re-enrutamiento: cada canal se lee de su código del perfil."
+        if self.is_running(source):
+            text += " Se aplica al reiniciar la transmisión."
+        if warnings:
+            text += " Atención: " + " ".join(warnings)
+        return text
 
     def set_destinations(self, source: str, destinations: List[Destination]) -> bool:
         return self._update_source(source, destinations=list(destinations))
@@ -654,7 +680,8 @@ class Wits0Controller(QObject):
             buffer.accepting = self._accepting
         cfg = self.source(source)
         channels = effective_channels(cfg, dest, profile) if cfg else dest.channels
-        feeder = LogFeeder(port, profile.subset(channels), target, DataObjectCap(),
+        effective = routed(profile.subset(channels), cfg.routes) if cfg else profile.subset(channels)
+        feeder = LogFeeder(port, effective, target, DataObjectCap(),
                            index_offset=dest.depth_offset, buffer=buffer)
 
         def load_limits() -> None:  # límites de envío del servidor de este destino (GetCap)

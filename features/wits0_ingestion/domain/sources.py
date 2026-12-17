@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import List
 
+from features.channel_mapping.domain.routing import ChannelRoute
 from features.wits0_ingestion.domain.destinations import Destination
 
 BAUD_RATES = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200)
@@ -46,6 +47,12 @@ class SourceConfig:
     destinations: List[Destination] = field(default_factory=list)
     # Canales que transmite la fuente (módulo Transmisión); vacía: todos los del perfil.
     channels: List[str] = field(default_factory=list)
+    # Re-enrutamiento físico: canales del perfil que este equipo manda por otro código.
+    routes: List[ChannelRoute] = field(default_factory=list)
+
+    def physical(self, code: str) -> str:
+        """Código de la trama del que se lee el código del perfil (el mismo si no está re-enrutado)."""
+        return next((r.physical for r in self.routes if r.code == code), code)
 
     def __post_init__(self) -> None:
         if not self.destinations and self.target_log:
