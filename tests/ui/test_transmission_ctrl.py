@@ -129,11 +129,14 @@ def test_transmission_channels_limit_what_is_sent(world):
     assert feeder.profile.mnemonics() == [profile.index_mnemonic, first]
 
 
-def test_set_profile_and_channels_save_even_while_running(world):
+def test_profile_is_locked_but_channels_save_while_running(world):
+    # Decisión del usuario (2026-12-17): los cambios de perfil se bloquean durante la transmisión.
     w = world
     c = w["ctrl"]
     c.save_source(SourceConfig("Equipo", TransportKind.UDP))
     c.start("Equipo")
     spin(w["app"], c, w["wmls"])
-    assert c.set_profile("Equipo", "Depth_RN") is True  # True: aplica al reiniciar la fuente
-    assert c.source("Equipo").profile_name == "Depth_RN"
+    with pytest.raises(ValueError, match="Detén"):
+        c.set_profile("Equipo", "Depth_RN")
+    assert c.source("Equipo").profile_name == ""
+    assert c.set_channels("Equipo", ["ROPA"]) is True  # True: aplica al reiniciar la fuente

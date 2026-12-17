@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from features.channel_mapping.domain.catalog import WITS0_CATALOG, describe_code
-from features.channel_mapping.domain.conversion import targets
+from features.channel_mapping.domain.conversion import sources_for
 from features.channel_mapping.domain.routing import ChannelRoute
 
 Row = Tuple[str, str, str, Optional[ChannelRoute]]  # código del perfil, mnemónico, unidad, ruta actual
@@ -95,7 +95,7 @@ class RouteDialog(QDialog):
 
     @staticmethod
     def _unit_options(code: str, unit: str) -> List[str]:
-        return [""] + (targets(unit) if unit else [])
+        return [""] + [u for u in (sources_for(unit) if unit else []) if u != unit]
 
     # ---- lectura ---------------------------------------------------------------------------
 

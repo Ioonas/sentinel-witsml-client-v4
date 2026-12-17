@@ -5,6 +5,8 @@ from typing import List, Optional
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
+    QCompleter,
+    QFrame,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -19,13 +21,16 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QPushButton,
     QSplitter,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG, describe_code
+from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG, describe_code, source_unit
+from features.channel_mapping.domain.conversion import relation, sources_for
+from features.channel_mapping.presentation.unit_dialog import UnitDialog
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, profile_from_service
 from features.channel_mapping.adapters.profile_files import ProfileFileError, read_profiles, write_profiles
 from features.channel_mapping.domain.profile_io import plan_import
@@ -34,11 +39,34 @@ from features.channel_mapping.presentation.mapping_wizard import MappingWizard
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.witsml_transmission.domain import units
 from features.witsml_transmission.presentation.growing_dialogs import UnitDelegate
-from ui.icons import apply_icons, header_tips
+from ui.icons import apply_icons, header_tips, icon
 
-COLUMNS = ["Activo", "Código", "Mnemónico", "Unidad", "Factor", "Despl.", "Descripción"]
-_COLUMN_TIPS = {4: "Valor enviado = valor recibido × factor + desplazamiento",
-                5: "Desplazamiento: se suma después de aplicar el factor"}
+COLUMNS = ["Activo", "Código", "Mnemónico", "Llega en", "Se envía en", "Offset", "Descripción"]
+COL_ACTIVE, COL_CODE, COL_MNEMONIC, COL_ARRIVES, COL_SENDS, COL_OFFSET, COL_DESC = range(7)
+_COLUMN_TIPS = {COL_ARRIVES: "Unidad en la que el equipo manda el dato; vacío: la misma que se envía",
+                COL_SENDS: "Unidad de la curva en el servidor (diccionario WITSML)",
+                COL_OFFSET: "Calibración: se suma después de convertir, en la unidad «Se envía en»"}
+_FACTOR = Qt.ItemDataRole.UserRole  # factor heredado de perfiles anteriores (en la celda «Llega en»)
+
+
+class _ArrivesDelegate(QStyledItemDelegate):
+    """«Llega en»: solo las unidades que se pueden convertir a la de envío de la fila."""
+
+    def createEditor(self, parent, option, index):  # noqa: N802 (API de Qt)
+        combo = QComboBox(parent)
+        combo.setEditable(True)
+        sends = index.siblingAtColumn(COL_SENDS).data() or ""
+        combo.addItems(["", *[u for u in sources_for(sends) if u != sends]])
+        completer = QCompleter(combo.model(), combo)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        combo.setCompleter(completer)
+        return combo
+
+    def setEditorData(self, editor, index):  # noqa: N802
+        editor.setCurrentText(index.data() or "")
+
+    def setModelData(self, editor, model, index):  # noqa: N802
+        model.setData(index, editor.currentText().strip())
 _TIME_SOURCES = [
     (TimeSource.CLOCK, "Hora de recepción en este equipo"),
     (TimeSource.EPOCH_CODE, "Código WITS0 con segundos desde 1970 (UTC)"),
@@ -111,6 +139,8 @@ class MappingPanel(QWidget):
             ("add_channel_btn", "plus", "Agregar canal · añade una fila al mapeo", False),
             ("remove_channel_btn", "", "Quitar seleccionados · elimina del perfil los canales seleccionados", False),
             ("save_btn", "save", "Guardar perfil · guarda los cambios del perfil", False),
+            ("unit_btn", "ruler", "Unidad y offset · en qué unidad llega, en cuál se envía y la calibración "
+                                  "del canal elegido", False),
         ))
     def _build(self) -> None:
         root = QVBoxLayout(self)
@@ -171,7 +201,21 @@ class MappingPanel(QWidget):
         right = QWidget()
         rv = QVBoxLayout(right)
         rv.setContentsMargins(0, 0, 0, 0)
-        form = QFormLayout()
+        self.lock_bar = QFrame()
+        self.lock_bar.setObjectName("Message")
+        self.lock_bar.setProperty("kind", "lock")
+        lock_row = QHBoxLayout(self.lock_bar)
+        lock_row.setContentsMargins(10, 6, 10, 6)
+        self.lock_icon = QLabel()
+        self.lock_text = QLabel()
+        self.lock_text.setWordWrap(True)
+        lock_row.addWidget(self.lock_icon)
+        lock_row.addWidget(self.lock_text, 1)
+        self.lock_bar.hide()
+        rv.addWidget(self.lock_bar)
+        self.form_box = QWidget()
+        form = QFormLayout(self.form_box)
+        form.setContentsMargins(0, 0, 0, 0)
         self.name = QLineEdit()
         self.index_kind = QComboBox()
         self.index_kind.addItems(["Profundidad", "Tiempo"])
@@ -200,7 +244,7 @@ class MappingPanel(QWidget):
         form.addRow("Mnemónico del índice", self.index_mnemonic)
         form.addRow("Unidad del índice", self.index_unit)
         self.form = form
-        rv.addLayout(form)
+        rv.addWidget(self.form_box)
 
         head = QHBoxLayout()
         self.channels_title = QLabel("Canales")
@@ -208,7 +252,9 @@ class MappingPanel(QWidget):
         head.addWidget(self.channels_title)
         head.addStretch(1)
         self.add_channel_btn = QPushButton("Agregar canal")
-        self.remove_channel_btn = QPushButton("Quitar seleccionados")
+        self.remove_channel_btn = QPushButton("Quitar")
+        self.unit_btn = QPushButton("Unidad y offset…")
+        head.addWidget(self.unit_btn)
         head.addWidget(self.add_channel_btn)
         head.addWidget(self.remove_channel_btn)
         rv.addLayout(head)
@@ -218,10 +264,14 @@ class MappingPanel(QWidget):
             self.channels.horizontalHeaderItem(col).setToolTip(tip)
         header = self.channels.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(COL_DESC, QHeaderView.ResizeMode.Stretch)
         self.channels.verticalHeader().hide()
         self._units = UnitDelegate(self.channels)
-        self.channels.setItemDelegateForColumn(3, self._units)
+        self.channels.setItemDelegateForColumn(COL_SENDS, self._units)
+        self._arrives = _ArrivesDelegate(self.channels)
+        self.channels.setItemDelegateForColumn(COL_ARRIVES, self._arrives)
+        self.channels.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._edit_triggers = self.channels.editTriggers()
         rv.addWidget(self.channels, 1)
         bar = QHBoxLayout()
         self.dirty_label = QLabel("")
@@ -266,7 +316,12 @@ class MappingPanel(QWidget):
         self.add_channel_btn.clicked.connect(self._add_row)
         self.remove_channel_btn.clicked.connect(self._remove_rows)
         self.save_btn.clicked.connect(self._save)
+        self.unit_btn.clicked.connect(self.edit_unit)
         self.channels.itemChanged.connect(self._item_changed)
+        self.channels.itemSelectionChanged.connect(self._update_lock)
+        self.channels.cellDoubleClicked.connect(self._cell_double_clicked)
+        self.channels.customContextMenuRequested.connect(self._channel_menu)
+        self.c.running_changed.connect(lambda *_: self._update_lock())
         for w in (self.name, self.index_code, self.date_code, self.index_mnemonic):
             w.textChanged.connect(self._validate)
         self.index_unit.currentTextChanged.connect(self._validate)
@@ -417,7 +472,8 @@ class MappingPanel(QWidget):
         self._reload_list(profiles[0].name if profiles else "")
 
     def _open_wizard(self) -> None:
-        current = self._read_form() if self._current else None  # incluye cambios sin guardar
+        # incluye cambios sin guardar; un perfil bloqueado solo sirve de base para uno nuevo
+        current = self._read_form() if self._current and not self._locked_by() else None
         dlg = MappingWizard(self.c, current, parent=self)
         if dlg.exec():
             self.take_wizard_result(dlg.result_profile(), dlg.merged)
@@ -450,7 +506,7 @@ class MappingPanel(QWidget):
         self._reload_list(copy.name)
 
     def _delete(self) -> None:
-        if not self._current:
+        if not self._current or self._locked_by():
             return
         users = [s.name for s in self.c.sources if s.profile_name == self._current]
         if users:
@@ -501,11 +557,24 @@ class MappingPanel(QWidget):
         active.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
         active.setCheckState(Qt.CheckState.Checked if ch.enabled else Qt.CheckState.Unchecked)
         self.channels.setItem(r, 0, active)
-        values = [ch.code, ch.mnemonic, ch.unit, _num_text(ch.factor), _num_text(ch.offset), ch.description]
+        values = [ch.code, ch.mnemonic, ch.source_unit, ch.unit, _num_text(ch.offset), ch.description]
         for c, v in enumerate(values, start=1):
             self.channels.setItem(r, c, QTableWidgetItem(v))
+        self.channels.item(r, COL_ARRIVES).setData(_FACTOR, ch.factor)
         if ch.code:
-            self.channels.item(r, 1).setToolTip(describe_code(ch.code))
+            self.channels.item(r, COL_CODE).setToolTip(describe_code(ch.code))
+        self._row_tips(r)
+
+    def _row_tips(self, r: int) -> None:
+        arrives = self.channels.item(r, COL_ARRIVES)
+        if arrives is None:
+            return
+        src, unit = self._cell(r, COL_ARRIVES), self._cell(r, COL_SENDS)
+        factor = arrives.data(_FACTOR) or 1.0
+        tip = relation(src, unit) if src and src != unit else "Llega en la misma unidad que se envía."
+        if factor != 1.0:
+            tip += f"\nFactor heredado ×{factor:g}: quítalo en «Unidad y offset…»."
+        arrives.setToolTip(tip)
 
     def _add_row(self) -> None:
         self._append_row(ChannelMapping("", "", ""))
@@ -529,13 +598,20 @@ class MappingPanel(QWidget):
             self._loading = True
             item.setToolTip(describe_code(item.text().strip()) if item.text().strip() else "")
             self._loading = False
-            known = WITS0_CATALOG.get(item.text().strip())
+            code = item.text().strip()
+            known = WITS0_CATALOG.get(code)
             if known:
                 self._loading = True
-                for col, value in ((2, known[0]), (3, known[1]), (6, known[2])):
+                arrives = source_unit(code)
+                for col, value in ((COL_MNEMONIC, known[0]), (COL_SENDS, known[1]), (COL_DESC, known[2]),
+                                   (COL_ARRIVES, arrives if arrives != known[1] else "")):
                     if not self._cell(item.row(), col):
                         self.channels.setItem(item.row(), col, QTableWidgetItem(value))
                 self._loading = False
+        if item.column() in (COL_ARRIVES, COL_SENDS):
+            self._loading = True
+            self._row_tips(item.row())
+            self._loading = False
         self._validate()
 
     def _kind_changed(self) -> None:
@@ -553,11 +629,14 @@ class MappingPanel(QWidget):
         channels: List[ChannelMapping] = []
         for r in range(self.channels.rowCount()):
             active = self.channels.item(r, 0)
+            unit, src = self._cell(r, COL_SENDS), self._cell(r, COL_ARRIVES)
+            arrives = self.channels.item(r, COL_ARRIVES)
             channels.append(ChannelMapping(
-                code=self._cell(r, 1), mnemonic=self._cell(r, 2), unit=self._cell(r, 3),
-                factor=_num(self._cell(r, 4), 1.0), offset=_num(self._cell(r, 5), 0.0),
+                code=self._cell(r, COL_CODE), mnemonic=self._cell(r, COL_MNEMONIC), unit=unit,
+                factor=float(arrives.data(_FACTOR) or 1.0) if arrives else 1.0,
+                offset=_num(self._cell(r, COL_OFFSET), 0.0),
                 enabled=bool(active) and active.checkState() == Qt.CheckState.Checked,
-                description=self._cell(r, 6)))
+                description=self._cell(r, COL_DESC), source_unit=src if src != unit else ""))
         return MappingProfile(
             name=self.name.text().strip(), index_kind="time" if is_time else "depth",
             index_code=self.index_code.text().strip(), index_mnemonic=self.index_mnemonic.text().strip(),
@@ -569,12 +648,11 @@ class MappingPanel(QWidget):
     def _number_errors(self) -> List[str]:
         out = []
         for r in range(self.channels.rowCount()):
-            for col, label in ((4, "factor"), (5, "desplazamiento")):
-                text = self._cell(r, col)
-                try:
-                    float(text or "0")
-                except ValueError:
-                    out.append(f"Fila {r + 1}: el {label} «{text}» no es numérico.")
+            text = self._cell(r, COL_OFFSET)
+            try:
+                float(text or "0")
+            except ValueError:
+                out.append(f"Fila {r + 1}: el offset «{text}» no es numérico.")
         return out
 
     def _validate(self) -> None:
@@ -589,10 +667,13 @@ class MappingPanel(QWidget):
         warnings = profile.warnings()
         self.warnings.setText("\n".join(f"• {w}" for w in warnings[:4]))
         self.warnings.setVisible(bool(warnings))
-        self.save_btn.setEnabled(not errors)
+        self._has_errors = bool(errors)
         self._update_dirty()
+        self._update_lock()
 
     def _save(self) -> None:
+        if self._locked_by():
+            return
         profile = self._read_form()
         old = self._current or profile.name
         for s in self.c.sources:  # las fuentes siguen al perfil si se renombra
@@ -602,3 +683,87 @@ class MappingPanel(QWidget):
         self.c.save_profile_by_name(profile.name)
         self._current = profile.name
         self._reload_list(profile.name)
+
+    # ---- unidad y offset ----------------------------------------------------
+
+    def _cell_double_clicked(self, row: int, col: int) -> None:
+        if col in (COL_ARRIVES, COL_SENDS, COL_OFFSET) and not self._locked_by():
+            self.channels.selectRow(row)
+            self.edit_unit()
+
+    def _channel_menu(self, pos) -> None:
+        if self.channels.itemAt(pos) is None or self._locked_by():
+            return
+        self.channels.selectRow(self.channels.itemAt(pos).row())
+        menu = QMenu(self)
+        menu.addAction("Unidad y offset…", self.edit_unit)
+        menu.addAction("Quitar offset", self._clear_offset)
+        menu.exec(self.channels.viewport().mapToGlobal(pos))
+
+    def _selected_row(self) -> Optional[int]:
+        rows = {i.row() for i in self.channels.selectedIndexes()}
+        return next(iter(rows)) if len(rows) == 1 else None
+
+    def _live_for(self, code: str):
+        """(valor actual, fuente) de una fuente que use este perfil, si llegó en la última trama."""
+        for s in self.c.sources:
+            if s.profile_name == self._current:
+                value = self.c.last_frame(s.name).get(s.physical(code))
+                if value is not None:
+                    return value, s.name
+        return None, ""
+
+    def unit_dialog(self, row: int) -> UnitDialog:
+        ch = self._read_form().channels[row]
+        live, source = self._live_for(ch.code)
+        return UnitDialog(self, ch, live=live, live_source=source)
+
+    def edit_unit(self) -> None:
+        row = self._selected_row()
+        if row is None or self._locked_by():
+            return
+        dlg = self.unit_dialog(row)
+        if dlg.exec():
+            self.set_row_channel(row, dlg.channel())
+
+    def set_row_channel(self, row: int, ch: ChannelMapping) -> None:
+        self._loading = True
+        for col, value in ((COL_ARRIVES, ch.source_unit), (COL_SENDS, ch.unit), (COL_OFFSET, _num_text(ch.offset))):
+            self.channels.item(row, col).setText(value)
+        self.channels.item(row, COL_ARRIVES).setData(_FACTOR, ch.factor)
+        self._row_tips(row)
+        self._loading = False
+        self._validate()
+
+    def _clear_offset(self) -> None:
+        row = self._selected_row()
+        if row is not None:
+            self.channels.item(row, COL_OFFSET).setText("0")
+
+    # ---- bloqueo durante la transmisión ---------------------------------------
+
+    def _locked_by(self) -> List[str]:
+        return self.c.profile_locked_by(self._current) if self._current else []
+
+    def _update_lock(self) -> None:
+        users = self._locked_by()
+        locked = bool(users)
+        if locked:
+            self.lock_text.setText(f"«{self._current}» se usa en {', '.join(users)}, que está recibiendo. "
+                                   "Detén la transmisión para cambiarlo; mientras tanto puedes duplicarlo.")
+            self.lock_icon.setPixmap(icon("lock").pixmap(16, 16))
+        self.lock_bar.setVisible(locked)
+        self.form_box.setEnabled(not locked)
+        self.channels.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers if locked else self._edit_triggers)
+        for b in (self.add_channel_btn, self.remove_channel_btn, self.delete_btn):
+            b.setEnabled(not locked and self._current is not None)
+        self.unit_btn.setEnabled(not locked and self._selected_row() is not None)
+        self.save_btn.setEnabled(not locked and not getattr(self, "_has_errors", False))
+        flags = Qt.ItemFlag.ItemIsSelectable | (
+            Qt.ItemFlag.NoItemFlags if locked else Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+        loading, self._loading = self._loading, True  # cambiar banderas emite itemChanged
+        for r in range(self.channels.rowCount()):
+            active = self.channels.item(r, COL_ACTIVE)
+            if active is not None and active.flags() != flags:
+                active.setFlags(flags)
+        self._loading = loading

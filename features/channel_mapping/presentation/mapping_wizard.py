@@ -26,7 +26,7 @@ from features.witsml_transmission.domain import units
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import palette_named
 
-COLUMNS = ["", "Código", "Mnemónico", "Unidad origen", "Unidad destino", "Calibración", "En vivo",
+COLUMNS = ["", "Código", "Mnemónico", "Llega en", "Se envía en", "Offset", "En vivo",
            "Se enviará", "Estado"]
 COL_SEL, COL_CODE, COL_MNEMONIC, COL_SOURCE, COL_UNIT, COL_CAL, COL_LIVE, COL_SEND, COL_STATUS = range(9)
 _STATUS_TEXT = {INDEX: "Índice", OFF: "—", OK: "✓ Correcto", WARN: "⚠ Revisar", ERROR: "✗ Error"}
@@ -234,7 +234,7 @@ class MappingWizard(QDialog):
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(COL_STATUS, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeaderItem(COL_CAL).setToolTip(
-            "Se suma al valor recibido, en la unidad de origen, antes de convertir.")
+            "Offset de calibración: se suma después de convertir, en la unidad «Se envía en».")
         self.table.horizontalHeaderItem(COL_SEND).setToolTip("Valor en vivo ya convertido a la unidad destino.")
         self.table.setItemDelegateForColumn(COL_UNIT, _TargetUnitDelegate(self))
         v.addWidget(self.table, 1)

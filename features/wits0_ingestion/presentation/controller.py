@@ -204,9 +204,20 @@ class Wits0Controller(QObject):
     def profile(self, name: str) -> Optional[MappingProfile]:
         return next((p for p in self.config.profiles if p.name == name), None)
 
+    def profile_locked_by(self, name: str) -> List[str]:
+        """Transmisiones recibiendo que usan el perfil: mientras haya alguna, el perfil no se cambia."""
+        return [s.name for s in self.config.sources if s.profile_name == name and name and self.is_running(s.name)]
+
+    def _check_unlocked(self, *names: str) -> None:
+        users = sorted({u for n in names for u in self.profile_locked_by(n)})
+        if users:
+            raise ValueError(f"El perfil se usa en {', '.join(users)}, que está recibiendo. "
+                             "Detén la transmisión para cambiarlo.")
+
     def put_profile(self, profile: MappingProfile, previous_name: str = "") -> None:
         """Agrega o reemplaza un perfil en memoria (sin guardar)."""
         key = previous_name or profile.name
+        self._check_unlocked(key, profile.name)
         self.config.profiles = [p for p in self.config.profiles if p.name not in (key, profile.name)] + [profile]
         self.profiles_changed.emit()
 
@@ -224,6 +235,7 @@ class Wits0Controller(QObject):
         self._save_config()
 
     def delete_profile(self, name: str) -> None:
+        self._check_unlocked(name)
         self.config.profiles = [p for p in self.config.profiles if p.name != name]
         self._save_config()
         self.profiles_changed.emit()
@@ -304,6 +316,9 @@ class Wits0Controller(QObject):
         return copy
 
     def set_profile(self, source: str, profile: str) -> bool:
+        cfg = self.source(source)
+        if cfg is not None and cfg.profile_name != profile and self.is_running(source):
+            raise ValueError("Detén la transmisión para cambiar su perfil de mapeo.")
         return self._update_source(source, profile_name=profile)
 
     def set_channels(self, source: str, channels: List[str]) -> bool:

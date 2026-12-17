@@ -127,7 +127,7 @@ def test_review_polish_details(env):
     r = row_of(w, "0121")
     w.table.item(r, COL_UNIT).setText("psi")
     assert w.table.item(r, COL_SEND).text() == "362.59436"
-    assert "kPa → psi" in w.table.item(r, COL_STATUS).text()
+    assert "1 kPa = 0.145038 psi" in w.table.item(r, COL_STATUS).text()
     assert [l.text() for l in w.index_labels] == ["Tipo", "Código", "Mnemónico", "Unidad"]
 
 
@@ -141,12 +141,13 @@ def test_review_lists_each_problem_once(env):
     assert w.issues.count() == 1, w.issues_text()
 
 
-def test_panel_keeps_full_factor_precision(env):
+def test_panel_keeps_units_and_full_offset_precision(env):
     _, _, _, ctrl, _, _ = env
     panel = MappingPanel(ctrl)
     p = MappingProfile(name="Precisión", index_kind="depth", index_code="0110", index_mnemonic="DMEA",
-                       index_unit="m", channels=[ChannelMapping("0121", "SPPA", "psi", factor=0.14503773800722,
+                       index_unit="m", channels=[ChannelMapping("0121", "SPPA", "psi", source_unit="kPa",
                                                                 offset=-17.77777777777778)])
     panel.take_wizard_result(p, merged=False)
     assert not panel.is_dirty
-    assert panel._read_form().channels[0].factor == 0.14503773800722
+    ch = panel._read_form().channels[0]
+    assert (ch.source_unit, ch.unit, ch.offset) == ("kPa", "psi", -17.77777777777778)

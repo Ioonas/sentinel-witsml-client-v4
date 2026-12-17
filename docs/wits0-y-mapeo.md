@@ -19,7 +19,7 @@ Fuente WITS0 (TCP cliente, TCP servidor, UDP o serie) → ensamblador de tramas 
 |---|---|
 | Índice de profundidad | Código de 4 dígitos y unidad de longitud del diccionario WITSML |
 | Índice de tiempo | Hora de recepción del equipo, código con segundos desde 1970 (UTC), o códigos de fecha `AAMMDD` y hora `HHMMSS` (UTC por omisión, como dice WITS; hora local como opción) |
-| Canales | Código de 4 dígitos distinto del índice; un mismo código puede alimentar varias curvas con aviso (módulo `advanced_routing`; sin él es error); mnemónico único sin `' " < > / \ & ,` ni espacios; factor y desplazamiento numéricos (`valor × factor + desplazamiento`) |
+| Canales | Código de 4 dígitos distinto del índice; un mismo código puede alimentar varias curvas con aviso (módulo `advanced_routing`; sin él es error); mnemónico único sin `' " < > / \ & ,` ni espacios; «Llega en» convertible a «Se envía en» (si no, error); offset numérico (`convertir(valor) + offset`) |
 | Unidades de canal | Fuera del diccionario: aviso que no bloquea (Store API §8.2) |
 
 Al escribir un código conocido en la tabla, el mnemónico, la unidad y la descripción se completan desde el catálogo.
@@ -86,7 +86,7 @@ Si el perfil es nuevo, se agrega a la lista. Si se agregaron canales al perfil a
 
 **Conversión de unidades.** Los factores salen de `ancillary/witsmlUnitDict.xml` (WITSML 1.4.1.1), generados con `tools/gen_conversions.py` en `features/channel_mapping/domain/witsml_conversions.json`. Se incluyen el factor, la fracción y las fórmulas lineales, por ejemplo la temperatura; no se incluyen las unidades obsoletas.
 
-El asistente calcula `factor` y `desplazamiento` con `y = a·(x + calibración) + b`. La calibración está en la unidad de origen. La fila del log sigue siendo `valor × factor + desplazamiento`. Requiere el módulo `uom_conversion`.
+El asistente guarda en cada canal la unidad en que llega y la de envío; su «Offset» se suma después de convertir, en la unidad de envío. Ver «Unidades y calibración» en `docs/mapeo-de-canales.md`. Requiere el módulo `uom_conversion`.
 
 ## Exportar, importar y migrar perfiles (fase 4)
 

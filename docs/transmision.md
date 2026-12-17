@@ -9,7 +9,7 @@ Diseño: `docs/superpowers/specs/2026-12-15-modulo-transmision-design.md`.
 - **Lista de fuentes** a la izquierda: «● Equipo 12 · Depth_RN → 2 destinos», o «Sin transmisión (solo monitoreo)» si la fuente no tiene perfil. Debajo, «Nueva fuente…».
 - **Cuatro tarjetas:**
   1. **Fuente:** tipo y dirección de la conexión, con «Editar conexión…». El diálogo muestra solo la conexión y conserva el perfil, los canales y los destinos. Arriba están Iniciar y Detener, y el estado de recepción.
-  2. **Mapeo:** el perfil (combo), su índice y cuántas curvas tiene. «Editar en Mapeo» abre ese perfil en la sección Mapeo de canales. Cambiar de perfil vuelve la selección de canales a «todos», porque otro perfil tiene otras curvas.
+  2. **Mapeo:** el perfil (combo), su índice y cuántas curvas tiene. «Editar en Mapeo» abre ese perfil en la sección Mapeo de canales. Cambiar de perfil vuelve la selección de canales a «todos», porque otro perfil tiene otras curvas. Mientras la fuente recibe, el selector está deshabilitado: detén la transmisión para cambiar el perfil.
   3. **Canales:** cuántos se transmiten («10 de 30 canales»), más la curva índice.
   4. **Destinos:** cuántos hay y si alguno tiene problemas, con «Agregar destino…».
 - **Pestaña Canales:**

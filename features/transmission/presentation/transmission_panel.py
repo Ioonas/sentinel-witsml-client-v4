@@ -489,6 +489,9 @@ class TransmissionPanel(QWidget):
             m.combo.addItem(p.name, p.name)
         m.combo.setCurrentIndex(max(0, m.combo.findData(cfg.profile_name)))
         m.combo.blockSignals(False)
+        m.combo.setEnabled(not running)
+        m.combo.setToolTip("Detén la transmisión para cambiar su perfil de mapeo." if running else
+                           "Perfil de mapeo: convierte los códigos WITS0 en las curvas del log")
         profile = self.c.profile(cfg.profile_name)
         m.value.hide()  # el combo ya muestra el perfil
         m.detail.setText(f"Índice {profile.index_mnemonic} ({profile.index_unit or 'tiempo'}) · "
@@ -723,6 +726,9 @@ class TransmissionPanel(QWidget):
         profile = self.cards["mapeo"].combo.currentData() or ""
         if profile != cfg.profile_name:
             # Otro perfil tiene otras curvas: la selección de canales vuelve a «todos».
+            if self.c.is_running(cfg.name):  # el selector está deshabilitado; por si acaso
+                self._show()
+                return
             self._note(self.c._update_source(cfg.name, profile_name=profile, channels=[]))
 
     def _note(self, applies_on_restart: bool) -> None:

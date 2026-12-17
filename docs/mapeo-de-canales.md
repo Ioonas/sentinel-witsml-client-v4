@@ -18,3 +18,37 @@
 - **Redefiniciones declaradas:** 0115 (ROP en m/h), 0138-0140 (Drill Doc) y 1210 (DBTM12). El tooltip avisa que no coinciden con WITS.
 - **Tooltip del código:** en la tabla de canales y en el asistente dice qué es el código según WITS, sus unidades y cómo lo usa el equipo.
 
+
+## Unidades y calibración
+
+Cada canal sigue la regla **llega en → se envía en → offset**:
+
+`valor enviado = convertir(valor que llega, «Llega en» → «Se envía en») + offset`
+
+- **Llega en:** unidad en la que el equipo manda el dato. Al escribir un código, se propone la del catálogo WITS (por ejemplo, `kdaN` para WOBA). Vacío significa que llega en la misma unidad que se envía.
+- **Se envía en:** unidad de la curva en el servidor, del diccionario WITSML 1.4.1.1.
+- **Offset:** la calibración. Se suma después de convertir y está en la unidad que se envía, como dice la etiqueta. No hay factor de ganancia.
+- **Conversiones:**
+  - las afines del diccionario (incluida la temperatura);
+  - las recíprocas entre lentitud y velocidad: `min/m`, `min/ft`, `s/ft`, `us/ft` ↔ `m/h`, `ft/h`, `m/min`… (2 min/m = 30 m/h).
+- **Valores imposibles:** si la conversión no es posible, o es el recíproco de 0, la celda se envía vacía (nulo). Nunca se envía el valor sin convertir.
+- **«Unidad y offset…»** (botón, doble clic en esas columnas o menú contextual) muestra:
+  - la relación («1 kPa = 0.145038 psi», «m/h = 60 ÷ min/m»);
+  - el valor actual de una fuente que use el perfil y el que se enviaría;
+  - la regla de cálculo.
+  Solo acepta unidades convertibles.
+- **Licencia:** convertir requiere el módulo `uom_conversion`.
+
+**Perfiles anteriores.** Un canal con factor se migra al cargarlo si el factor es exactamente una conversión conocida (por ejemplo ×6.894757 = psi → kPa). Se guardan «Llega en» y el offset equivalente, así que lo transmitido no cambia. Si no coincide, el factor queda como «heredado»: el perfil avisa y «Unidad y offset…» permite quitarlo.
+
+**Importar del cliente anterior.** El cliente anterior convertía desde la unidad de su catálogo para el código físico y sumaba el offset antes de convertir. Al importar:
+- «Llega en» es esa unidad;
+- el offset se pasa a la unidad de envío (offset × pendiente), así que se transmite lo mismo.
+
+Las conversiones que el cliente anterior no podía hacer (enviaba nulos) se importan sin conversión y con una nota.
+
+**Re-enrutamiento.** La «Unidad de origen» de una ruta reemplaza «Llega en» para ese equipo. El offset del perfil se conserva.
+
+## Perfiles en uso
+
+Mientras una transmisión que usa el perfil está recibiendo, el perfil no se puede cambiar ni eliminar. Una franja dice qué transmisión lo usa, el editor queda de solo lectura y «Duplicar» sigue disponible. En Transmisión, el selector de perfil se deshabilita mientras la fuente recibe. El controlador también lo impide (`profile_locked_by`).

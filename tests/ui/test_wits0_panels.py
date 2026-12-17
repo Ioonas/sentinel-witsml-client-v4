@@ -72,7 +72,8 @@ def test_typing_a_code_autofills_from_catalog(env):
     panel.add_channel_btn.click()
     row = panel.channels.rowCount() - 1
     panel.channels.item(row, 1).setText("0113")
-    assert panel.channels.item(row, 2).text() == "ROPA" and panel.channels.item(row, 3).text() == "m/h"
+    assert panel.channels.item(row, 2).text() == "ROPA" and panel.channels.item(row, 4).text() == "m/h"
+    assert panel.channels.item(row, 3).text() == ""  # llega en la misma unidad: sin conversión
 
 
 # ---- fuentes -------------------------------------------------------------------
