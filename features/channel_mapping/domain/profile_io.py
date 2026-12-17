@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from features.channel_mapping.domain.catalog import legacy_native_unit
-from features.channel_mapping.domain.conversion import conversion, convert
+from features.channel_mapping.domain.conversion import conversion, convert, same_base
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, migrate_channel
 from features.wits0_ingestion.domain.sources import SourceConfig
 from features.witsml_transmission.domain import units
@@ -150,6 +150,9 @@ def legacy_profile(name: str, rows: Sequence[Dict]) -> Tuple[MappingProfile, Lis
                 arrives, offset = native, offset * (one - zero)
                 notes.append(f"«{name}»: {mnemonic} llega en {native} y se envía en {unit}"
                              + (f"; el offset quedó en {unit}." if offset else "."))
+            elif same_base(native, unit):
+                notes.append(f"«{name}»: el cliente anterior convertía {mnemonic} de {native} a {unit}, pero no "
+                             "miden la misma magnitud; se importa sin conversión. Revísalo.")
             else:
                 notes.append(f"«{name}»: el cliente anterior no podía convertir {mnemonic} de {native} a {unit} "
                              "(enviaba nulos); se importa sin conversión. Revísalo.")

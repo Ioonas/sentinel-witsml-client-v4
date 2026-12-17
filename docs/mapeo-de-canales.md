@@ -28,12 +28,15 @@ Cada canal sigue la regla **llega en → se envía en → offset**:
 - **Llega en:** unidad en la que el equipo manda el dato. Al escribir un código, se propone la del catálogo WITS (por ejemplo, `kdaN` para WOBA). Vacío significa que llega en la misma unidad que se envía.
 - **Se envía en:** unidad de la curva en el servidor, del diccionario WITSML 1.4.1.1.
 - **Offset:** la calibración. Se suma después de convertir y está en la unidad que se envía, como dice la etiqueta. No hay factor de ganancia.
-- **Conversiones:**
-  - las afines del diccionario (incluida la temperatura);
-  - las recíprocas entre lentitud y velocidad: `min/m`, `min/ft`, `s/ft`, `us/ft` ↔ `m/h`, `ft/h`, `m/min`… (2 min/m = 30 m/h).
-- **Valores imposibles:** si la conversión no es posible, o es el recíproco de 0, la celda se envía vacía (nulo). Nunca se envía el valor sin convertir.
+- **Solo entre unidades compatibles.** Como en el cliente anterior, las dos unidades deben tener la misma unidad base SI del diccionario; no hay conversiones recíprocas, así que `min/m` no se convierte a `m/h`. Además deben medir la misma magnitud (clase de cantidad del diccionario). Por eso no se convierten entre sí:
+  - `N.m` y `Btu` (momento de fuerza y energía);
+  - `%` y `ppm`;
+  - `degC` y `ddegC` (temperatura y diferencia de temperatura).
+
+  Las listas solo ofrecen unidades compatibles; una incompatible escrita a mano es un error del perfil.
+- **Valores imposibles:** si la conversión no es posible, la celda se envía vacía (nulo). Nunca se envía el valor sin convertir.
 - **«Unidad y offset…»** (botón, doble clic en esas columnas o menú contextual) muestra:
-  - la relación («1 kPa = 0.145038 psi», «m/h = 60 ÷ min/m»);
+  - la relación («1 kPa = 0.145038 psi»);
   - el valor actual de una fuente que use el perfil y el que se enviaría;
   - la regla de cálculo.
   Solo acepta unidades convertibles.
@@ -45,7 +48,9 @@ Cada canal sigue la regla **llega en → se envía en → offset**:
 - «Llega en» es esa unidad;
 - el offset se pasa a la unidad de envío (offset × pendiente), así que se transmite lo mismo.
 
-Las conversiones que el cliente anterior no podía hacer (enviaba nulos) se importan sin conversión y con una nota.
+Se importan sin conversión y con una nota:
+- las conversiones que el cliente anterior no podía hacer (enviaba nulos);
+- las que hacía entre magnitudes distintas con la misma base.
 
 **Re-enrutamiento.** La «Unidad de origen» de una ruta reemplaza «Llega en» para ese equipo. El offset del perfil se conserva.
 

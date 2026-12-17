@@ -24,9 +24,9 @@ Hoy cada canal del perfil tiene `valor × factor + desplazamiento`. Esos dos nú
 - Nunca se envía un valor sin convertir.
 
 **Conversiones.**
-- Las afines del diccionario WITSML, más las unidades solo de origen (kdaN).
-- Las recíprocas entre lentitud (`s/m`: min/m, min/ft, s/ft, us/ft…) y velocidad (`m/s`: m/h, ft/h…).
-- Las funciones son `convert(value, src, dst)`, `can_convert`, `relation(src, dst)` (texto «1 kPa = 0.145038 psi» o «m/h = 60 ÷ min/m») y `sources_for(dst)`.
+- **Compatibilidad (corrección del usuario, 2026-12-17):** solo entre unidades compatibles, como el cliente anterior. Deben tener la misma base SI y medir la misma magnitud (clase de cantidad). No hay recíprocas.
+- Se incluyen las afines del diccionario WITSML más las unidades solo de origen (kdaN).
+- Las funciones son `convert(value, src, dst)`, `can_convert`, `relation(src, dst)` (texto «1 kPa = 0.145038 psi») y `sources_for(dst)`, más `compatible` y `same_base`.
 
 **Migración, sin cambiar lo que se transmite.** Un canal con factor ≠ 1 se compara contra las conversiones hacia su unidad, empezando por la unidad del catálogo de su código.
 - Si alguna coincide (la misma pendiente), se guarda como `source_unit` y el offset se ajusta para que el resultado sea idéntico.

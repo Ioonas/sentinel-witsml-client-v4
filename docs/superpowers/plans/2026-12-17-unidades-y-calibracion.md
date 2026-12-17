@@ -1,6 +1,6 @@
 # Unidades, calibración y bloqueo — plan de implementación
 
-**Goal:** «Llega en → Se envía en → offset» por canal, con conversiones recíprocas, migración que no cambia lo que se envía y perfiles bloqueados mientras transmiten.
+**Goal:** «Llega en → Se envía en → offset» por canal solo entre unidades compatibles, migración que no cambia lo que se envía y perfiles bloqueados mientras transmiten.
 **Spec:** `docs/superpowers/specs/2026-12-17-unidades-y-calibracion-design.md`
 **Ejecución:** nativa y con TDD.
 
@@ -10,7 +10,7 @@
 - **Textos:** en español; cada botón de solo icono lleva tooltip.
 
 ## Tareas
-1. **conversion.py:** `convert`, `can_convert`, `relation`, `sources_for`, recíprocas s/m↔m/s.
+1. **conversion.py:** `convert`, `can_convert`, `relation`, `sources_for`, `compatible` (misma base SI y misma magnitud; sin recíprocas).
    - Pruebas: min/m→m/h (2 min/m = 30 m/h), 0 → None, relación de texto, kdaN como origen.
 2. **mapping.py:** `ChannelMapping.source_unit`, `sent_value()`, `build_row` con la nueva regla, errores de conversión y licencia, aviso de factor heredado, `migrate_channel`/`migrate_profile`.
    - Pruebas: kPa→psi + offset, factor 6.894757 → psi→kPa, factor 2 sin equivalente se conserva y avisa.

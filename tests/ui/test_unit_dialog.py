@@ -27,12 +27,12 @@ def test_same_unit_means_no_conversion(app):
     assert d.channel().source_unit == ""
 
 
-def test_reciprocal_and_zero_preview(app):
-    d = UnitDialog(None, ChannelMapping("0113", "ROPA", "m/h", source_unit="min/m"), live="0")
-    assert d.relation.text() == "m/h = 60 ÷ min/m"
-    assert "nulo" in d.result.text().lower()
-    d.sample.setText("4")
-    assert d.result.text() == "15 m/h"
+def test_only_compatible_units_are_offered(app):
+    d = UnitDialog(None, ChannelMapping("0113", "ROPA", "m/h"))
+    offered = [d.arrives.itemText(i) for i in range(d.arrives.count())]
+    assert "ft/h" in offered and "min/m" not in offered
+    d.arrives.setCurrentText("min/m")  # escrito a mano
+    assert "no se puede" in d.problem.text().lower() and not d.ok_btn.isEnabled()
 
 
 def test_impossible_conversion_blocks_accept(app):

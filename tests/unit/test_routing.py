@@ -36,11 +36,9 @@ def test_from_unit_replaces_the_arriving_unit_and_keeps_the_offset():
     assert float(row[3]) == 10 * 6.894757 + 5
 
 
-def test_route_from_unit_can_be_reciprocal():
-    p = routed(_profile(), [ChannelRoute("0113", "0150", "min/m")])
-    assert build_row(p, {"0110": "1", "0150": "4"}, NOW)[1] == "15"
-    errors, _ = route_problems(_profile(), [ChannelRoute("0113", "0150", "min/m")])
-    assert errors == []
+def test_route_from_an_incompatible_unit_is_an_error():
+    errors, _ = route_problems(_profile(), [ChannelRoute("0113", "0150", "min/m")])  # ROPA se envía en m/h
+    assert errors
 
 
 def test_routes_to_codes_not_in_the_profile_are_ignored():

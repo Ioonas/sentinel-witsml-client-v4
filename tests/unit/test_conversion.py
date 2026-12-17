@@ -40,30 +40,36 @@ def test_convert_affine_value():
     assert convert(100, "kPa", "psi") == pytest.approx(14.503774, rel=1e-6)
 
 
-def test_rop_minutes_per_metre_to_metres_per_hour():
-    assert convert(2, "min/m", "m/h") == pytest.approx(30.0)
-    assert convert(30, "m/h", "min/m") == pytest.approx(2.0)
-    assert convert(1, "s/ft", "ft/h") == pytest.approx(3600.0)
+def test_only_compatible_units_convert_like_the_old_client():
+    # El cliente anterior solo convertía entre unidades de la misma base SI; no había recíprocas.
+    assert not can_convert("min/m", "m/h") and convert(2, "min/m", "m/h") is None
+    assert not can_convert("s/ft", "ft/h")
 
 
-def test_reciprocal_of_zero_is_null():
-    assert convert(0, "min/m", "m/h") is None
+def test_same_base_but_different_quantity_is_not_compatible():
+    # Comparten base SI en el diccionario, pero miden cosas distintas.
+    assert not can_convert("N.m", "Btu")       # momento de fuerza ≠ energía
+    assert not can_convert("%", "ppm")         # adimensional ≠ concentración volumétrica
+    assert not can_convert("degC", "ddegC")    # temperatura ≠ diferencia de temperatura
+    assert can_convert("rpm", "c/s")           # velocidad angular: mismas magnitudes con otro nombre
+    assert can_convert("psi", "kPa") and can_convert("kdaN", "klbf") and can_convert("galUS/min", "L/min")
 
 
 def test_impossible_conversion_is_null():
     assert convert(5, "psi", "m") is None
     assert not can_convert("psi", "m")
-    assert can_convert("min/m", "ft/h") and can_convert("kdaN", "klbf")
+    assert can_convert("ft/h", "m/h") and can_convert("kdaN", "klbf")
 
 
 def test_relation_text():
     assert relation("kPa", "psi") == "1 kPa = 0.145038 psi"
-    assert relation("min/m", "m/h") == "m/h = 60 ÷ min/m"
+    assert relation("min/m", "m/h") == ""
     assert relation("m", "m") == ""
 
 
-def test_sources_for_includes_reciprocal_and_source_only_units():
+def test_sources_for_lists_only_compatible_units():
     s = sources_for("m/h")
-    assert "min/m" in s and "ft/h" in s and "m/h" in s
+    assert "min/m" not in s and "ft/h" in s and "m/h" in s
+    assert "ppm" not in sources_for("%") and "Btu" not in sources_for("N.m")
     assert "kdaN" in sources_for("klbf")
     assert sources_for("no-existe") == []

@@ -171,10 +171,10 @@ def test_row_converts_then_adds_offset_in_the_sent_unit():
     assert float(row[1]) == pytest.approx(100 / 6.894757 + 1, rel=1e-9)
 
 
-def test_row_rop_reciprocal_and_zero_is_null():
+def test_rop_minutes_per_metre_cannot_be_sent_as_metres_per_hour():
     p = depth_profile(channels=[ChannelMapping("0113", "ROPA", "m/h", source_unit="min/m")])
-    assert build_row(p, {"0110": "1", "0113": "2"}, NOW) == ["1", "30"]
-    assert build_row(p, {"0110": "1", "0113": "0"}, NOW) == ["1", ""]
+    assert "no se puede convertir" in " ".join(p.errors()).lower()
+    assert build_row(p, {"0110": "1", "0113": "2"}, NOW) == ["1", ""]
 
 
 def test_impossible_conversion_is_an_error_and_never_sends_raw():

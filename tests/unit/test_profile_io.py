@@ -88,3 +88,23 @@ def test_legacy_profile_converts_from_the_old_native_unit_with_offset_in_the_sen
     assert (c.source_unit, c.unit) == ("kPa", "psi")
     assert c.offset == pytest.approx(10 / 6.894757, rel=1e-9)
     assert any("kPa" in n and "psi" in n for n in notes)
+
+
+def test_legacy_conversion_between_different_quantities_is_not_kept():
+    from features.channel_mapping.domain import profile_io
+    rows = [{"channel": "0110", "mnemonic": "DMEA", "uom": "m", "index_role": "depth"},
+            {"channel": "0121", "mnemonic": "SPPA", "uom": "psi"}]
+    original = profile_io.legacy_native_unit
+    profile_io.legacy_native_unit = lambda code: "%" if code == "0121" else original(code)
+    try:
+        profile, notes = legacy_profile("E", rows)
+    finally:
+        profile_io.legacy_native_unit = original
+    assert profile.channels[0].source_unit == ""
+    rows[1]["uom"] = "ppm"
+    profile_io.legacy_native_unit = lambda code: "%" if code == "0121" else original(code)
+    try:
+        profile, notes = legacy_profile("E", rows)
+    finally:
+        profile_io.legacy_native_unit = original
+    assert profile.channels[0].source_unit == "" and any("misma magnitud" in n for n in notes)

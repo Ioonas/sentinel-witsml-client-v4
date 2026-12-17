@@ -46,10 +46,10 @@ def test_conversion_keeps_the_arriving_unit_and_calibration_goes_after():
     assert channel(cand()).source_unit == ""  # misma unidad: sin conversión
 
 
-def test_reciprocal_rop_in_the_wizard():
+def test_wizard_rejects_incompatible_units():
     c = Candidate("0113", "ROPA", "min/m", "m/h", live="2")
-    assert preview(c) == "30"
-    assert status(c, [c], INDEX) == ("ok", "m/h = 60 ÷ min/m")
+    assert preview(c) == "—"
+    assert status(c, [c], INDEX) == ("error", "No se puede convertir min/m a m/h.")
 
 
 def test_unconvertible_unit_is_an_error():
