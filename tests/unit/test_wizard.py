@@ -2,7 +2,7 @@ import pytest
 
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource
 from features.channel_mapping.domain.wizard import (
-    Candidate, apply, factor_offset, from_catalog, from_live, from_template, mark_mapped, preview,
+    Candidate, apply, channel, from_catalog, from_live, from_template, mark_mapped, preview,
     status, suggest_index,
 )
 from shared.licensing import FixedGate, Module
@@ -37,12 +37,19 @@ def test_template_and_catalog_sources():
     assert len(cat) > 100 and not any(c.selected for c in cat)
 
 
-def test_conversion_sets_factor_and_offset():
-    assert factor_offset(cand(unit="kPa")) == pytest.approx((6.894757, 0.0))
-    a, b = factor_offset(cand(unit="kPa", calibration=10))
-    assert a == pytest.approx(6.894757) and b == pytest.approx(68.94757)
+def test_conversion_keeps_the_arriving_unit_and_calibration_goes_after():
+    ch = channel(cand(unit="kPa", calibration=10))
+    assert (ch.source_unit, ch.unit, ch.factor, ch.offset) == ("psi", "kPa", 1.0, 10)
     assert preview(cand(unit="kPa", live="100")) == "689.4757"
+    assert preview(cand(unit="kPa", live="100", calibration=10)) == "699.4757"  # offset en kPa, después
     assert preview(cand(live="abc")) == "—" and preview(cand()) == "—"
+    assert channel(cand()).source_unit == ""  # misma unidad: sin conversión
+
+
+def test_reciprocal_rop_in_the_wizard():
+    c = Candidate("0113", "ROPA", "min/m", "m/h", live="2")
+    assert preview(c) == "30"
+    assert status(c, [c], INDEX) == ("ok", "m/h = 60 ÷ min/m")
 
 
 def test_unconvertible_unit_is_an_error():
@@ -72,13 +79,13 @@ def test_unselected_rows_do_not_count():
 
 def test_merge_into_open_profile_does_not_duplicate():
     target = MappingProfile(name="Equipo 12", index_kind="depth", index_code="0110", index_mnemonic="DMEA",
-                            index_unit="m", channels=[ChannelMapping("0113", "ROPA", "m/h", factor=2)])
+                            index_unit="m", channels=[ChannelMapping("0113", "ROPA", "m/h", offset=2)])
     cands = from_live({"0110": "1", "0113": "2", "0121": "3"})
     mark_mapped(cands, target)
     assert [c.selected for c in cands] == [False, False, True]
     assert status(cands[1], cands, target)[0] == "off"
     result = apply(cands, target, target)
-    assert [(c.code, c.factor) for c in result.channels] == [("0113", 2), ("0121", 1.0)]
+    assert [(c.code, c.offset) for c in result.channels] == [("0113", 2), ("0121", 0.0)]
     assert result.errors() == []
 
 

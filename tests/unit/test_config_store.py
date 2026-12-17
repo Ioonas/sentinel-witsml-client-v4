@@ -49,3 +49,13 @@ def test_settings_validation():
     assert Settings().errors() == []
     errors = " ".join(Settings(request_timeout_s=1, send_interval_ms=50, reconnect_s=0, theme="rosa").errors())
     assert "espera" in errors and "intervalo" in errors and "reconectar" in errors and "tema" in errors
+
+
+def test_loading_migrates_old_factor_profiles(tmp_path):
+    import json
+    store = ConfigStore(tmp_path / "config.json")
+    store.save(AppConfig(profiles=[MappingProfile("P", "depth", "0110", "DMEA", "m",
+                                                  [ChannelMapping("0113", "ROPA", "m/h", factor=0.3048)])]))
+    c = store.load().profiles[0].channels[0]
+    assert (c.source_unit, c.factor) == ("ft/h", 1.0)
+    assert "source_unit" in json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))["profiles"][0]["channels"][0]

@@ -9,7 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from features.channel_mapping.domain.conversion import conversion
+from features.channel_mapping.domain.conversion import can_convert
 from features.channel_mapping.domain.mapping import MappingProfile
 from shared.licensing import MODULE_LABELS, AllowAllGate, LicenseGate, Module
 
@@ -44,12 +44,9 @@ def routed(profile: MappingProfile, routes: Iterable[ChannelRoute]) -> MappingPr
         if r is None:
             channels.append(c)
             continue
-        factor, offset = c.factor, c.offset
-        if r.from_unit and c.unit:
-            conv = conversion(r.from_unit, c.unit)
-            if conv is not None:
-                factor, offset = conv
-        channels.append(replace(c, code=r.physical, factor=factor, offset=offset))
+        if r.from_unit:  # el equipo manda en otra unidad: sustituye la de llegada (y el factor heredado)
+            c = replace(c, source_unit=r.from_unit, factor=1.0)
+        channels.append(replace(c, code=r.physical))
     index = table.get(profile.index_code) if profile.index_code else None
     return replace(profile, channels=channels, index_code=index.physical if index else profile.index_code)
 
@@ -82,7 +79,7 @@ def route_problems(profile: MappingProfile, routes: Sequence[ChannelRoute],
         if r.from_unit:
             if r.code == profile.index_code:
                 errors.append(f"{who}: la unidad de origen no aplica al índice.")
-            elif units.get(r.code) and conversion(r.from_unit, units[r.code]) is None:
+            elif units.get(r.code) and not can_convert(r.from_unit, units[r.code]):
                 errors.append(f"{who}: la unidad de origen «{r.from_unit}» no es compatible con "
                               f"{units[r.code]}.")
     before = set(clean_routes(previous))

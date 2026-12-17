@@ -2,15 +2,15 @@
 Dominio del asistente de mapeo: candidatos, estado por fila y armado del perfil.
 
 Un candidato es una fila del paso «Canales»: un código WITS0 con el mnemónico y la
-unidad que tendrá la curva. Si la unidad destino difiere de la de origen, el factor y
-el desplazamiento salen del diccionario WITSML; la calibración se suma en unidad de
-origen antes de convertir: y = a·(x + calibración) + b.
+unidad que tendrá la curva. El canal resultante sigue la regla «llega en → se envía
+en → offset»: se convierte de la unidad de origen a la destino y la calibración se
+suma después, en la unidad destino.
 """
 from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG, source_unit
-from features.channel_mapping.domain.conversion import conversion
+from features.channel_mapping.domain.conversion import can_convert, relation
 from features.channel_mapping.domain.mapping import (
     FORBIDDEN_MNEMONIC_CHARS, ChannelMapping, MappingProfile, TimeSource, _fmt, _is_code, _number,
 )
@@ -76,19 +76,18 @@ def _index_code(index: MappingProfile) -> Optional[str]:
     return None if index.is_time and index.time_source == TimeSource.CLOCK else index.index_code
 
 
-def factor_offset(c: Candidate) -> Tuple[float, float]:
-    conv = conversion(c.source_unit, c.unit) if c.source_unit and c.unit else None
-    a, b = conv or (1.0, 0.0)
-    return a, a * c.calibration + b
+def channel(c: Candidate) -> ChannelMapping:
+    """Canal del perfil para el candidato: llega en → se envía en → calibración."""
+    arrives = c.source_unit if c.source_unit and c.unit and c.source_unit != c.unit else ""
+    return ChannelMapping(c.code, c.mnemonic.strip(), c.unit, offset=c.calibration,
+                          description=c.description, source_unit=arrives)
 
 
 def preview(c: Candidate) -> str:
-    """Valor en vivo ya convertido, o «—»."""
+    """Valor en vivo como se enviaría, o «—»."""
     value = _number(c.live or "")
-    if value is None:
-        return "—"
-    a, b = factor_offset(c)
-    return _fmt(value * a + b)
+    sent = channel(c).sent_value(value) if value is not None else None
+    return _fmt(sent) if sent is not None else "—"
 
 
 def status(c: Candidate, cands: Sequence[Candidate], index: MappingProfile,
@@ -112,7 +111,7 @@ def status(c: Candidate, cands: Sequence[Candidate], index: MappingProfile,
     if converting:
         if not gate.allows(Module.UOM_CONVERSION):
             return ERROR, f"Convertir unidades requiere el módulo «{MODULE_LABELS[Module.UOM_CONVERSION]}»."
-        if conversion(c.source_unit, c.unit) is None:
+        if not can_convert(c.source_unit, c.unit):
             return ERROR, f"No se puede convertir {c.source_unit} a {c.unit}."
     if any(o.code == c.code for o in others):
         if not gate.allows(Module.ADVANCED_ROUTING):
@@ -122,8 +121,7 @@ def status(c: Candidate, cands: Sequence[Candidate], index: MappingProfile,
     if c.unit and not units.is_valid(c.unit):
         return WARN, f"La unidad «{c.unit}» no está en el diccionario WITSML; se enviará tal cual."
     if converting:
-        a, b = factor_offset(c)
-        return OK, f"{c.source_unit} → {c.unit}: ×{a:.6g}" + (f" {b:+.6g}" if b else "")
+        return OK, relation(c.source_unit, c.unit)
     return OK, ""
 
 
@@ -133,8 +131,6 @@ def apply(cands: Sequence[Candidate], index: MappingProfile, target: Optional[Ma
     new = []
     for c in cands:
         if c.selected and c.code != idx:
-            factor, offset = factor_offset(c)
-            new.append(ChannelMapping(c.code, c.mnemonic.strip(), c.unit, factor=factor, offset=offset,
-                                      description=c.description))
+            new.append(channel(c))
     existing = list(target.channels) if target else []
     return replace(index, channels=existing + new)

@@ -25,11 +25,22 @@ def test_routed_reads_channel_and_index_from_physical_codes():
     assert _profile().channels[0].code == "0113"  # el perfil original no cambia
 
 
-def test_from_unit_replaces_factor_with_the_conversion():
+def test_from_unit_replaces_the_arriving_unit_and_keeps_the_offset():
     p = routed(_profile(), [ChannelRoute("0116", "0142", "klbf")])
-    assert (p.channels[1].factor, p.channels[1].offset) == (1.0, 0.0)  # klbf → klbf, ya no ×2
-    p = routed(_profile(), [ChannelRoute("0121", "0142", "psi")])
-    assert abs(p.channels[2].factor - 6.894757) < 1e-5
+    assert (p.channels[1].factor, p.channels[1].source_unit) == (1.0, "")  # llega en klbf: sin conversión ni ×2
+    prof = _profile()
+    prof.channels[2].offset = 5.0
+    p = routed(prof, [ChannelRoute("0121", "0142", "psi")])
+    assert (p.channels[2].source_unit, p.channels[2].offset) == ("psi", 5.0)
+    row = build_row(p, {"0110": "1", "0142": "10"}, NOW)
+    assert float(row[3]) == 10 * 6.894757 + 5
+
+
+def test_route_from_unit_can_be_reciprocal():
+    p = routed(_profile(), [ChannelRoute("0113", "0150", "min/m")])
+    assert build_row(p, {"0110": "1", "0150": "4"}, NOW)[1] == "15"
+    errors, _ = route_problems(_profile(), [ChannelRoute("0113", "0150", "min/m")])
+    assert errors == []
 
 
 def test_routes_to_codes_not_in_the_profile_are_ignored():

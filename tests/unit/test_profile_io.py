@@ -7,7 +7,7 @@ from features.channel_mapping.domain.profile_io import (
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
 
 P = MappingProfile("Perforación", "depth", "0110", "DMEA", "m",
-                   [ChannelMapping("0113", "ROPA", "m/h", factor=0.3048, offset=1.5, description="ROP")])
+                   [ChannelMapping("0113", "ROPA", "m/h", offset=1.5, description="ROP", source_unit="ft/h")])
 
 
 def test_v4_round_trip():
@@ -71,3 +71,20 @@ def test_plan_renames_conflicts_and_lists_problems():
     assert plan.profiles[0].problems == [] and plan.profiles[1].problems
     assert plan.sources[0].name == "Equipo (importado)" and plan.notes == ["nota"]
     assert plan.profiles[0].profile.name == "Perforación (importado 2)"
+
+
+def test_v4_import_migrates_old_factors():
+    old = MappingProfile("X", "depth", "0110", "DMEA", "m", [ChannelMapping("0113", "ROPA", "m/h", factor=0.3048)])
+    c = import_v4(export_profiles([old])).profiles[0].channels[0]
+    assert (c.source_unit, c.factor, c.offset) == ("ft/h", 1.0, 0.0)
+
+
+def test_legacy_profile_converts_from_the_old_native_unit_with_offset_in_the_sent_unit():
+    rows = [{"channel": "0110", "mnemonic": "DMEA", "uom": "m", "index_role": "depth"},
+            {"channel": "0121", "mnemonic": "SPPA", "uom": "psi", "offset": 10.0}]
+    profile, notes = legacy_profile("Equipo", rows)
+    c = profile.channels[0]
+    # El viejo enviaba convertir(v + 10 kPa); ahora es convertir(v) + 10 kPa expresados en psi.
+    assert (c.source_unit, c.unit) == ("kPa", "psi")
+    assert c.offset == pytest.approx(10 / 6.894757, rel=1e-9)
+    assert any("kPa" in n and "psi" in n for n in notes)

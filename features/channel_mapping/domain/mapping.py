@@ -2,8 +2,9 @@
 Mapeo de canales WITS0 a curvas de un log WITSML. Dominio puro.
 
 Un perfil define la curva índice (profundidad o tiempo) y los canales: cada
-código WITS0 se convierte en una curva con mnemónico, unidad, factor y
-desplazamiento. `build_row` convierte una trama en una fila del log y
+código WITS0 se convierte en una curva. El valor enviado sigue la regla
+«llega en → se envía en → offset»: se convierte de la unidad del equipo a la
+de la curva y después se suma el offset (calibración, en la unidad que se envía). `build_row` convierte una trama en una fila del log y
 `RowBatcher` acumula filas en orden y las entrega en lotes que respetan los
 límites del servidor.
 """
@@ -13,7 +14,8 @@ from enum import Enum
 from collections import Counter
 from typing import Dict, List, Optional, Sequence
 
-from features.channel_mapping.domain.catalog import SERVICE_PROFILES
+from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG, source_unit as catalog_unit
+from features.channel_mapping.domain.conversion import can_convert, conversion, convert, sources_for
 from features.witsml_transmission.domain import units
 from shared.licensing import AllowAllGate, LicenseGate, Module
 
@@ -32,11 +34,48 @@ class TimeSource(str, Enum):
 class ChannelMapping:
     code: str
     mnemonic: str
-    unit: str = ""
-    factor: float = 1.0
-    offset: float = 0.0
+    unit: str = ""                  # «Se envía en»: unidad de la curva
+    factor: float = 1.0             # heredado de perfiles anteriores; los perfiles nuevos no lo usan
+    offset: float = 0.0             # calibración, en la unidad que se envía
     enabled: bool = True
     description: str = ""
+    source_unit: str = ""           # «Llega en»; vacío: llega en la misma unidad que se envía
+
+    def __post_init__(self) -> None:
+        if self.source_unit == self.unit:
+            self.source_unit = ""  # llegar en la unidad que se envía es no convertir
+
+    @property
+    def converts(self) -> bool:
+        return bool(self.source_unit and self.unit and self.source_unit != self.unit)
+
+    def sent_value(self, raw: float) -> Optional[float]:
+        """Llega en → se envía en → offset. None si la conversión no es posible."""
+        value = raw * self.factor
+        if self.converts:
+            value = convert(value, self.source_unit, self.unit)
+            if value is None:
+                return None
+        return value + self.offset
+
+
+def migrate_channel(c: ChannelMapping) -> ChannelMapping:
+    """
+    Pasa un canal con factor (perfiles anteriores) a «llega en → se envía en → offset» si el factor
+    es una conversión de unidad conocida; el valor enviado no cambia. Si no lo es, lo deja igual.
+    """
+    if c.factor == 1.0 or c.source_unit or not c.unit:
+        return c
+    first = [u for u in (catalog_unit(c.code), WITS0_CATALOG.get(c.code, ("", "", ""))[1]) if u]
+    for u in [*first, *sources_for(c.unit)]:
+        pair = conversion(u, c.unit) if u != c.unit else None
+        if pair and abs(pair[0] - c.factor) <= 1e-12 * abs(c.factor):
+            return replace(c, source_unit=u, factor=1.0, offset=c.offset - pair[1])
+    return c
+
+
+def migrate_profile(p: "MappingProfile") -> "MappingProfile":
+    return replace(p, channels=[migrate_channel(c) for c in p.channels])
 
 
 @dataclass
@@ -108,6 +147,12 @@ class MappingProfile:
                     what = "es el del índice" if is_index else "está repetido"
                     errors.append(f"Canal {c.mnemonic}: el código {c.code} {what}.")
             seen_codes.add(c.code)
+            if c.converts:
+                if not can_convert(c.source_unit, c.unit):
+                    errors.append(f"Canal {c.mnemonic}: no se puede convertir {c.source_unit} a {c.unit}.")
+                elif not gate.allows(Module.UOM_CONVERSION):
+                    errors.append(f"Canal {c.mnemonic}: convertir {c.source_unit} a {c.unit} requiere el "
+                                  "módulo de conversión de unidades.")
             if c.mnemonic.upper() in seen_mnemonics:
                 errors.append(f"Canal {c.code}: el mnemónico «{c.mnemonic}» está repetido.")
             seen_mnemonics.add(c.mnemonic.upper())
@@ -117,6 +162,8 @@ class MappingProfile:
         """Store API §8.2: el diccionario solo se recomienda para la unidad de curva."""
         out = [f"Canal {c.mnemonic}: la unidad «{c.unit}» no está en el diccionario WITSML; se enviará tal cual."
                for c in self.active() if c.unit and not units.is_valid(c.unit)]
+        out += [f"Canal {c.mnemonic}: factor heredado ×{c.factor:g}; la calibración ahora solo usa offset. "
+                "Revísalo en «Unidad y offset…»." for c in self.active() if c.factor != 1.0]
         if gate.allows(Module.ADVANCED_ROUTING):
             index = self.index_code if self._uses_index_code() else None
             counts = Counter(c.code for c in self.active() if c.code != index)
@@ -185,7 +232,8 @@ def build_row(profile: MappingProfile, frame: Dict[str, str], now_utc: datetime,
     row = [index]
     for c in profile.active():
         value = _number(frame.get(c.code, ""))
-        row.append(_fmt(value * c.factor + c.offset) if value is not None else "")
+        sent = c.sent_value(value) if value is not None else None
+        row.append(_fmt(sent) if sent is not None else "")
     return row
 
 

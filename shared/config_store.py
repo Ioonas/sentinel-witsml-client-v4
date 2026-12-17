@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from typing import List
 
-from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource
+from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, migrate_channel
 from features.channel_mapping.domain.routing import ChannelRoute
 from features.wits0_ingestion.domain.destinations import Destination, ServerConfig
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
@@ -65,7 +65,7 @@ class AppConfig:
 
 def _profile(d: dict) -> MappingProfile:
     d = dict(d)
-    d["channels"] = [ChannelMapping(**c) for c in d.get("channels", [])]
+    d["channels"] = [migrate_channel(ChannelMapping(**c)) for c in d.get("channels", [])]
     d["time_source"] = TimeSource(d.get("time_source", TimeSource.CLOCK.value))
     return MappingProfile(**d)
 

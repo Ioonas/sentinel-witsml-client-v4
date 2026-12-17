@@ -157,3 +157,71 @@ def test_clock_check_detects_local_time_sent_as_utc():
     shifted = clock_check(p, {"0105": "261214", "0106": "123000"}, NOW)  # equipo en hora local UTC-6
     assert shifted.skew_seconds == -6 * 3600 and shifted.looks_like_zone_offset
     assert clock_check(depth_profile(), {"0110": "1"}, NOW) is None  # sin índice de tiempo de la trama
+
+
+# ---- llega en → se envía en → offset ------------------------------------------------
+
+from features.channel_mapping.domain.mapping import migrate_channel  # noqa: E402
+from shared.licensing import FixedGate, Module  # noqa: E402
+
+
+def test_row_converts_then_adds_offset_in_the_sent_unit():
+    p = depth_profile(channels=[ChannelMapping("0121", "SPPA", "psi", source_unit="kPa", offset=1)])
+    row = build_row(p, {"0110": "1", "0121": "100"}, NOW)
+    assert float(row[1]) == pytest.approx(100 / 6.894757 + 1, rel=1e-9)
+
+
+def test_row_rop_reciprocal_and_zero_is_null():
+    p = depth_profile(channels=[ChannelMapping("0113", "ROPA", "m/h", source_unit="min/m")])
+    assert build_row(p, {"0110": "1", "0113": "2"}, NOW) == ["1", "30"]
+    assert build_row(p, {"0110": "1", "0113": "0"}, NOW) == ["1", ""]
+
+
+def test_impossible_conversion_is_an_error_and_never_sends_raw():
+    p = depth_profile(channels=[ChannelMapping("0121", "SPPA", "psi", source_unit="m")])
+    assert "no se puede convertir" in " ".join(p.errors()).lower()
+    assert build_row(p, {"0110": "1", "0121": "7"}, NOW) == ["1", ""]
+
+
+def test_conversion_needs_the_license_module():
+    p = depth_profile(channels=[ChannelMapping("0121", "SPPA", "psi", source_unit="kPa")])
+    assert p.errors(FixedGate({Module.CORE}))
+    assert p.errors() == []
+
+
+def _sent(c, raw):
+    p = depth_profile(channels=[c])
+    return float(build_row(p, {"0110": "1", c.code: str(raw)}, NOW)[1])
+
+
+@pytest.mark.parametrize("old", [
+    ChannelMapping("0121", "SPPA", "kPa", factor=6.894757, offset=5),  # el que escribía el asistente
+    ChannelMapping("0124", "TMPI", "degC", factor=5 / 9, offset=-160 / 9 + 2),
+    ChannelMapping("0108", "DBTM", "m", factor=0.3048),
+])
+def test_migration_finds_the_source_unit_and_sends_the_same(old):
+    new = migrate_channel(old)
+    assert new.factor == 1.0 and new.source_unit
+    for raw in (0, 12.5, 3000):
+        assert _sent(new, raw) == pytest.approx(_sent(old, raw), rel=1e-9, abs=1e-9)
+
+
+def test_migration_keeps_an_unmatched_factor_and_warns():
+    old = ChannelMapping("0113", "ROPA", "m/h", factor=2, offset=1)
+    new = migrate_channel(old)
+    assert (new.factor, new.offset, new.source_unit) == (2, 1, "")
+    assert "factor heredado" in " ".join(depth_profile(channels=[new]).warnings()).lower()
+
+
+def test_migration_leaves_plain_channels_alone():
+    c = ChannelMapping("0113", "ROPA", "m/h", offset=3)
+    assert migrate_channel(c) == c
+
+
+def test_migration_needs_an_exact_match_so_nothing_sent_changes():
+    old = ChannelMapping("0121", "SPPA", "kPa", factor=6.8948)
+    assert migrate_channel(old) == old
+
+
+def test_arriving_in_the_sent_unit_is_stored_as_no_conversion():
+    assert ChannelMapping("0113", "ROPA", "m/h", source_unit="m/h") == ChannelMapping("0113", "ROPA", "m/h")

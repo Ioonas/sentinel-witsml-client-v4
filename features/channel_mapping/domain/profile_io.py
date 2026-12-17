@@ -8,7 +8,9 @@ con channel, source_channel, mnemonic, uom, description, index_role y offset.
 from dataclasses import asdict, dataclass, field, replace
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource
+from features.channel_mapping.domain.catalog import legacy_native_unit
+from features.channel_mapping.domain.conversion import conversion, convert
+from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, migrate_channel
 from features.wits0_ingestion.domain.sources import SourceConfig
 from features.witsml_transmission.domain import units
 
@@ -74,7 +76,7 @@ def import_v4(data: dict) -> ImportResult:
     try:
         for d in data.get("profiles", []):
             d = dict(d)
-            d["channels"] = [ChannelMapping(**c) for c in d.get("channels", [])]
+            d["channels"] = [migrate_channel(ChannelMapping(**c)) for c in d.get("channels", [])]
             d["time_source"] = TimeSource(d.get("time_source", TimeSource.CLOCK.value))
             profiles.append(MappingProfile(**d))
     except (TypeError, ValueError) as exc:
@@ -139,8 +141,20 @@ def legacy_profile(name: str, rows: Sequence[Dict]) -> Tuple[MappingProfile, Lis
         except (TypeError, ValueError):
             offset = 0.0
         enabled = str(row.get("enabled", 1)).strip() not in ("0", "False", "false")
+        # El cliente anterior convertía desde la unidad de su catálogo para el código físico y sumaba el
+        # offset antes de convertir; aquí el offset va después, en la unidad que se envía.
+        native, arrives = legacy_native_unit(source), ""
+        if unit and unit != "Euc" and native and native != unit:
+            zero, one = convert(0.0, native, unit), convert(1.0, native, unit)
+            if zero is not None and one is not None and conversion(native, unit) is not None:
+                arrives, offset = native, offset * (one - zero)
+                notes.append(f"«{name}»: {mnemonic} llega en {native} y se envía en {unit}"
+                             + (f"; el offset quedó en {unit}." if offset else "."))
+            else:
+                notes.append(f"«{name}»: el cliente anterior no podía convertir {mnemonic} de {native} a {unit} "
+                             "(enviaba nulos); se importa sin conversión. Revísalo.")
         channels.append(ChannelMapping(source, mnemonic, unit, offset=offset, enabled=enabled,
-                                       description=str(row.get("description") or "").strip()))
+                                       description=str(row.get("description") or "").strip(), source_unit=arrives))
     if index is None:
         dmea = next((c for c in channels if c.code == "0110"), None)
         if dmea is not None:

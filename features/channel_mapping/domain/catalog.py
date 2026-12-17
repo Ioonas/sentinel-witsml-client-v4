@@ -487,6 +487,11 @@ def source_unit(code: str) -> str:
     return WITS0_CATALOG.get(code, ("", "", ""))[1]
 
 
+def legacy_native_unit(code: str) -> str:
+    """Unidad en la que el cliente anterior suponía que llegaba el código (su catálogo WITS0)."""
+    return _LEGACY.get(code, ("", "", ""))[1]
+
+
 def describe_code(code: str) -> str:
     """Texto para tooltips: qué es el código según WITS y, si aplica, cómo lo usan los equipos."""
     std = WITS_CHANNELS.get(code)
