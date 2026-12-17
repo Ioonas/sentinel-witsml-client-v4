@@ -69,3 +69,19 @@ Un destino recibe sus propios canales si los tiene («Solo estos para este desti
   - el asistente agrega las fuentes que empiezan a recibir;
   - lo que Transmisión crea en un servidor aparece en el árbol del panel Servidor WMLS si es el mismo servidor.
 
+
+## Re-enrutamiento físico
+
+Los perfiles de mapeo son reutilizables: un mismo perfil (Depth_RN, por ejemplo) sirve a varios equipos con el código WITS estándar, el mnemónico y la unidad de cada canal. Cuando un equipo manda un dato por otro código (ROPA, que en el perfil es 0113, llega por 0150), se re-enruta en la transmisión de ese equipo, sin tocar el perfil.
+
+- **Columna «Llega en»** (Canales): el código de la trama del que se lee cada canal. Los re-enrutados llevan ⇄, y el tooltip explica la ruta y qué es ese código según WITS. «Último valor» y «Tendencia» salen del código físico.
+- **Re-enrutar:** se seleccionan uno o varios canales (Ctrl o Mayús) y se usa «Re-enrutar…» o el clic derecho. Para cada canal, el diálogo pide:
+  - **Llega en:** propone los códigos que están llegando y el perfil no lee, con su valor; con el autocompletado del catálogo WITS se puede escribir cualquier código.
+  - **Valor ahora:** lo último que llegó por ese código y qué es.
+  - **Unidad de origen**, opcional: si el equipo manda el dato en otra unidad, la transmisión la convierte. No aplica al índice.
+- **Quitar re-enrutamiento:** los canales seleccionados vuelven a su código del perfil.
+- **Validación:**
+  - **Errores, que impiden aplicar:** código físico que no tiene 4 dígitos, unidad incompatible, unidad de origen en el índice, código que no está en el perfil, o licencia sin el módulo «Re-enrutamiento físico» para crear o cambiar rutas. Las rutas que ya existían se conservan y se pueden quitar.
+  - **Avisos, que permiten aplicar:** un código físico que alimenta varias curvas, o que no llegó en la última trama.
+- **Cuándo aplica:** con la fuente recibiendo, el cambio aplica al detenerla y volver a iniciarla.
+- **Dónde se guarda:** en la fuente (`routes` en la configuración), con el código del perfil, el código físico y la unidad de origen.

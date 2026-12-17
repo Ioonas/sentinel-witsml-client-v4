@@ -12,6 +12,7 @@ from typing import Dict, List, Optional
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QMenu,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -30,14 +31,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from features.channel_mapping.domain.catalog import describe_code
+from features.channel_mapping.domain.routing import live_candidates, route_problems
 from features.transmission.domain.health import COLORS as HEALTH_COLORS
+from features.transmission.presentation.route_dialog import RouteDialog
 from features.wits0_ingestion.domain.destinations import effective_channels
 from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.wits0_ingestion.presentation.sources_panel import _DEST_STATE, _queue_text
 from features.wits0_ingestion.presentation.sparkline import SparklineDelegate, TrendHistory
 from ui.icons import apply_icons, header_tips
 
-CHANNEL_COLUMNS = ["Enviar", "Código", "Mnemónico", "Unidad", "Último valor", "Tendencia"]
+CHANNEL_COLUMNS = ["Enviar", "Código", "Llega en", "Mnemónico", "Unidad", "Último valor", "Tendencia"]
+COL_SEND, COL_CODE, COL_PHYS, COL_MNEM, COL_UNIT, COL_VALUE, COL_TREND = range(7)
 # Lo que se vigila primero (estado y cola) a la izquierda; la ubicación al final, recortada al centro si no cabe.
 DEST_COLUMNS = ["Destino", "Estado", "Enviadas", "En cola", "Canales", "Servidor", "Ubicación"]
 _STATE_COL = 1
@@ -254,7 +259,18 @@ class TransmissionPanel(QWidget):
         for b in (self.all_btn, self.none_btn, self.with_data_btn):
             cbar.addWidget(b)
         cbar.addStretch(1)
+        # Re-enrutamiento físico: de qué código de la trama se lee cada canal elegido.
+        self.route_btn = QPushButton("Re-enrutar…")
+        self.unroute_btn = QPushButton("Quitar re-enrutamiento")
+        for b in (self.route_btn, self.unroute_btn):
+            b.setEnabled(False)
+            cbar.addWidget(b)
         cv.addLayout(cbar)
+        self.route_note = QLabel()
+        self.route_note.setObjectName("Muted")
+        self.route_note.setWordWrap(True)
+        self.route_note.hide()
+        cv.addWidget(self.route_note)
         self.channel_warning = QLabel()
         self.channel_warning.setObjectName("Warning")
         self.channel_warning.setWordWrap(True)
@@ -264,11 +280,13 @@ class TransmissionPanel(QWidget):
         self.channel_table.setHorizontalHeaderLabels(CHANNEL_COLUMNS)
         self.channel_table.verticalHeader().hide()
         self.channel_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.channel_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.channel_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.channel_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.channel_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         hh = self.channel_table.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
-        self.channel_table.setItemDelegateForColumn(5, SparklineDelegate(self.channel_table))
+        hh.setSectionResizeMode(COL_TREND, QHeaderView.ResizeMode.Stretch)
+        self.channel_table.setItemDelegateForColumn(COL_TREND, SparklineDelegate(self.channel_table))
         cv.addWidget(self.channel_table, 1)
         self.tabs.addTab(ch, "Canales")
         # Destinos
@@ -345,6 +363,11 @@ class TransmissionPanel(QWidget):
         self.none_btn.clicked.connect(self.check_none)
         self.with_data_btn.clicked.connect(self.check_with_data)
         self.channel_table.itemChanged.connect(self._channel_toggled)
+        self.channel_table.itemSelectionChanged.connect(self._update_route_buttons)
+        self.channel_table.customContextMenuRequested.connect(
+            lambda pos: self.channel_menu().exec(self.channel_table.viewport().mapToGlobal(pos)))
+        self.route_btn.clicked.connect(self.open_route_dialog)
+        self.unroute_btn.clicked.connect(self.clear_routes)
         self.add_dest_btn.clicked.connect(self.add_destination)
         self.edit_dest_btn.clicked.connect(self.edit_destination)
         self.dest_table.cellDoubleClicked.connect(lambda *_: self.edit_destination())
@@ -391,6 +414,10 @@ class TransmissionPanel(QWidget):
             ("retry_btn", "rotate-ccw", "Reintentar · vuelve a enviar ya lo pendiente del destino elegido", True),
             ("password_btn", "key-round", "Contraseña · guarda la contraseña del servidor de este destino", True),
             ("quarantine_btn", "shield-alert", "Cuarentena · lotes apartados por error: revísalos, corrígelos o reenvíalos", False),
+            ("route_btn", "arrow-left-right",
+             "Re-enrutar · lee los canales seleccionados de otro código de la trama, sin cambiar el perfil", False),
+            ("unroute_btn", "undo-2", "Quitar re-enrutamiento · los canales seleccionados vuelven a su código del perfil",
+             False),
             ("check_btn", "activity", "Comprobar servidores · prueba ahora la conexión a cada servidor (GetVersion)", True),
             ("set_aside_btn", "", "Apartar y continuar · mueve el lote rechazado a cuarentena y sigue enviando", False),
             ("discard_btn", "", "Descartar lote · borra el lote rechazado; no se puede deshacer", False),
@@ -497,27 +524,45 @@ class TransmissionPanel(QWidget):
                 rows.append((ch.code, ch.mnemonic, ch.unit, chosen is None or ch.mnemonic in chosen))
         t.setRowCount(len(rows))
         frame = self.c.last_frame(cfg.name)
+        routes = {r.code: r for r in cfg.routes}
         for r, (code, mnemonic, unit, on) in enumerate(rows):
+            physical = cfg.physical(code)
             check = QTableWidgetItem()
             check.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
             check.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
             if r == 0:  # la curva índice siempre va
                 check.setFlags(Qt.ItemFlag.ItemIsUserCheckable)
                 check.setToolTip("La curva índice siempre se transmite.")
-            t.setItem(r, 0, check)
-            for c, v in enumerate([code, mnemonic, unit, frame.get(code, "—")], start=1):
-                t.setItem(r, c, QTableWidgetItem(v))
+            t.setItem(r, COL_SEND, check)
+            for c, v in ((COL_CODE, code), (COL_MNEM, mnemonic), (COL_UNIT, unit),
+                         (COL_VALUE, frame.get(physical, "—"))):
+                item = QTableWidgetItem(v)
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                t.setItem(r, c, item)
+            t.item(r, COL_CODE).setToolTip(describe_code(code))
+            route = routes.get(code)
+            phys = QTableWidgetItem(f"⇄ {physical}" if route else physical)
+            phys.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            phys.setData(Qt.ItemDataRole.UserRole, physical)
+            if route:
+                extra = f" en {route.from_unit}, convertido a {unit}" if route.from_unit else ""
+                phys.setToolTip(f"Re-enrutado: {mnemonic} ({code} en el perfil) se lee del código {physical}{extra}.\n"
+                                + describe_code(physical))
+            else:
+                phys.setToolTip(f"Se lee de su código del perfil, {code}.")
+            t.setItem(r, COL_PHYS, phys)
             trend = QTableWidgetItem()
-            trend.setData(Qt.ItemDataRole.UserRole, self.trend.values(cfg.name, code))
-            trend.setToolTip(self.trend.summary(cfg.name, code))
-            t.setItem(r, 5, trend)
+            trend.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            trend.setData(Qt.ItemDataRole.UserRole, self.trend.values(cfg.name, physical))
+            trend.setToolTip(self.trend.summary(cfg.name, physical))
+            t.setItem(r, COL_TREND, trend)
         t.blockSignals(False)
         self._update_channel_summary(cfg, profile)
 
     def _checked(self) -> List[str]:
         t = self.channel_table
-        return [t.item(r, 2).text() for r in range(1, t.rowCount())
-                if t.item(r, 0).checkState() == Qt.CheckState.Checked]
+        return [t.item(r, COL_MNEM).text() for r in range(1, t.rowCount())
+                if t.item(r, COL_SEND).checkState() == Qt.CheckState.Checked]
 
     def _update_channel_summary(self, cfg: SourceConfig, profile) -> None:
         card = self.cards["canales"]
@@ -559,7 +604,8 @@ class TransmissionPanel(QWidget):
         t = self.channel_table
         t.blockSignals(True)
         for r in range(1, t.rowCount()):
-            t.item(r, 0).setCheckState(Qt.CheckState.Checked if on(t.item(r, 1).text()) else Qt.CheckState.Unchecked)
+            physical = t.item(r, COL_PHYS).data(Qt.ItemDataRole.UserRole)
+            t.item(r, COL_SEND).setCheckState(Qt.CheckState.Checked if on(physical) else Qt.CheckState.Unchecked)
         t.blockSignals(False)
         self._save_channels()
 
@@ -576,8 +622,8 @@ class TransmissionPanel(QWidget):
     def set_checked(self, mnemonic: str, on: bool) -> None:
         t = self.channel_table
         for r in range(1, t.rowCount()):
-            if t.item(r, 2).text() == mnemonic:
-                t.item(r, 0).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            if t.item(r, COL_MNEM).text() == mnemonic:
+                t.item(r, COL_SEND).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
 
     def _on_frame(self, name: str, frame: dict) -> None:
         self.trend.add(name, frame)
@@ -585,11 +631,88 @@ class TransmissionPanel(QWidget):
             return
         t = self.channel_table
         for r in range(t.rowCount()):
-            code = t.item(r, 1).text()
+            code = t.item(r, COL_PHYS).data(Qt.ItemDataRole.UserRole)  # el valor llega por el código físico
             if code in frame:
-                t.item(r, 4).setText(frame[code])
-                t.item(r, 5).setData(Qt.ItemDataRole.UserRole, self.trend.values(name, code))
-                t.item(r, 5).setToolTip(self.trend.summary(name, code))
+                t.item(r, COL_VALUE).setText(frame[code])
+                t.item(r, COL_TREND).setData(Qt.ItemDataRole.UserRole, self.trend.values(name, code))
+                t.item(r, COL_TREND).setToolTip(self.trend.summary(name, code))
+
+    # ---- re-enrutamiento físico -------------------------------------------------------
+
+    def _selected_codes(self) -> List[str]:
+        t = self.channel_table
+        rows = sorted({i.row() for i in t.selectionModel().selectedRows()})
+        return [t.item(r, COL_CODE).text() for r in rows]
+
+    def _update_route_buttons(self) -> None:
+        cfg = self._source()
+        codes = self._selected_codes()
+        routed_codes = {r.code for r in cfg.routes} if cfg else set()
+        self.route_btn.setEnabled(bool(codes) and bool(cfg and cfg.profile_name))
+        self.unroute_btn.setEnabled(any(c in routed_codes for c in codes))
+
+    def route_dialog(self) -> Optional[RouteDialog]:
+        """Diálogo para los canales seleccionados (sin mostrarlo)."""
+        cfg = self._source()
+        profile = self.c.profile(cfg.profile_name) if cfg else None
+        codes = self._selected_codes()
+        if not cfg or not profile or not codes:
+            return None
+        current = {r.code: r for r in cfg.routes}
+        units = {c.code: c.unit for c in profile.channels}
+        names = {c.code: c.mnemonic for c in profile.channels}
+        units[profile.index_code], names[profile.index_code] = profile.index_unit, profile.index_mnemonic
+        rows = [(code, names.get(code, ""), units.get(code, ""), current.get(code)) for code in codes]
+        others = [r for r in cfg.routes if r.code not in codes]
+        frame = self.c.last_frame(cfg.name)
+
+        def validate(chosen):
+            return route_problems(profile, others + chosen, previous=cfg.routes, gate=self.c.gate,
+                                  frame=frame or None)
+
+        return RouteDialog(rows, live_candidates(profile, cfg.routes, frame), validate,
+                           index_code=profile.index_code, frame=frame, parent=self)
+
+    def open_route_dialog(self) -> None:
+        dlg = self.route_dialog()
+        if dlg is not None and dlg.exec() == RouteDialog.DialogCode.Accepted:
+            self.apply_route_dialog(dlg)
+
+    def apply_route_dialog(self, dlg: RouteDialog) -> None:
+        cfg = self._source()
+        keep = [r for r in cfg.routes if r.code not in dlg.codes()]
+        self._save_routes(keep + dlg.routes())
+
+    def clear_routes(self) -> None:
+        cfg = self._source()
+        if not cfg:
+            return
+        codes = set(self._selected_codes())
+        self._save_routes([r for r in cfg.routes if r.code not in codes])
+
+    def _save_routes(self, routes) -> None:
+        cfg = self._source()
+        try:
+            text = self.c.set_routes(cfg.name, routes)
+        except ValueError as exc:
+            self.route_note.setObjectName("Error")
+            text = str(exc)
+        else:
+            self.route_note.setObjectName("Warning" if "Atención" in text else "Muted")
+        self.route_note.style().unpolish(self.route_note)
+        self.route_note.style().polish(self.route_note)
+        self.route_note.setText(text)
+        self.route_note.show()
+        cfg = self._source()
+        self._fill_channels(cfg, self.c.profile(cfg.profile_name))
+        self._update_route_buttons()
+
+    def channel_menu(self) -> QMenu:
+        menu = QMenu(self)
+        menu.addAction(self.route_btn.icon(), "Re-enrutar…", self.open_route_dialog).setEnabled(self.route_btn.isEnabled())
+        menu.addAction(self.unroute_btn.icon(), "Quitar re-enrutamiento", self.clear_routes).setEnabled(
+            self.unroute_btn.isEnabled())
+        return menu
 
     # ---- perfil -----------------------------------------------------------------------
 

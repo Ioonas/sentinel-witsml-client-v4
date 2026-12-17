@@ -3,7 +3,7 @@ import pytest
 pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt  # noqa: E402
 
-from features.transmission.presentation.transmission_panel import TransmissionPanel  # noqa: E402
+from features.transmission.presentation.transmission_panel import COL_MNEM, COL_VALUE, TransmissionPanel  # noqa: E402
 from features.wits0_ingestion.domain.destinations import Destination  # noqa: E402
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind  # noqa: E402
 from features.wits0_ingestion.presentation.sources_panel import SourceDialog  # noqa: E402
@@ -26,7 +26,7 @@ def make(world, **kw):
 
 def checked(p):
     t = p.channel_table
-    return [t.item(r, 2).text() for r in range(t.rowCount()) if t.item(r, CHECK).checkState() == Qt.CheckState.Checked]
+    return [t.item(r, COL_MNEM).text() for r in range(t.rowCount()) if t.item(r, CHECK).checkState() == Qt.CheckState.Checked]
 
 
 def test_list_shows_transmissions_and_monitor_only(world):
@@ -48,7 +48,7 @@ def test_cards_summarize_the_four_steps(world):
 def test_index_curve_is_always_checked(world):
     c, p = make(world)
     index = p.channel_table.item(0, CHECK)
-    assert p.channel_table.item(0, 2).text() == c.profile("Depth_RN").index_mnemonic
+    assert p.channel_table.item(0, COL_MNEM).text() == c.profile("Depth_RN").index_mnemonic
     assert index.checkState() == Qt.CheckState.Checked and not (index.flags() & Qt.ItemFlag.ItemIsEnabled)
 
 
@@ -70,8 +70,8 @@ def test_only_with_data_uses_last_frame(world):
     c.frame.emit("Equipo", {profile.index_code: "100", first.code: "5"})
     p.check_with_data()
     assert checked(p) == [profile.index_mnemonic, first.mnemonic]
-    row = [p.channel_table.item(r, 2).text() for r in range(p.channel_table.rowCount())].index(first.mnemonic)
-    assert p.channel_table.item(row, 4).text() == "5"
+    row = [p.channel_table.item(r, COL_MNEM).text() for r in range(p.channel_table.rowCount())].index(first.mnemonic)
+    assert p.channel_table.item(row, COL_VALUE).text() == "5"
 
 
 def test_conflict_with_destination_channels_is_warned(world):
