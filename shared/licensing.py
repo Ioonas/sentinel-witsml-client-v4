@@ -26,7 +26,7 @@ MODULE_LABELS = {
     Module.TRAJECTORY: "Trayectorias",
     Module.REPORTING: "Exportación de auditoría",
     Module.UOM_CONVERSION: "Conversión de unidades",
-    Module.ADVANCED_ROUTING: "Re-enrutamiento (un sensor, varias curvas)",
+    Module.ADVANCED_ROUTING: "Re-enrutamiento físico (códigos de otro canal y sensores compartidos)",
 }
 
 
