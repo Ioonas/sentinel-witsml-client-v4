@@ -1,13 +1,14 @@
 """Panel "Servidor WMLS": conexión, explorador de objetos, detalle y acciones."""
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from datetime import datetime
+
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QStackedLayout,
-    QStyle,
     QDialog,
     QMenu,
     QToolButton,
@@ -26,8 +27,6 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
-    QTreeWidget,
-    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -59,8 +58,6 @@ from shared.timefmt import local_offset
 from ui.tables import in_bulk
 
 DEFAULT_URL = "https://www.witsml.sentinel.com.mx/witsml"
-_ROLE = int(Qt.ItemDataRole.UserRole)
-_LOADED = _ROLE + 1
 _CONTENT_COLUMNS = ["Nombre", "Tipo", "Rango"]
 _COLUMN_TIPS = ["Nombre del objeto; el tooltip trae el UID y el último cambio",
                 "Tipo de objeto WITSML (y si el log es de profundidad o de tiempo)",
@@ -69,13 +66,6 @@ _KIND_ICON = {"well": "folder", "wellbore": "folder", "group": "folder", "log": 
               "trajectory": "spline", "mudLog": "layers"}
 
 
-def _tree_visible() -> bool:
-    return QSettings("Sentinel", "WITSML Client").value("explorer/tree_visible", False, type=bool)
-
-
-def _remember_tree(visible: bool) -> None:
-    QSettings("Sentinel", "WITSML Client").setValue("explorer/tree_visible", visible)
-_GROUPS = [(ObjectType.LOG, "Logs"), (ObjectType.TRAJECTORY, "Trayectorias"), (ObjectType.MUDLOG, "MudLogs")]
 
 
 def _badge(text: str, state: str) -> QLabel:
@@ -175,7 +165,9 @@ class WitsmlPanel(QWidget):
         self.gate = gate or AllowAllGate()
         self.c = controller
         self._defaults = defaults
-        self._items: Dict[tuple, QTreeWidgetItem] = {}
+        # Última lectura de cada carpeta: la ruta despliega sus niveles sin volver a pedirlos.
+        self._cache: Dict[tuple, list] = {}
+        self._crumb_menus: Dict[tuple, QMenu] = {}
         self._selected: Optional[ObjectId] = None
         self._context: Optional[ObjectId] = None
         self._detail_xml = ""
@@ -255,7 +247,7 @@ class WitsmlPanel(QWidget):
         self.message = MessageBar()
         root.addWidget(self.message)
 
-        # Una sola barra: navegación a la izquierda, acciones con ícono y, al final, lo destructivo con texto.
+        # Fila 1, como un explorador de archivos: Atrás, Adelante, Arriba, la ruta, el filtro y Actualizar.
         bar = QHBoxLayout()
         bar.setSpacing(4)
         self.back_btn, self.fwd_btn, self.up_btn = QToolButton(), QToolButton(), QToolButton()
@@ -269,6 +261,10 @@ class WitsmlPanel(QWidget):
         bar.addSpacing(6)
         bar.addLayout(self.crumbs_box)
         bar.addStretch(1)
+        root.addLayout(bar)
+        # Fila 2: acciones sobre lo elegido; lo destructivo al final con texto.
+        actions = QHBoxLayout()
+        actions.setSpacing(4)
 
         # "Nuevo ▾": una sola entrada para crear; cada opción se habilita según la selección.
         self.new_menu = QMenu(self)
@@ -290,25 +286,24 @@ class WitsmlPanel(QWidget):
         self.new_btn.setMenu(self.new_menu)
         self.new_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.new_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        bar.addWidget(self.new_btn)
+        actions.addWidget(self.new_btn)
 
         self.refresh_btn, self.view_btn, self.append_btn = QToolButton(), QToolButton(), QToolButton()
         self.edit_btn, self.download_btn = QToolButton(), QToolButton()
-        self.tree_btn, self.detail_toggle = QToolButton(), QToolButton()
-        icon_button(self.refresh_btn, "refresh-cw", "Actualizar · vuelve a leer esta carpeta y el árbol (F5)")
+        self.detail_toggle = QToolButton()
+        icon_button(self.refresh_btn, "refresh-cw",
+                    "Actualizar · vuelve a leer esta carpeta sin perder lo elegido (F5)")
         icon_button(self.view_btn, "eye", "Ver · dibuja el log, la trayectoria o el mudLog elegido")
         icon_button(self.append_btn, "list-plus",
                     "Agregar datos · añade filas al log, estaciones a la trayectoria o intervalos al mudLog")
         icon_button(self.edit_btn, "pencil", "Editar · cambia el nombre u otros datos del objeto elegido")
         icon_button(self.download_btn, "download", "Descargar datos · guarda los datos del objeto en un CSV")
-        icon_button(self.tree_btn, "panel-left", "Árbol · muestra u oculta el árbol de pozos")
         icon_button(self.detail_toggle, "panel-right", "Detalle · muestra u oculta la vista, el resumen y el XML")
-        for b in (self.tree_btn, self.detail_toggle):
-            b.setCheckable(True)
+        self.detail_toggle.setCheckable(True)
         self.detail_toggle.setChecked(True)
-        for b in (self.refresh_btn, self.view_btn, self.append_btn, self.edit_btn, self.download_btn):
-            bar.addWidget(b)
-        bar.addSpacing(6)
+        for b in (self.view_btn, self.append_btn, self.edit_btn, self.download_btn):
+            actions.addWidget(b)
+        actions.addSpacing(6)
         self.filter = QLineEdit()
         self.filter.setPlaceholderText("Filtrar")
         self.filter.setToolTip("Filtrar · muestra solo lo que contiene este texto en el nombre o el UID")
@@ -316,38 +311,33 @@ class WitsmlPanel(QWidget):
         self.filter.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.filter.setMaximumWidth(170)
         bar.addWidget(self.filter)
-        bar.addWidget(self.tree_btn)
-        bar.addWidget(self.detail_toggle)
-        bar.addSpacing(6)
+        bar.addWidget(self.refresh_btn)
+        actions.addStretch(1)
+        actions.addWidget(self.detail_toggle)
+        actions.addSpacing(6)
         self.delete_data_btn = QPushButton("Borrar datos…")
         self.delete_data_btn.setToolTip("Borrar datos · borra filas o una curva del log, estaciones o intervalos")
         self.delete_data_btn.setObjectName("Danger")
         self.delete_btn = QPushButton("Borrar")
         self.delete_btn.setToolTip("Borrar · elimina el objeto del servidor; pide confirmación")
         self.delete_btn.setObjectName("Danger")
-        bar.addWidget(self.delete_data_btn)
-        bar.addWidget(self.delete_btn)
-        root.addLayout(bar)
+        actions.addWidget(self.delete_data_btn)
+        actions.addWidget(self.delete_btn)
+        root.addLayout(actions)
 
         split = QSplitter(Qt.Orientation.Horizontal)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Objeto"])
-        self.tree.setHeaderHidden(True)
-        self.tree_empty = QLabel()
-        self.tree_empty.setObjectName("EmptyState")
-        self.tree_empty.setWordWrap(True)
-        self.tree_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        left = QWidget()
-        self.tree_pane = left
-        self._tree_stack = QStackedLayout(left)
-        self._tree_stack.addWidget(self.tree_empty)
-        self._tree_stack.addWidget(self.tree)
-        split.addWidget(left)
-
-        # Contenido de la carpeta actual (centro).
+        # Contenido de la carpeta actual (izquierda); debajo, cuántos elementos y cuándo se leyó.
         middle = QWidget()
         self.contents_pane = middle
-        self._contents_stack = QStackedLayout(middle)
+        mv = QVBoxLayout(middle)
+        mv.setContentsMargins(0, 0, 0, 0)
+        mv.setSpacing(4)
+        stack_host = QWidget()
+        self._contents_stack = QStackedLayout(stack_host)
+        mv.addWidget(stack_host, 1)
+        self.folder_status = QLabel()
+        self.folder_status.setObjectName("Muted")
+        mv.addWidget(self.folder_status)
         self.contents_empty = QLabel()
         self.contents_empty.setObjectName("EmptyState")
         self.contents_empty.setWordWrap(True)
@@ -404,15 +394,13 @@ class WitsmlPanel(QWidget):
         self._detail_stack.addWidget(self.tabs)
         split.addWidget(right)
         self._detail_pane = right
-        split.setSizes([230, 440, 680])  # la gráfica necesita más ancho que la lista
-        left.setVisible(_tree_visible())
+        split.setSizes([500, 760])  # la gráfica necesita más ancho que la lista
         root.addWidget(split, 1)
-        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
     def _wire(self) -> None:
         self.connect_btn.clicked.connect(self._toggle_connection)
         self.password.returnPressed.connect(self._toggle_connection)
-        self.refresh_btn.clicked.connect(self._refresh_all)
+        self.refresh_btn.clicked.connect(self.refresh_folder)
         self.new_well_btn.triggered.connect(self._new_well)
         self.new_wellbore_btn.triggered.connect(self._new_wellbore)
         self.delete_data_btn.clicked.connect(self._delete_data)
@@ -422,22 +410,15 @@ class WitsmlPanel(QWidget):
         self.new_mud_btn.triggered.connect(self._new_mudlog)
         self.append_btn.clicked.connect(self._append)
         self.delete_btn.clicked.connect(self._delete)
-        self.tree.itemExpanded.connect(self._expand)
-        self.tree.currentItemChanged.connect(self._select)
-        self.tree.currentItemChanged.connect(self._tree_navigate)
         self.contents.cellDoubleClicked.connect(lambda r, _c: self.open_row(r))
         self.contents.itemSelectionChanged.connect(self._contents_selected)
         self.contents.customContextMenuRequested.connect(lambda pos: self.context_menu().exec(
             self.contents.viewport().mapToGlobal(pos)))
-        self.tree.customContextMenuRequested.connect(lambda pos: self.context_menu().exec(
-            self.tree.viewport().mapToGlobal(pos)))
         self.back_btn.clicked.connect(self.go_back)
         self.fwd_btn.clicked.connect(self.go_forward)
         self.up_btn.clicked.connect(self.go_up)
         self.filter.textChanged.connect(self._apply_filter)
         self.detail_toggle.toggled.connect(self._detail_pane.setVisible)
-        self.tree_btn.setChecked(self.tree_pane.isVisibleTo(self) or _tree_visible())
-        self.tree_btn.toggled.connect(self._toggle_tree)
         self.change_conn_btn.toggled.connect(lambda on: (self.conn_row.setVisible(on), self.server_info.setVisible(on)))
         self.view_btn.clicked.connect(self.open_view)
         self.download_btn.clicked.connect(self._download)
@@ -457,7 +438,7 @@ class WitsmlPanel(QWidget):
                                          if self.tabs.currentWidget() is self.viewer else None)
         sc = QShortcut(QKeySequence("F5"), self)
         sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        sc.activated.connect(self._refresh_all)
+        sc.activated.connect(self.refresh_folder)
         for keys, slot in (("Alt+Left", self.go_back), ("Alt+Right", self.go_forward), ("Backspace", self.go_up)):
             sc = QShortcut(QKeySequence(keys), self)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -467,7 +448,6 @@ class WitsmlPanel(QWidget):
         self.c.busy_changed.connect(self._busy)
         self.c.connected.connect(self._on_connected)
         self.c.disconnected.connect(self._on_disconnected)
-        self.c.children_loaded.connect(self._on_children)
         self.c.details_loaded.connect(self._on_details)
         self.c.saved.connect(self._on_saved)
         self.c.deleted.connect(self._on_deleted)
@@ -523,7 +503,8 @@ class WitsmlPanel(QWidget):
         self.conn_summary.setToolTip(f"{info.url}\n{self.server_info.text()}")
         self._fold_connection(True)
         self._update_actions()  # con un servidor vacío no hay cambio de selección que lo dispare
-        self._refresh()
+        self._cache.clear()
+        self._update_empty_states()
         self.history = History(("root",))
         self.navigate(("root",), push=False)
 
@@ -550,9 +531,9 @@ class WitsmlPanel(QWidget):
         self.connect_btn.style().polish(self.connect_btn)
         for w in (self.url, self.user, self.password):
             w.setEnabled(True)
-        self.tree.clear()
-        self._items.clear()
+        self._cache.clear()
         self.contents.setRowCount(0)
+        self.folder_status.clear()
         self._rows = []
         self.history = History(("root",))
         self._render_crumbs()
@@ -572,97 +553,26 @@ class WitsmlPanel(QWidget):
 
     # ---- explorador ------------------------------------------------------
 
-    def _refresh(self) -> None:
-        if not self.c.is_connected:
-            return
-        self.tree.clear()
-        self._items = {("root",): self.tree.invisibleRootItem()}
-        self._show_details(None, "")
-        self.c.load_children(("root",))
-
-    def _node(self, parent: QTreeWidgetItem, text: str, uid: str, data: dict, key: Optional[tuple]) -> QTreeWidgetItem:
-        item = QTreeWidgetItem([text])
-        if uid:
-            item.setToolTip(0, f"UID: {uid}")
-        item.setData(0, _ROLE, data)
-        parent.addChild(item)
-        if key is not None:
-            item.addChild(QTreeWidgetItem(["Cargando…"]))  # marcador para carga diferida
-            item.setData(0, _ROLE + 2, key)
-            self._items[key] = item
-        return item
-
     def _update_empty_states(self) -> None:
         connected = self.c.is_connected
-        has_wells = self.tree.topLevelItemCount() > 0
-        if not connected:
-            self.tree_empty.setText("Conéctate al servidor para explorar sus pozos, wellbores, logs, "
-                                    "trayectorias y mudLogs.")
-        elif not has_wells:
-            self.tree_empty.setText("El servidor no tiene pozos visibles para esta cuenta.\n"
-                                    "Crea el primero con Nuevo ▸ Pozo.")
-        self._tree_stack.setCurrentWidget(self.tree if connected and has_wells else self.tree_empty)
         if not connected:
             self.contents_empty.setText("Conéctate al servidor para explorar sus carpetas: pozos, wellbores, "
                                         "logs, trayectorias y mudLogs.")
             self._contents_stack.setCurrentWidget(self.contents_empty)
         if self._selected is None:
-            self.detail_empty.setText("Selecciona un objeto en el árbol o en la carpeta para ver su resumen y su XML."
+            self.detail_empty.setText("Selecciona un objeto de la carpeta para ver su vista, su resumen y su XML."
                                       if connected else "Sin datos: conéctate al servidor.")
             self._detail_stack.setCurrentWidget(self.detail_empty)
         else:
             self._detail_stack.setCurrentWidget(self.tabs)
 
-    def _on_children(self, key: tuple, items: List[ObjectId]) -> None:
-        parent = self._items.get(key)
-        if parent is None:
-            return
-        parent.takeChildren()
-        if key[0] != "root":
-            parent.setData(0, _LOADED, True)  # cargado
-        if not items and key[0] != "root":
-            empty = QTreeWidgetItem(["(vacío)"])
-            empty.setDisabled(True)
-            parent.addChild(empty)
-        for it in items:
-            self._names[it.uid] = it.name
-            data = {"id": it}
-            if it.object_type == "well":
-                self._node(parent, it.name or it.uid, it.uid, data, ("well", it.uid))
-            elif it.object_type == "wellbore":
-                wb = self._node(parent, it.name or it.uid, it.uid, data, None)
-                for object_type, label in _GROUPS:
-                    self._node(wb, label, "", {"group": object_type, "wellbore": it},
-                               ("group", object_type.value, it.uid_well, it.uid))
-            else:
-                self._node(parent, it.name or it.uid, it.uid, data, None)
-        if key[0] == "root":
-            self._update_empty_states()
-
     def reload_node(self, key: tuple) -> None:
-        """Otro lugar (p. ej. Transmisión) creó algo bajo este nodo: se vuelve a cargar si ya estaba cargado."""
-        item = self._items.get(tuple(key))
-        if not self.c.is_connected or item is None:
-            return
-        if key[0] == "root" or item.data(0, _LOADED):
-            self.c.load_children(tuple(key))
-
-    def _expand(self, item: QTreeWidgetItem) -> None:
-        key = item.data(0, _ROLE + 2)
-        if key and not item.data(0, _LOADED):
-            self.c.load_children(tuple(key))
-
-    def _select(self, item: Optional[QTreeWidgetItem], _prev=None) -> None:
-        data = item.data(0, _ROLE) if item else None
-        self._selected = data.get("id") if isinstance(data, dict) else None
-        self._context = self._wellbore_context(data)
-        self._detail_xml = ""
-        self._update_actions()
-        self._update_empty_states()
-        if self._selected:
-            self.c.load_details(self._selected)
-        else:
-            self._show_details(None, "")
+        """Otra sección (p. ej. Transmisión) creó algo en esta carpeta: se olvida su lectura y, si es la actual,
+        se actualiza en su lugar."""
+        key = tuple(key)
+        self._cache.pop(key, None)
+        if self.c.is_connected and key == getattr(self, "_folder", None):
+            self.refresh_folder()
 
     def _wellbore_context(self, data) -> Optional[ObjectId]:
         """Wellbore donde se crearían log, trayectoria o mudLog según la selección."""
@@ -868,13 +778,11 @@ class WitsmlPanel(QWidget):
         self.message.show_message(text, "info")
         if text.startswith("Descargado"):
             return  # una descarga no cambia el servidor
-        self._refresh()
-        self._reload_folder()
+        self.refresh_folder()
 
     def _on_deleted(self, item: ObjectId) -> None:
         self.message.show_message(f"{item.object_type} {item.uid} borrado.", "info")
-        self._refresh()
-        self._reload_folder()
+        self.refresh_folder()
 
     # ---- explorador de carpetas ----------------------------------------------------
 
@@ -891,12 +799,23 @@ class WitsmlPanel(QWidget):
         self.contents.blockSignals(False)
         self.contents_empty.setText("Cargando…")
         self._contents_stack.setCurrentWidget(self.contents_empty)
+        self.folder_status.setText("Cargando…")
         self._render_crumbs()
         self.c.load_folder(self._folder)
 
-    def _reload_folder(self) -> None:
-        if self.c.is_connected and getattr(self, "_folder", None):
+    def refresh_folder(self) -> None:
+        """Vuelve a leer la carpeta actual sin vaciarla: se conservan la fila elegida, el desplazamiento y la
+        Vista. Si la carpeta aún no tiene filas (se está cargando), es lo mismo que navegar."""
+        if not self.c.is_connected or not getattr(self, "_folder", None):
+            return
+        if not getattr(self, "_rows", None):
             self.navigate(self._folder, push=False)
+            return
+        self.folder_status.setText("Actualizando…")
+        self.c.load_folder(self._folder)
+
+    def _reload_folder(self) -> None:
+        self.refresh_folder()
 
     def go_back(self) -> None:
         if self.history.can_back:
@@ -930,27 +849,91 @@ class WitsmlPanel(QWidget):
         crumbs = breadcrumb(folder, self._names) if connected else []
         for i, (label, _key) in enumerate(crumbs):
             if i:
-                sep = QLabel("›")
-                sep.setObjectName("Muted")
-                self.crumbs_box.addWidget(sep)
+                self.crumbs_box.addWidget(self._crumb_arrow(i - 1, crumbs))
             b = QToolButton()
             b.setProperty("crumb", True)
-            b.setText(b.fontMetrics().elidedText(label, Qt.TextElideMode.ElideMiddle, 170))
+            b.setText(b.fontMetrics().elidedText(label, Qt.TextElideMode.ElideMiddle, 240))
             b.setToolTip(f"Ir a {label}" if i < len(crumbs) - 1 else f"Estás en {label}")
             b.setAutoRaise(True)
             b.setEnabled(i < len(crumbs) - 1)  # el último es donde estás
             b.clicked.connect(lambda _=False, n=i: self.go_crumb(n))
             self.crumbs_box.addWidget(b)
+        if crumbs and crumbs[-1][1][0] != "group":  # dentro de un grupo solo hay objetos, no carpetas
+            self.crumbs_box.addWidget(self._crumb_arrow(len(crumbs) - 1, crumbs))
         history = getattr(self, "history", None)
         self.back_btn.setEnabled(connected and bool(history and history.can_back))
         self.fwd_btn.setEnabled(connected and bool(history and history.can_forward))
         self.up_btn.setEnabled(connected and History.parent(folder) is not None)
         self.filter.setEnabled(connected)
 
+    def _crumb_arrow(self, index: int, crumbs) -> QToolButton:
+        arrow = QToolButton()
+        arrow.setText("›")
+        arrow.setAutoRaise(True)
+        arrow.setProperty("crumb", True)
+        arrow.setToolTip(f"Carpetas en {crumbs[index][0]} · salta a otra sin subir")
+        arrow.setAccessibleName(f"Carpetas en {crumbs[index][0]}")
+        arrow.clicked.connect(lambda _=False, n=index, a=arrow: self.crumb_menu(n).exec(
+            a.mapToGlobal(QPoint(0, a.height()))))
+        return arrow
+
+    def crumb_menu(self, index: int) -> QMenu:
+        """Las carpetas del nivel del tramo `index` de la ruta; la del tramo siguiente va marcada. Si ese nivel
+        no se ha leído, se pide y el menú se llena al llegar."""
+        crumbs = breadcrumb(getattr(self, "_folder", ("root",)), self._names)
+        level = crumbs[index][1]
+        current = crumbs[index + 1][1] if index + 1 < len(crumbs) else None
+        menu = QMenu(self)
+        menu.setProperty("level", level)
+        menu.setProperty("current", current)
+        self._crumb_menus[level] = menu
+        menu.destroyed.connect(lambda *_, k=level: self._crumb_menus.pop(k, None))
+        self._fill_crumb_menu(menu)
+        if level not in self._cache and self.c.is_connected:
+            self.c.load_folder(level)
+        return menu
+
+    def _fill_crumb_menu(self, menu: QMenu) -> None:
+        level, current = menu.property("level"), menu.property("current")
+        menu.clear()
+        rows = self._cache.get(tuple(level))
+        if rows is None:
+            loading = menu.addAction("Cargando…")
+            loading.setEnabled(False)
+            return
+        folders = [r for r in rows if r.kind == "folder"]
+        if not folders:
+            empty = menu.addAction("(sin carpetas)")
+            empty.setEnabled(False)
+        for r in folders:
+            action = menu.addAction(icon(_KIND_ICON.get(r.key[0], "folder")), r.name or r.uid)
+            action.setCheckable(True)
+            here = current is not None and tuple(r.key) == tuple(current)
+            action.setChecked(here)
+            if here:  # la carpeta por la que pasa la ruta, resaltada
+                font = action.font()
+                font.setBold(True)
+                action.setFont(font)
+            action.setToolTip(f"UID {r.uid}" if r.uid else r.name)
+            action.triggered.connect(lambda _=False, k=r.key: self.navigate(tuple(k)))
+
     @in_bulk("contents")
     def _on_folder(self, key: tuple, rows) -> None:
-        if tuple(key) != getattr(self, "_folder", None):
-            return  # llegó tarde: ya se navegó a otra carpeta
+        key = tuple(key)
+        self._cache[key] = list(rows)
+        for r in rows:
+            if r.uid:
+                self._names[r.uid] = r.name
+        menu = self._crumb_menus.get(key)
+        if menu is not None:
+            self._fill_crumb_menu(menu)
+        if key != getattr(self, "_folder", None):
+            return  # otra carpeta (un desplegable de la ruta, o llegó tarde): queda en la caché
+        # Actualizar en su lugar: se recuerda qué fila estaba elegida (por su clave) y el desplazamiento.
+        previous = self._row(self.contents.currentRow()) if self.contents.selectionModel().selectedRows() else None
+        keep_key = tuple(previous.key) if previous is not None and previous.key else None
+        scroll = self.contents.verticalScrollBar().value()
+        same_folder = bool(getattr(self, "_rows", None))
         self._rows = list(rows)
         for r in rows:
             if r.uid:
@@ -977,14 +960,33 @@ class WitsmlPanel(QWidget):
         t.blockSignals(False)
         t.resizeColumnToContents(0)
         t.setColumnWidth(0, max(140, min(t.columnWidth(0), 220)))  # deja ver Tipo y Rango sin barra horizontal  # nombres largos: recorte al centro + tooltip
+        stamp = datetime.now().strftime("%H:%M:%S")
+        self.folder_status.setText(f"{len(rows)} {'elemento' if len(rows) == 1 else 'elementos'} · actualizado {stamp}")
+        if same_folder:
+            self._restore_selection(keep_key, scroll)
         if rows:
             self._contents_stack.setCurrentWidget(self.contents)
         else:
             what = {"root": "pozos", "well": "wellbores"}.get(key[0]) or {
                 "log": "logs", "trajectory": "trayectorias", "mudLog": "mudLogs"}.get(key[1] if len(key) > 1 else "", "")
-            self.contents_empty.setText(f"Esta carpeta no tiene {what}. Usa «Nuevo» para crear uno.")
+            self.contents_empty.setText(
+                "El servidor no tiene pozos visibles para esta cuenta. Crea el primero con Nuevo ▸ Pozo."
+                if key[0] == "root" else f"Esta carpeta no tiene {what}. Usa «Nuevo» para crear uno.")
             self._contents_stack.setCurrentWidget(self.contents_empty)
         self._apply_filter()
+
+    def _restore_selection(self, keep_key: Optional[tuple], scroll: int) -> None:
+        """Tras actualizar: la misma fila elegida (si sigue) y el mismo desplazamiento."""
+        if keep_key is None:
+            self.contents.verticalScrollBar().setValue(scroll)
+            return
+        index = next((i for i, r in enumerate(self._rows) if r.key and tuple(r.key) == keep_key), None)
+        if index is None:  # se borró (aquí o en otro equipo): el detalle queda vacío
+            self.contents.clearSelection()
+            self._select_data(None)
+        else:
+            self.contents.selectRow(index)  # vuelve a leer el detalle: también queda al día
+        self.contents.verticalScrollBar().setValue(scroll)
 
     def _apply_filter(self) -> None:
         needle = self.filter.text().strip().lower()
@@ -1046,23 +1048,6 @@ class WitsmlPanel(QWidget):
             self._view_timer.start()
         else:
             self._show_details(None, "")
-
-    def _tree_navigate(self, item: Optional[QTreeWidgetItem], _prev=None) -> None:
-        """Elegir en el árbol abre esa carpeta en el contenido (un objeto abre su carpeta)."""
-        data = item.data(0, _ROLE) if item else None
-        if not isinstance(data, dict) or not self.c.is_connected:
-            return
-        if "group" in data:
-            wb = data["wellbore"]
-            key = ("group", str(getattr(data["group"], "value", data["group"])), wb.uid_well, wb.uid)
-        else:
-            oid = data.get("id")
-            if oid is None:
-                return
-            key = {"well": ("well", oid.uid), "wellbore": ("wellbore", oid.uid_well, oid.uid)}.get(
-                oid.object_type, ("group", oid.object_type, oid.uid_well, oid.uid_wellbore))
-        if key != getattr(self, "_folder", None):
-            self.navigate(key)
 
     def _path_of(self, oid: ObjectId) -> str:
         labels = self.crumb_labels()
@@ -1201,17 +1186,11 @@ class WitsmlPanel(QWidget):
             self._follow_timer.stop()
 
     def _focus_view(self, on: bool) -> None:
-        """Ampliar: la gráfica ocupa el espacio de la carpeta y del árbol; Esc o el botón lo deshacen."""
+        """Ampliar: la gráfica ocupa el espacio de la carpeta; Esc o el botón lo deshacen."""
         self.contents_pane.setVisible(not on)
-        self.tree_pane.setVisible(not on and self.tree_btn.isChecked())
         if on:
             self.detail_toggle.setChecked(True)
 
-    def _toggle_tree(self, on: bool) -> None:
-        self.tree_pane.setVisible(on)
-        _remember_tree(on)
-
     def _refresh_all(self) -> None:
-        self._refresh()
-        self._reload_folder()
+        self.refresh_folder()
 

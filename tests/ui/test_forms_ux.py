@@ -13,7 +13,7 @@ from features.witsml_transmission.presentation.growing_dialogs import (  # noqa:
     TrajectoryDialog,
 )
 from features.witsml_transmission.presentation.witsml_panel import WellDialog  # noqa: E402
-from tests.ui.test_growing_dialogs import _connected_panel, save_button  # noqa: E402
+from tests.ui.test_growing_dialogs import _connected_panel, _pick, save_button  # noqa: E402
 from tests.ui.test_witsml_panel import settle  # noqa: E402
 
 LIMITS = DataObjectCap(100, 1000)
@@ -65,8 +65,7 @@ def test_new_menu_groups_creation_actions(app):
     port, controller, panel, wellbore = _connected_panel(app)
     texts = [a.text() for a in panel.new_menu.actions() if not a.isSeparator()]
     assert texts == ["Pozo", "Wellbore", "Log", "Trayectoria", "MudLog"]
-    panel.tree.setCurrentItem(wellbore)
-    settle(app, controller)
+    _pick(app, controller, panel, wellbore, "B")
     assert panel.new_log_btn.isEnabled() and not panel.new_wellbore_btn.isEnabled()
 
 

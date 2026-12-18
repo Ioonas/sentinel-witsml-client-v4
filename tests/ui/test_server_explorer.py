@@ -149,14 +149,6 @@ def test_connection_row_folds_when_connected(setup):
     assert not panel.conn_row.isHidden()
 
 
-def test_tree_hidden_by_default_and_toggles(setup):
-    app, port, controller, panel = world(setup)
-    assert panel.tree_pane.isHidden()
-    panel.tree_btn.setChecked(True)
-    assert not panel.tree_pane.isHidden()
-    panel.tree_btn.setChecked(False)
-
-
 def test_contents_have_three_columns_with_uid_in_tooltip(setup):
     app, port, controller, panel = world(setup)
     t = panel.contents
@@ -167,7 +159,7 @@ def test_contents_have_three_columns_with_uid_in_tooltip(setup):
 def test_frequent_actions_are_icon_buttons_with_tooltips(setup):
     app, port, controller, panel = world(setup)
     for b in (panel.refresh_btn, panel.view_btn, panel.append_btn, panel.edit_btn, panel.download_btn,
-              panel.back_btn, panel.fwd_btn, panel.up_btn, panel.tree_btn, panel.detail_toggle):
+              panel.back_btn, panel.fwd_btn, panel.up_btn, panel.detail_toggle):
         assert b.text() == "" and " · " in b.toolTip() and b.accessibleName()
     assert panel.delete_btn.text() == "Borrar"  # lo destructivo conserva el texto
 
@@ -261,6 +253,6 @@ def test_progress_reaches_the_view(setup):
 def test_focus_mode_hides_the_folder_and_restores_it(setup):
     app, port, controller, panel = _logs_folder(setup)
     panel.viewer.focus_btn.setChecked(True)
-    assert panel.contents_pane.isHidden() and panel.tree_pane.isHidden()
+    assert panel.contents_pane.isHidden()
     panel.viewer.focus_btn.setChecked(False)
     assert not panel.contents_pane.isHidden()

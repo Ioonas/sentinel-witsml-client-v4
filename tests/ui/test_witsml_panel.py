@@ -38,6 +38,21 @@ def connect(setup):
     settle(app, controller)
 
 
+def folder_names(panel):
+    t = panel.contents
+    return [t.item(r, 0).text() for r in range(t.rowCount()) if not t.isRowHidden(r)]
+
+
+def pick(setup, key, name):
+    """Abre la carpeta `key` y elige la fila `name`, como lo haría el operador (sin árbol)."""
+    app, port, controller, panel = setup
+    if getattr(panel, "_folder", None) != tuple(key):
+        panel.navigate(tuple(key))
+        settle(app, controller)
+    panel.contents.selectRow(folder_names(panel).index(name))
+    settle(app, controller)
+
+
 def test_requires_https_and_credentials(setup):
     app, port, controller, panel = setup
     panel.url.setText("http://inseguro/witsml")
@@ -53,19 +68,19 @@ def test_connect_loads_capabilities_and_wells(setup):
     assert "1.0.3" in panel.server_info.text()
     assert panel.password.text() == ""  # el secreto no se conserva
     assert ("cap", ObjectType.WELL, "dataVersion=1.4.1.1") in port.calls
-    assert panel.tree.topLevelItem(0).text(0) == "Pozo uno"
+    assert folder_names(panel) == ["Pozo uno"]
 
 
-def test_expand_well_shows_wellbores_and_groups(setup):
+def test_open_well_shows_wellbores_and_groups(setup):
     app, port, controller, panel = setup
     port.objects[ObjectType.WELLBORE]["B1"] = ("W1", "")
     connect(setup)
-    well = panel.tree.topLevelItem(0)
-    well.setExpanded(True)
+    panel.open_row(0)
     settle(app, controller)
-    wb = well.child(0)
-    assert wb.toolTip(0) == "UID: B1"
-    assert [wb.child(i).text(0) for i in range(wb.childCount())] == ["Logs", "Trayectorias", "MudLogs"]
+    assert "B1" in panel.contents.item(0, 0).toolTip()
+    panel.open_row(0)
+    settle(app, controller)
+    assert folder_names(panel) == ["Logs", "Trayectorias", "MudLogs"]
 
 
 def test_save_well_and_refresh(setup):
@@ -75,15 +90,14 @@ def test_save_well_and_refresh(setup):
     settle(app, controller)
     assert "W2" in port.objects[ObjectType.WELL]
     assert "creado" in panel.message.text.text()
-    assert panel.tree.topLevelItemCount() == 2
+    assert folder_names(panel) == ["Pozo dos", "Pozo uno"]
 
 
 def test_delete_with_dependents_shows_error_and_keeps_object(setup):
     app, port, controller, panel = setup
     port.objects[ObjectType.WELLBORE]["B1"] = ("W1", "")
     connect(setup)
-    panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
-    settle(app, controller)
+    pick(setup, ("root",), "Pozo uno")
     controller.delete(panel._selected)
     settle(app, controller)
     assert "W1" in port.objects[ObjectType.WELL]
@@ -93,8 +107,7 @@ def test_delete_with_dependents_shows_error_and_keeps_object(setup):
 def test_selection_shows_details_and_enables_actions(setup):
     connect(setup)
     app, port, controller, panel = setup
-    panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
-    settle(app, controller)
+    pick(setup, ("root",), "Pozo uno")
     assert panel.edit_btn.isEnabled() and panel.new_wellbore_btn.isEnabled()
     assert panel.summary.item(0, 1).text() == "W1"
 

@@ -7,18 +7,17 @@ Diseño: `docs/superpowers/specs/2026-12-16-explorador-servidor-design.md`.
 ## La página
 
 - **Conexión plegada:** una vez conectado, la fila de conexión se reduce a «cuenta @ servidor · versión». El botón del enchufe la despliega para desconectar o cambiar de cuenta.
-- **Una sola barra:**
-  - a la izquierda, Atrás (Alt+←), Adelante (Alt+→), Arriba (Retroceso) y la ruta; cada tramo de la ruta lleva a esa carpeta y el último, donde estás, va en negritas;
-  - después, Nuevo, Actualizar (F5), Ver, Agregar datos, Editar y Descargar, con íconos;
-  - luego el filtro y los botones para mostrar el árbol y el detalle;
-  - al final, Borrar datos… y Borrar, que conservan su texto.
-- **Paneles:**
-  1. el árbol, oculto por defecto (el botón lo muestra y la app recuerda la elección);
-  2. el contenido de la carpeta: Nombre con ícono por tipo, Tipo y Rango («●» si crece). El UID y el último cambio van en el tooltip de la fila;
-  3. el detalle, con las pestañas Vista (ver `docs/visor-de-objetos.md`), Resumen y XML.
+- **Fila de navegación:** Atrás (Alt+←), Adelante (Alt+→), Arriba (Retroceso), la ruta, el filtro y Actualizar (F5).
+  - Cada tramo de la ruta lleva a esa carpeta; el último, donde estás, va en negritas.
+  - Cada «›» de la ruta despliega las carpetas de ese nivel (los pozos del servidor, los wellbores del pozo…) para saltar a otra sin subir; la carpeta por la que pasa la ruta va resaltada. Un «›» al final despliega las subcarpetas de donde estás. Un nivel que aún no se leyó muestra «Cargando…» y se llena al llegar.
+- **Fila de acciones:** Nuevo, Ver, Agregar datos, Editar y Descargar con íconos; el botón del detalle; al final Borrar datos… y Borrar, que conservan su texto.
+- **Paneles** (sin árbol desde el 18-dic-2026):
+  1. el contenido de la carpeta: Nombre con ícono por tipo, Tipo y Rango («●» si crece). El UID y el último cambio van en el tooltip de la fila. Debajo, «N elementos · actualizado HH:MM:SS»;
+  2. el detalle, con las pestañas Vista (ver `docs/visor-de-objetos.md`), Resumen y XML.
 - **Doble clic:** sobre una carpeta entra en ella; sobre un log, trayectoria o mudLog lo abre en la Vista.
-- **Clic derecho:** en el árbol o en la tabla abre las acciones del tipo elegido.
-- **Estados:** «Cargando…»; carpeta vacía con invitación a «Nuevo»; desconectado, la indicación de conectarse; después de guardar o borrar, la carpeta se recarga.
+- **Clic derecho:** en la tabla abre las acciones del tipo elegido.
+- **Actualizar sin parpadeo:** F5, guardar y borrar vuelven a leer la carpeta sin vaciarla: se conservan la fila elegida (por su UID, aunque cambie de posición), el desplazamiento y la Vista; el detalle también se vuelve a leer. Mientras tanto la línea de estado dice «Actualizando…». Si la fila elegida ya no existe, el detalle queda vacío. Lo que se crea desde Transmisión aparece en la carpeta actual.
+- **Estados:** «Cargando…» al entrar en otra carpeta; carpeta vacía con invitación a «Nuevo» (en el servidor: «no tiene pozos visibles para esta cuenta»); desconectado, la indicación de conectarse.
 
 ## Cómo se consulta
 
@@ -38,4 +37,5 @@ Al terminar aparece «Descargado: N filas en …».
 
 - `tests/unit/test_explorer.py`: consultas, lectura de carpetas, historial y ruta.
 - `tests/ui/test_server_explorer.py`: navegación, filtro, menú contextual, copiar, descargar y recarga.
+- `tests/ui/test_explorer_refresh.py`: sin árbol, actualizar conservando selección y desplazamiento, objeto borrado, cambios desde Transmisión y desplegables de la ruta (incluido un nivel no leído).
 - `tests/integration/test_live_explorer.py`: prueba en vivo. Crea objetos SWC-TEST, recorre las carpetas, descarga el log y los borra al terminar. Requiere `WMLS_URL`, `WMLS_USER`, `WMLS_PASS` y `WMLS_ALLOW_WRITES=1`.

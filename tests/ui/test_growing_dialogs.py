@@ -91,19 +91,24 @@ def _connected_panel(app):
     panel.password.setText("x")
     panel.connect_btn.click()
     settle(app, controller)
-    well = panel.tree.topLevelItem(0)
-    well.setExpanded(True)
+    return port, controller, panel, ("well", "W")  # carpeta del pozo: ahí está el wellbore «B»
+
+
+def _pick(app, controller, panel, key, name):
+    """Abre la carpeta y elige la fila por nombre, como el operador (el explorador ya no tiene árbol)."""
+    panel.navigate(tuple(key))
     settle(app, controller)
-    return port, controller, panel, well.child(0)
+    t = panel.contents
+    panel.contents.selectRow([t.item(r, 0).text() for r in range(t.rowCount())].index(name))
+    settle(app, controller)
 
 
 def test_new_object_buttons_follow_wellbore_selection(app):
     port, controller, panel, wellbore = _connected_panel(app)
     assert not panel.new_log_btn.isEnabled()
-    panel.tree.setCurrentItem(wellbore)
-    settle(app, controller)
+    _pick(app, controller, panel, wellbore, "B")
     assert panel.new_log_btn.isEnabled() and panel.new_traj_btn.isEnabled() and panel.new_mud_btn.isEnabled()
-    panel.tree.setCurrentItem(wellbore.child(0))  # grupo Logs
+    _pick(app, controller, panel, ("wellbore", "W", "B"), "Logs")  # grupo Logs
     assert panel.new_log_btn.isEnabled()
 
 
@@ -130,12 +135,7 @@ def test_controller_creates_and_appends_growing_objects(app):
 def test_selecting_log_enables_append(app):
     port, controller, panel, wellbore = _connected_panel(app)
     port.objects[ObjectType.LOG]["L1"] = ("W", "B")
-    wellbore.setExpanded(True)
-    group = wellbore.child(0)
-    group.setExpanded(True)
-    settle(app, controller)
-    panel.tree.setCurrentItem(group.child(0))
-    settle(app, controller)
+    _pick(app, controller, panel, ("group", "log", "W", "B"), "L1")
     assert panel.append_btn.isEnabled() and panel.edit_btn.isEnabled()
 
 

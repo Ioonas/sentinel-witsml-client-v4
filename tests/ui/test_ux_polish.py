@@ -70,12 +70,13 @@ def test_no_wells_message_clears_when_wells_appear(app):
     c, panel = connected_panel(app, port)
     panel.connect_btn.click()
     settle(app, c)
-    assert not panel.tree_empty.isHidden() and "no tiene pozos" in panel.tree_empty.text()
+    assert panel._contents_stack.currentWidget() is panel.contents_empty
+    assert "no tiene pozos" in panel.contents_empty.text()
     assert panel.refresh_btn.isEnabled() and panel.new_btn.isEnabled()  # servidor vacío: se puede crear
     port.objects[ObjectType.WELL]["W1"] = ("", "")
     panel.refresh_btn.click()
     settle(app, c)
-    assert panel.tree_empty.isHidden() and panel.message.isHidden()
+    assert panel._contents_stack.currentWidget() is panel.contents and panel.message.isHidden()
 
 
 def test_connection_errors_are_human():
@@ -98,13 +99,13 @@ def test_password_label_and_empty_states(app):
     port = FakeWmls()
     c, panel = connected_panel(app, port)
     assert panel.password.placeholderText() == "Contraseña"
-    assert not panel.tree_empty.isHidden() and "Conéctate" in panel.tree_empty.text()
+    assert "Conéctate" in panel.contents_empty.text()
     assert not panel.detail_empty.isHidden()
     port.objects[ObjectType.WELL]["W1"] = ("", "")
     panel.connect_btn.click()
     settle(app, c)
-    assert panel.tree_empty.isHidden() and "Selecciona" in panel.detail_empty.text()
-    panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
+    assert panel._contents_stack.currentWidget() is panel.contents and "Selecciona" in panel.detail_empty.text()
+    panel.contents.selectRow(0)
     settle(app, c)
     assert panel.detail_empty.isHidden()
 

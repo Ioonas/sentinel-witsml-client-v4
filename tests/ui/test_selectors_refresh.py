@@ -33,15 +33,19 @@ def test_new_source_and_profile_rename_refresh_sources_lists(world):
     assert any("Nueva" in tx.sources.item(i).text() for i in range(tx.sources.count()))
 
 
-def test_well_created_from_transmission_shows_in_the_server_tree(world):
+def _rows(panel):
+    return panel.contents.rowCount() if panel._contents_stack.currentWidget() is panel.contents else 0
+
+
+def test_well_created_from_transmission_shows_in_the_server_explorer(world):
     w = world
     panel = WitsmlPanel(w["wmls"])
     w["wmls"].connect_to("https://rt.sentinel.mx/witsml", "svc", "clave")
-    settle(w, lambda: panel.tree.topLevelItemCount() == 2)
+    settle(w, lambda: _rows(panel) == 2)
     reloaded = []
     w["ctrl"].remote_changed.connect(lambda url, key: (reloaded.append((url, key)), panel.reload_node(key)))
     got = []
     w["ctrl"].create_well("", "SWC-W5", "Pozo cinco", got.append)  # por la conexión del panel
-    settle(w, lambda: panel.tree.topLevelItemCount() == 3)
+    settle(w, lambda: _rows(panel) == 3)
     assert reloaded == [("https://rt.sentinel.mx/witsml", ("root",))]
     assert "SWC-W5" in w["port"].objects[ObjectType.WELL]
