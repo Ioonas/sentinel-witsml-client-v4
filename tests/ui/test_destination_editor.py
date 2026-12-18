@@ -96,3 +96,9 @@ def test_new_destination_suggests_name_and_server():
     assert DestinationEditor.suggest_server(Ctl(["rt"], connected=True)) == ""
     assert DestinationEditor.suggest_server(Ctl(["rt", "b"], last="b")) == "b"
     assert DestinationEditor.suggest_server(Ctl(["rt", "b"], last="borrado")) == ""
+
+
+def test_new_destination_explains_the_next_step_without_red_uid_errors(world):
+    ed = DestinationEditor(None, world["ctrl"], source(world))
+    assert "Elegir en el servidor" in ed.errors.text() and "UID" not in ed.errors.text()
+    assert ed.errors.objectName() == "Muted" and not ed.save_btn.isEnabled()

@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG, source_unit
 from features.channel_mapping.domain.conversion import can_convert, relation
 from features.channel_mapping.domain.mapping import (
-    FORBIDDEN_MNEMONIC_CHARS, ChannelMapping, MappingProfile, TimeSource, _fmt, _is_code, _number,
+    FORBIDDEN_MNEMONIC_CHARS, ChannelMapping, MappingProfile, TimeSource, _fmt, _is_code, _number, suggested_min,
 )
 from features.witsml_transmission.domain import units
 from shared.licensing import MODULE_LABELS, AllowAllGate, LicenseGate, Module
@@ -34,6 +34,7 @@ class Candidate:
     selected: bool = True
     calibration: float = 0.0
     mapped: bool = False
+    valid_min: Optional[float] = None  # rango sugerido por la plantilla (p. ej. presiones >= 0)
 
 
 def _from_catalog_code(code: str, live: Optional[str] = None, selected: bool = True) -> Candidate:
@@ -42,7 +43,7 @@ def _from_catalog_code(code: str, live: Optional[str] = None, selected: bool = T
 
 
 def from_template(service: str) -> List[Candidate]:
-    return [Candidate(c, m, u, u, d) for c, m, u, d in SERVICE_PROFILES[service]]
+    return [Candidate(c, m, u, u, d, valid_min=suggested_min(u)) for c, m, u, d in SERVICE_PROFILES[service]]
 
 
 def from_live(frame: Dict[str, str]) -> List[Candidate]:
@@ -80,7 +81,7 @@ def channel(c: Candidate) -> ChannelMapping:
     """Canal del perfil para el candidato: llega en → se envía en → calibración."""
     arrives = c.source_unit if c.source_unit and c.unit and c.source_unit != c.unit else ""
     return ChannelMapping(c.code, c.mnemonic.strip(), c.unit, offset=c.calibration,
-                          description=c.description, source_unit=arrives)
+                          description=c.description, source_unit=arrives, valid_min=c.valid_min)
 
 
 def preview(c: Candidate) -> str:

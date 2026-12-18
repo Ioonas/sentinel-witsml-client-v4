@@ -37,6 +37,7 @@ from features.witsml_transmission.domain.survey import (
     DLS_WARN_PER_30M, SurveyRow, dls_uom, flagged_stations, minimum_curvature, survey_findings,
 )
 from ui.styles.tokens import palette_named
+from ui.fit import fit_to_screen, scroll_body
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.domain.objects import LOG_DATA_TYPES, Curve
 from features.witsml_transmission.presentation.forms import (
@@ -63,7 +64,8 @@ class _FormDialog(QDialog):
         self.setWindowTitle(title)
         self.setMinimumWidth(620)
         self.limits = limits
-        self.root = QVBoxLayout(self)
+        # El cuerpo se desplaza si no cabe (letra grande a 1280×720); errores y botones siempre abajo.
+        self.root, self.footer = scroll_body(self)
         self.header = QFormLayout()
         self.uid = QLineEdit(uid)
         self.uid.setPlaceholderText("Identificador único, sin espacios (máx. 64)")
@@ -79,21 +81,27 @@ class _FormDialog(QDialog):
         self.errors = QLabel()
         self.errors.setObjectName("Error")
         self.errors.setWordWrap(True)
-        self.root.addWidget(self.errors)
+        self.footer.addWidget(self.errors)
         self.warnings = QLabel()
         self.warnings.setObjectName("Warning")
         self.warnings.setWordWrap(True)
         self.warnings.hide()
-        self.root.addWidget(self.warnings)
+        self.footer.addWidget(self.warnings)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("Guardar")
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setObjectName("Primary")
         self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
-        self.root.addWidget(self.buttons)
+        self.footer.addWidget(self.buttons)
         self.uid.textChanged.connect(self.validate)
         self.name.textChanged.connect(self.validate)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        if not getattr(self, "_fitted", False):  # una vez: el tamaño que pida el contenido, sin pasar de la pantalla
+            self._fitted = True
+            fit_to_screen(self)
+        super().showEvent(event)
 
     def current_errors(self) -> List[str]:  # pragma: no cover - lo definen las subclases
         raise NotImplementedError

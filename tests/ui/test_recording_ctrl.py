@@ -229,3 +229,32 @@ def test_recording_failure_is_audited_once_and_reception_continues(world):
     run(w, 2)
     assert ops(w).count("RecordingFailed") == 1
     assert w["ctrl"].is_running("Equipo") and errors
+
+
+def test_rows_not_sent_are_also_audited_every_hour_when_they_change(world):
+    from dataclasses import replace
+    w = world
+    now = [0.0]
+    w["ctrl"]._clock = lambda: now[0]
+    monitor_only(w)
+    MappingPanel(w["ctrl"]).create_from_service("Depth_RN", "0110")
+    w["ctrl"].save_profile_by_name("Depth_RN")
+    w["ctrl"].set_profile("Equipo", "Depth_RN")
+    w["ctrl"].set_destinations("Equipo", [replace(PRINCIPAL, review_log=False)])
+    w["wmls"].connect_to("https://panel", "u", "p")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    w["ctrl"].transmit("Equipo")
+    feed(w, 100, 99)
+    run(w)
+    assert ops(w).count("RowsNotSent") == 0
+    now[0] = 3601
+    run(w, 2)
+    assert ops(w).count("RowsNotSent") == 1
+    now[0] = 7300
+    run(w, 2)
+    assert ops(w).count("RowsNotSent") == 1   # sin cambios: no se repite
+    feed(w, 98)
+    run(w)
+    now[0] = 11000
+    run(w, 2)
+    assert ops(w).count("RowsNotSent") == 2

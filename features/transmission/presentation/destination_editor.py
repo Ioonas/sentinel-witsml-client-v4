@@ -27,6 +27,7 @@ from features.wits0_ingestion.domain.destinations import Destination
 from features.wits0_ingestion.domain.sources import SourceConfig
 
 NEW_SERVER = "__nuevo__"
+from ui.fit import fit_to_screen, scroll_body
 
 
 class DestinationEditor(QDialog):
@@ -39,8 +40,8 @@ class DestinationEditor(QDialog):
         self._names = ("", "")  # nombres del pozo y del wellbore elegidos (solo para mostrar)
         self.setWindowTitle("Editar destino" if dest else "Nuevo destino")
         self.setMinimumWidth(560)
-        root = QVBoxLayout(self)
-        root.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)  # con letra grande no se corta
+        # Con letra grande a 1280×720 no cabe: el contenido se desplaza y errores y botones quedan abajo.
+        root, footer = scroll_body(self)
 
         top = QFormLayout()
         self.name = QLineEdit(d.name)
@@ -152,14 +153,14 @@ class DestinationEditor(QDialog):
         self.errors = QLabel()
         self.errors.setObjectName("Error")
         self.errors.setWordWrap(True)
-        root.addWidget(self.errors)
+        footer.addWidget(self.errors)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.save_btn = buttons.button(QDialogButtonBox.StandardButton.Save)
         self.save_btn.setText("Guardar")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+        footer.addWidget(buttons)
 
         self.server_combo.currentIndexChanged.connect(self._server_changed)
         self.password_btn.clicked.connect(self._password)
@@ -170,6 +171,7 @@ class DestinationEditor(QDialog):
         self.own_channels.toggled.connect(self._validate)
         self.channel_list.itemChanged.connect(self._validate)
         self._validate()
+        fit_to_screen(self)
 
     # ---- servidor -----------------------------------------------------------------
 
@@ -297,11 +299,18 @@ class DestinationEditor(QDialog):
         else:
             self.location.setText("Sin elegir: usa «Elegir en el servidor…».")
         errors = d.errors(self.profile)
+        pending = not (d.well or d.wellbore or d.log)
+        if pending:  # aún sin elegir: se dice qué hacer, sin errores en rojo de UID que nadie escribió
+            errors = [e for e in errors if "UID" not in e]
         others = [x.name for x in self.source.destinations if not self.original or x.name != self.original.name]
         if d.name and d.name in others:
             errors.insert(0, f"Ya hay un destino «{d.name}» en esta transmisión.")
         if self.own_channels.isChecked() and not d.channels:
             errors.append("Marca al menos un canal o usa «Los de la transmisión».")
-        self.errors.setText(" ".join(errors))
-        self.save_btn.setEnabled(not errors)
+        hint = "Elige pozo, wellbore y log con «Elegir en el servidor…» para poder guardar."
+        self.errors.setText(" ".join(errors + ([hint] if pending else [])))
+        self.errors.setObjectName("Error" if errors else "Muted")
+        self.errors.style().unpolish(self.errors)
+        self.errors.style().polish(self.errors)
+        self.save_btn.setEnabled(not errors and not pending)
 

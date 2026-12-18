@@ -414,6 +414,16 @@ class RowBatcher:
         return before - len(self._rows)
 
 
+# Magnitudes que en perforación no son negativas: las plantillas proponen mínimo 0 (rango válido sugerido;
+# se puede quitar por canal). Presión, caudal, peso (masa), torque, rotación y emboladas.
+NON_NEGATIVE_QUANTITIES = {"force per area", "volume flow rate", "mass", "moment of force", "angle per time",
+                           "per time", "force"}
+
+
+def suggested_min(unit: str) -> Optional[float]:
+    return 0.0 if units.quantity(unit) in NON_NEGATIVE_QUANTITIES else None
+
+
 def profile_from_service(service: str, index_code: str) -> MappingProfile:
     """Perfil a partir de una plantilla de servicio; el código índice define la curva índice."""
     items = SERVICE_PROFILES[service]
@@ -422,7 +432,8 @@ def profile_from_service(service: str, index_code: str) -> MappingProfile:
         raise ValueError(f"El servicio {service} no tiene el código {index_code}.")
     # El tipo lo decide la unidad: la lista heredada de códigos de tiempo tiene errores (1719 es densidad).
     is_time = units.quantity(index[2]) == "time" or index[1].upper().startswith("TIME")
-    channels = [ChannelMapping(c, m, u, description=d) for c, m, u, d in items if c != index_code]
+    channels = [ChannelMapping(c, m, u, description=d, valid_min=suggested_min(u))
+                for c, m, u, d in items if c != index_code]
     return MappingProfile(
         name=service, index_kind="time" if is_time else "depth", index_code=index_code,
         index_mnemonic=index[1], index_unit="" if is_time else index[2], channels=channels,

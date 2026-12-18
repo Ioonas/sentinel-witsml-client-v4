@@ -100,3 +100,15 @@ def test_catalog_candidate_knows_kdn_arrives_in_kdan():
     from features.channel_mapping.domain.wizard import from_live
     (hook,) = from_live({"0114": "25"})
     assert (hook.mnemonic, hook.source_unit, hook.unit) == ("HKLA", "kdaN", "kN")
+
+
+def test_templates_suggest_non_negative_ranges():
+    from features.channel_mapping.domain.mapping import profile_from_service
+    from features.channel_mapping.domain.wizard import channel, from_template
+    p = profile_from_service("Depth_RN", "0110")
+    by_unit = {c.unit: c.valid_min for c in p.channels}
+    assert by_unit.get("Pa") == 0.0 and by_unit.get("rpm") == 0.0
+    assert by_unit.get("degC") is None and by_unit.get("m/h") is None
+    cands = from_template("Depth_RN")
+    pressure = next(c for c in cands if c.unit == "Pa")
+    assert channel(pressure).valid_min == 0.0

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -269,21 +270,28 @@ class TransmissionPanel(QWidget):
         self.recording_label.setObjectName("Muted")
         self.recording_label.setWordWrap(True)
         fuente.body.addWidget(self.recording_label)
-        rec_row = QHBoxLayout()
-        self.resume_check = QCheckBox("Reanudar al abrir")
-        self.resume_check.setToolTip("Si estaba en marcha al cerrar la app (corte de luz, reinicio), arranca sola al "
-                                     "abrirla. Detenerla a mano evita que se reanude.")
-        rec_row.addWidget(self.resume_check)
-        rec_row.addStretch(1)
+        # «Editar conexión…» y «Opciones» en una fila: con letra grande la tarjeta no crece una línea más.
         self.recording_btn = QToolButton()
-        self.recording_btn.setText("Grabación")
+        self.recording_btn.setText("Opciones")
         self.recording_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.recording_menu = QMenu(self.recording_btn)
+        self.resume_check = self.recording_menu.addAction("Reanudar al abrir la aplicación")
+        self.resume_check.setCheckable(True)
+        self.resume_check.setToolTip("Si estaba en marcha al cerrar la app (corte de luz, reinicio), arranca sola al "
+                                     "abrirla. Detenerla a mano evita que se reanude.")
+        self.recording_menu.setToolTipsVisible(True)
+        self.recording_menu.addSeparator()
         self.export_recording_action = self.recording_menu.addAction("Exportar lo grabado…")
         self.delete_recording_action = self.recording_menu.addAction("Borrar lo grabado…")
         self.recording_btn.setMenu(self.recording_menu)
-        rec_row.addWidget(self.recording_btn)
-        fuente.body.addLayout(rec_row)
+        self.recording_btn.setToolTip("Opciones · reanudar al abrir y lo grabado de esta fuente")
+        card_lay = fuente.layout()
+        card_lay.removeWidget(fuente.button)
+        actions = QHBoxLayout()
+        actions.addWidget(fuente.button)
+        actions.addStretch(1)
+        actions.addWidget(self.recording_btn)
+        card_lay.addLayout(actions)
         mapping = self.cards["mapeo"]
         mapping.combo = QComboBox()
         mapping.body.insertWidget(0, mapping.combo)
@@ -292,7 +300,17 @@ class TransmissionPanel(QWidget):
         for i, card in enumerate(self.cards.values()):
             self.card_grid.addWidget(card, 0, i)
             self.card_grid.setColumnStretch(i, 1)
-        rv.addLayout(self.card_grid)
+        # Tarjetas, barra de rechazo y pestañas se desplazan juntas si no caben (letra grande a 1280×720):
+        # así nada se encima; con espacio de sobra las pestañas ocupan el resto.
+        self.detail = QWidget()
+        detail = QVBoxLayout(self.detail)
+        detail.setContentsMargins(0, 0, 0, 0)
+        detail.addLayout(self.card_grid)
+        self.detail_scroll = QScrollArea()
+        self.detail_scroll.setWidgetResizable(True)
+        self.detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.detail_scroll.setWidget(self.detail)
         self._card_cols = 4
 
         self.tabs = QTabWidget()
@@ -388,10 +406,12 @@ class TransmissionPanel(QWidget):
         self.dest_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         dv.addWidget(self.dest_table, 1)
         self.tabs.addTab(de, "Destinos")
-        rv.addWidget(self.rejection_bar)  # sobre las pestañas: un rechazo se ve desde cualquier pestaña
-        rv.addWidget(self.tabs, 1)
+        detail.addWidget(self.rejection_bar)  # sobre las pestañas: un rechazo se ve desde cualquier pestaña
+        self.tabs.setMinimumHeight(240)
+        detail.addWidget(self.tabs, 1)
         self.empty = FirstSteps(self)  # primer arranque: los pasos en orden, con su botón
-        rv.addWidget(self.empty, 1)
+        detail.addWidget(self.empty, 1)
+        rv.addWidget(self.detail_scroll, 1)
         split.addWidget(right)
         split.setStretchFactor(1, 1)
         split.setSizes([260, 900])
@@ -613,7 +633,6 @@ class TransmissionPanel(QWidget):
             return
         summary = self._summary(cfg.name)
         has = bool(summary and summary.frames)
-        self.recording_btn.setVisible(getattr(self.c, "recording", None) is not None)
         self.export_recording_action.setEnabled(has)
         self.delete_recording_action.setEnabled(has)
         failed = getattr(getattr(self.c, "recorder", None), "failed", "")
@@ -1039,10 +1058,9 @@ class TransmissionPanel(QWidget):
                 self._rejected = cfg.destinations[pick]
                 tip = self.dest_table.item(pick, _STATE_COL).toolTip()
                 code = re.search(r"código (-?\d+)", tip)
-                self.rejection_text.setText(
-                    f"«{self._rejected.name}»: el servidor rechazó un lote"
-                    + (f" (error {code.group(1)})" if code else "")
-                    + ". Los datos siguientes esperan en la cola.")
+                self.rejection_text.setText(  # una línea: el detalle completo va en el tooltip
+                    f"«{self._rejected.name}» rechazó un lote" + (f" (error {code.group(1)})" if code else "")
+                    + "; lo demás espera en la cola.")
                 self.rejection_text.setToolTip(tip)
         self.rejection_bar.setVisible(self._rejected is not None)
         self.fix_btn.setVisible(self.fixer is not None)

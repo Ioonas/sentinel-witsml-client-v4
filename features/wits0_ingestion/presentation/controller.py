@@ -138,6 +138,8 @@ class Wits0Controller(QObject):
         self._recording_alerted = False
         self._pruned_at: Optional[float] = None
         self._backfills: Dict[str, str] = {}  # fuente → detalle del envío de lo grabado en curso
+        self._not_sent_at: Optional[float] = None
+        self._not_sent_seen: Dict[str, int] = {}  # «fuente › destino» → filas no enviadas ya auditadas
         self.spool = spool            # cola en disco; None: en memoria (pruebas y monitoreo)
         self._disk_usage, self._clock = disk_usage, clock
         self._volume_level: Optional[str] = None
@@ -903,6 +905,7 @@ class Wits0Controller(QObject):
         """Pulso del temporizador: graba, reparte tramas y lanza un envío por cada destino listo."""
         self.flush_recording()
         self._prune_recording()
+        self._audit_not_sent_hourly()
         for name, pipeline in list(self._pipelines.items()):
             snapshot = pipeline.metrics.snapshot()
             self._audit_silence(name, snapshot)
@@ -960,6 +963,24 @@ class Wits0Controller(QObject):
         except Exception as exc:
             logging.getLogger(__name__).warning("No se pudo depurar la grabación WITS0: %s", exc)
             return 0
+
+    def _audit_not_sent_hourly(self) -> None:
+        """Cada hora, por destino transmitiendo: lo que no se envió, solo si cambió desde la última entrada."""
+        now = self._clock()
+        if self._not_sent_at is None:
+            self._not_sent_at = now
+            return
+        if now - self._not_sent_at < PRUNE_EVERY_S:
+            return
+        self._not_sent_at = now
+        for name, pipeline in self._pipelines.items():
+            for sender in pipeline.senders:
+                snap = sender.snapshot()
+                key = f"{name} › {sender.destination.name}"
+                total = not_sent(snap) + int(snap.get("out_of_range") or 0)
+                if total and total != self._not_sent_seen.get(key):
+                    self._not_sent_seen[key] = total
+                    self._audit_queue("RowsNotSent", not_sent_text(snap) + " (resumen horario)", key, -1)
 
     def recording_summary(self, name: str) -> RecordingSummary:
         if self.recording is None:
