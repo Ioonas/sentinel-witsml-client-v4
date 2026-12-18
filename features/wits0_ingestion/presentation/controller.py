@@ -176,6 +176,12 @@ class Wits0Controller(QObject):
         self._health_timer.setInterval(HEALTH_EVERY_S * 1000)
         self._health_timer.timeout.connect(self.check_servers)
         self._health_timer.start()
+        for store, op, what in ((spool, "QueueRecovered", "La cola en disco"),
+                                (recording, "RecordingRecovered", "La grabación WITS0")):
+            aside = getattr(store, "recovered_from", None)
+            if aside is not None:  # archivo dañado (p. ej. corte de luz): se apartó y se empezó otro
+                self._audit_queue(op, f"{what} estaba dañada; se apartó como {aside.name} y se empezó una nueva. "
+                                  "Lo que tenía no se pudo leer.", "WITS0", -1)
         if spool is not None:  # el volumen se vigila aunque no haya fuentes recibiendo
             self._volume_timer = QTimer(self)
             self._volume_timer.setInterval(VOLUME_EVERY_S * 1000)
@@ -827,7 +833,12 @@ class Wits0Controller(QObject):
         if profile is not None and cfg.destinations:
             only_panel = all(d.use_panel_connection for d in cfg.destinations)
             if not (only_panel and self.wmls._port is None):  # sin conexión y sin otro servidor: monitoreo
-                senders = [self._sender(d, profile, cfg.name) for d in cfg.destinations]
+                try:
+                    senders = [self._sender(d, profile, cfg.name) for d in cfg.destinations]
+                except Exception as exc:  # noqa: BLE001 - se recibe y graba; el envío se avisa
+                    logging.getLogger(__name__).exception("No se pudo preparar el envío de %s", cfg.name)
+                    self.error.emit(cfg.name, f"Se recibe y graba, pero no se pudo preparar el envío: {exc}")
+                    senders = []
         self._launch(cfg, senders)
 
     def _launch(self, cfg: SourceConfig, senders: List[DestinationSender]) -> None:
@@ -1045,7 +1056,13 @@ class Wits0Controller(QObject):
                 return False
             cut = datetime.now(timezone.utc)
         else:
-            cut = pipeline.add_senders([self._sender(d, profile, name) for d in cfg.destinations])
+            try:
+                senders = [self._sender(d, profile, name) for d in cfg.destinations]
+            except Exception as exc:  # noqa: BLE001 - un fallo al preparar no debe tumbar la interfaz
+                logging.getLogger(__name__).exception("No se pudo preparar la transmisión de %s", name)
+                self.error.emit(name, f"No se pudo empezar a transmitir: {exc}")
+                return False
+            cut = pipeline.add_senders(senders)
             self._set_was_running(name, True)
             if not self._timer.isActive():
                 self._timer.start()

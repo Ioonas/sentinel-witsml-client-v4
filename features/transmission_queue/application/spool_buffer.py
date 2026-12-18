@@ -6,9 +6,9 @@ el LogFeeder no cambie su lógica, más commit() (guardar el turno), ack() (borr
 que el servidor confirmó), set_aside() y discard_next() (salidas ante un rechazo).
 Las filas que llegan se juntan en memoria y se guardan como segmento en cada turno.
 """
-from datetime import datetime
 from typing import Callable, List, Optional, Sequence, Tuple
 
+from features.channel_mapping.domain.mapping import _after, index_key
 from features.transmission_queue.adapters.sqlite_spool import SegmentHeader, SpoolStore
 
 
@@ -23,6 +23,7 @@ class SpoolBuffer:
         self._open: List[List[str]] = []
         self._stored = store.summary(dest_key).rows
         last = store.last_index(dest_key)
+        # Una cola que dejó un perfil con otra clase de índice (tiempo ↔ profundidad) no fija el orden.
         self._last = self._key(last) if last else None
         self.taken_header: Optional[SegmentHeader] = None
         self._taken: List[Tuple[int, int, int]] = []  # (segmento, filas tomadas, filas del segmento)
@@ -30,9 +31,8 @@ class SpoolBuffer:
         self._failed_ids: List[int] = []
 
     def _key(self, index: str):
-        if self._time:
-            return datetime.fromisoformat(index.replace("Z", "+00:00"))
-        return float(index)
+        """Clave de orden, o None si el índice es de la otra clase (fecha frente a profundidad)."""
+        return index_key(index, self._time)
 
     @property
     def pending(self) -> int:
@@ -40,7 +40,7 @@ class SpoolBuffer:
 
     def add(self, row: Sequence[str]) -> bool:
         key = self._key(row[0])
-        if self._last is not None and key <= self._last:
+        if key is None or (self._last is not None and key <= self._last):
             self.rejected += 1
             return False
         if not self.accepting:
@@ -126,11 +126,16 @@ class SpoolBuffer:
         """El log ya tiene datos hasta last_index: borra de la cola lo que no lo supera."""
         self.commit()
         last = self._key(last_index)
+        if last is None:  # el log trae otra clase de índice: lo explica prepare(); aquí no se borra nada
+            return 0
         dropped = 0
         for seg in self.store.scan(self.dest_key):
-            if self._key(seg.first_index) > last:
+            first = self._key(seg.first_index)
+            if first is None:  # filas de otra clase de índice: se quedan con su cabecera
+                continue
+            if first > last:
                 break
-            keep = [r for r in seg.rows if self._key(r[0]) > last]
+            keep = [r for r in seg.rows if _after(self._key(r[0]), last)]
             dropped += len(seg.rows) - len(keep)
             self.store.replace_rows(seg.id, keep)
         self._stored -= dropped

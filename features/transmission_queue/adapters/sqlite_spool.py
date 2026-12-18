@@ -8,14 +8,16 @@ El servidor no acepta peticiones comprimidas (spec D-01): el gzip es solo en dis
 import csv
 import gzip
 import io
-import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Sequence
 
+from shared.sqlite_open import open_or_set_aside
+
 PENDING, QUARANTINE = "pending", "quarantine"
+
 
 _SCHEMA = """
 create table if not exists segments (
@@ -80,10 +82,8 @@ class SpoolStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
-        self._db.execute("pragma journal_mode=wal")
-        self._db.execute("pragma synchronous=normal")
-        self._db.executescript(_SCHEMA)
+        # Un archivo dañado se aparta y se empieza otro: la app abre igual (lo avisa el controlador).
+        self._db, self.recovered_from = open_or_set_aside(self.path, _SCHEMA)
 
     def close(self) -> None:
         with self._lock:

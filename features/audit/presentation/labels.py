@@ -13,12 +13,14 @@ OPERATIONS = {"AddToStore": "Alta", "UpdateInStore": "Actualización", "DeleteFr
               "BackfillStarted": "Envío de lo grabado", "BackfillDone": "Lo grabado, enviado",
               "BackfillCancelled": "Envío de lo grabado detenido", "RecordingFailed": "Grabación fallida",
               "RecordingDeleted": "Grabación borrada", "TransmissionResumed": "Reanudada al abrir",
-              "TransmissionNotResumed": "No se pudo reanudar"}
+              "TransmissionNotResumed": "No se pudo reanudar", "QueueRecovered": "Cola dañada, apartada",
+              "RecordingRecovered": "Grabación dañada, apartada"}
 _NEW = {"BackfillStarted", "BackfillDone", "BackfillCancelled", "RecordingFailed", "RecordingDeleted",
-        "TransmissionResumed", "TransmissionNotResumed"}
+        "TransmissionResumed", "TransmissionNotResumed", "QueueRecovered", "RecordingRecovered"}
 # Eventos del equipo (fuentes y cola): aviso, no error del servidor.
 WARNINGS = {"SourceSilent", "QueueWarning", "QueueHigh", "QueueCritical", "QueueSetAside", "QueueDiscarded",
-            "RowsNotSent", "BackfillCancelled", "RecordingFailed", "TransmissionNotResumed", "RecordingDeleted"}
+            "RowsNotSent", "BackfillCancelled", "RecordingFailed", "TransmissionNotResumed", "RecordingDeleted",
+            "QueueRecovered", "RecordingRecovered"}
 SOURCE_EVENTS = {"SourceSilent", "SourceResumed", "QueueNormal", "QueueWarning", "QueueHigh", "QueueCritical",
                  "QueueSetAside", "QueueDiscarded", "QueueRequeued", "AuthRejected", "AuthAccepted", "RowsNotSent"} | _NEW  # sin intercambio con el servidor: el detalle es solo la ficha
 

@@ -257,6 +257,27 @@ def _fmt(value: float) -> str:
     return format(value, ".12g")
 
 
+def index_key(index: str, time_index: bool):
+    """Clave para ordenar un índice (fecha o profundidad), o None si no es de esa clase.
+
+    Una cola o un log pueden traer índices de la otra clase (el perfil pasó de tiempo a profundidad):
+    no se comparan entre sí, y nunca deben tumbar la transmisión.
+    """
+    try:
+        if time_index:
+            value = datetime.fromisoformat(str(index).strip().replace("Z", "+00:00"))
+            return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        value = float(index)
+        return None if math.isnan(value) or math.isinf(value) else value
+    except (TypeError, ValueError):
+        return None
+
+
+def _after(key, last) -> bool:
+    """Se conserva la fila: va después de `last`, o es de otra clase de índice (no se compara)."""
+    return key is None or key > last
+
+
 def iso_utc(value: datetime) -> str:
     value = value.astimezone(timezone.utc)
     return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
@@ -273,7 +294,12 @@ def _time_index(profile: MappingProfile, frame: Dict[str, str], now_utc: datetim
         return iso_utc(now_utc)
     if profile.time_source == TimeSource.EPOCH_CODE:
         seconds = _number(frame.get(profile.index_code, ""))
-        return iso_utc(datetime.fromtimestamp(seconds, tz=timezone.utc)) if seconds is not None else None
+        if seconds is None or seconds < 0:  # Windows no acepta fechas antes de 1970
+            return None
+        try:
+            return iso_utc(datetime.fromtimestamp(seconds, tz=timezone.utc))
+        except (OverflowError, OSError, ValueError):  # época fuera de rango: trama sin índice
+            return None
     date, clock = frame.get(profile.date_code, ""), frame.get(profile.index_code, "")
     try:
         local = datetime.strptime(f"{date.split('.')[0].zfill(6)}{clock.split('.')[0].zfill(6)}", "%y%m%d%H%M%S")
@@ -366,9 +392,7 @@ class RowBatcher:
         self.rejected = 0
 
     def _key(self, index: str):
-        if self._time:
-            return datetime.fromisoformat(index.replace("Z", "+00:00"))
-        return float(index)
+        return index_key(index, self._time)
 
     @property
     def pending(self) -> int:
@@ -376,7 +400,7 @@ class RowBatcher:
 
     def add(self, row: Sequence[str]) -> bool:
         key = self._key(row[0])
-        if self._last is not None and key <= self._last:
+        if key is None or (self._last is not None and key <= self._last):
             self.rejected += 1
             return False
         self._last = key
@@ -406,8 +430,10 @@ class RowBatcher:
     def resume_after(self, last_index: str) -> int:
         """El log ya tiene datos hasta last_index: descarta lo que no lo supera. Devuelve cuántas."""
         last = self._key(last_index)
+        if last is None:  # el log trae otra clase de índice: lo valida prepare(), aquí no se descarta nada
+            return 0
         before = len(self._rows)
-        self._rows = [r for r in self._rows if self._key(r[0]) > last]
+        self._rows = [r for r in self._rows if _after(self._key(r[0]), last)]
         if not self._rows:
             self._last = last if self._last is None or last > self._last else self._last
         self.rejected += before - len(self._rows)

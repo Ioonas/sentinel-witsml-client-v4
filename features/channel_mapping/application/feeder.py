@@ -12,7 +12,9 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from features.channel_mapping.domain.unit_check import mismatch_message
-from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, MappingProfile, RowBatcher, _fmt, build_row
+from features.channel_mapping.domain.mapping import (
+    WITS_NULL_TEXT, MappingProfile, RowBatcher, _fmt, build_row, index_key,
+)
 from features.witsml_transmission.application.errors import WmlsError
 from features.witsml_transmission.application.growing_service import GrowingService
 from features.witsml_transmission.domain import objects as o
@@ -114,6 +116,12 @@ class LogFeeder:
         if other:  # antes de enviar: el DataStore rechazaría con -452 y otro servidor mezclaría unidades
             raise ValueError(mismatch_message(t.log_uid, other))
         end = log_range(r.xml_out).end
+        if end and index_key(end, p.is_time) is None:
+            # El log del servidor está indexado por la otra clase (p. ej. se cambió el perfil de tiempo a
+            # profundidad y el destino sigue apuntando al log de antes).
+            have, want = ("profundidad", "tiempo") if p.is_time else ("tiempo", "profundidad")
+            raise ValueError(f"El log {t.log_uid} está indexado por {have} (termina en {end}) y el perfil "
+                             f"«{p.name}» por {want}. Elige otro log para este destino o usa un perfil por {have}.")
         if end:
             self._batcher.resume_after(end)
         return "existing"

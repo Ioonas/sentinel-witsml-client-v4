@@ -119,3 +119,21 @@ def test_recorder_disk_error_disables_and_reports(store):
     assert "disco lleno" in rec.failed
     rec.add("A", T0, {"0108": "1"}, "")  # no crece en memoria mientras falla
     assert rec.pending == 0
+
+
+def test_damaged_recording_file_is_set_aside_and_a_new_one_starts(tmp_path):
+    path = tmp_path / "grabacion.db"
+    path.write_bytes(b"esto no es sqlite" * 50)
+    s = RecordingStore(path)
+    assert s.recovered_from is not None and s.recovered_from.exists()
+    assert s.summary("A").frames == 0
+    s.append("A", _frames(1))
+    assert s.summary("A").frames == 1
+    s.close()
+
+
+def test_an_unreadable_block_is_skipped(store):
+    store.append("A", _frames(2))
+    store._db.execute("update blocks set payload=? where id=1", (b"roto",))
+    store.append("A", _frames(1, start=T0 + timedelta(seconds=5)))
+    assert len(list(store.frames("A"))) == 1 and store.last_frame("A")

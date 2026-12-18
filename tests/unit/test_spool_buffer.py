@@ -160,3 +160,67 @@ def test_snapshot_reports_queue(tmp_path):
     s.persist()
     snap = s.snapshot()
     assert snap["queued_rows"] == 10 and snap["queued_bytes"] > 0 and snap["oldest"] and snap["quarantined"] == 0
+
+
+TIME_PROFILE = MappingProfile("t", "time", "", "TIME", "", [ChannelMapping("0113", "ROPA", "m/h")])
+
+
+def test_queue_left_by_a_time_profile_does_not_break_a_depth_profile(tmp_path):
+    """Reporte 18-dic: la misma transmisión pasó de un perfil por tiempo a uno por profundidad con filas en cola."""
+    from features.transmission_queue.adapters.sqlite_spool import SegmentHeader
+    store = SpoolStore(tmp_path / "cola.db")
+    store.append("src|A|srv|L", SegmentHeader("W", "B", "L", ("TIME", "ROPA"), ("", "m/h")),
+                 [["2026-12-18T04:18:56.000Z", "1"]])
+    buffer = SpoolBuffer(store, "src|A|srv|L", time_index=False)  # antes: ValueError al crear
+    buffer.header_fn = lambda: SegmentHeader("W", "B", "L", ("DMEA", "ROPA"), ("m", "m/h"))
+    assert buffer.add(["100", "1"]) and buffer.add(["101", "1"])
+    assert not buffer.add(["100.5", "1"])  # el orden se sigue cuidando entre filas de profundidad
+    assert buffer.pending == 3             # lo viejo se conserva y se envía con su cabecera
+    assert buffer.take(100, 10000, 2) == [["2026-12-18T04:18:56.000Z", "1"]]  # primero lo viejo, solo
+
+
+def test_resume_after_skips_rows_of_the_other_index_kind(tmp_path):
+    from features.transmission_queue.adapters.sqlite_spool import SegmentHeader
+    store = SpoolStore(tmp_path / "cola.db")
+    store.append("k", SegmentHeader("W", "B", "L", ("TIME", "ROPA"), ("", "m/h")), [["2026-12-18T04:18:56.000Z", "1"]])
+    store.append("k", SegmentHeader("W", "B", "L", ("DMEA", "ROPA"), ("m", "m/h")), [["99", "1"], ["120", "1"]])
+    buffer = SpoolBuffer(store, "k", time_index=False)
+    assert buffer.resume_after("100") == 1
+    assert buffer.pending == 2
+
+
+def test_row_batcher_tolerates_a_last_index_of_the_other_kind():
+    from features.channel_mapping.domain.mapping import RowBatcher
+    b = RowBatcher(False, "2026-12-18T04:18:56.000Z")
+    assert b.add(["100", "1"])
+    b2 = RowBatcher(True, "2450.5")
+    assert b2.add(["2026-12-18T04:18:56.000Z", "1"])
+
+
+def test_prepare_explains_a_log_indexed_by_the_other_kind(tmp_path):
+    port = Recording()
+    port.curves["L"] = ["DMEA", "ROPA"]
+    original = port.get_from_store
+
+    def time_log(object_type, query_xml, options_in=""):
+        r = original(object_type, query_xml, options_in)
+        if "header-only" in options_in:
+            xml = r.xml_out.replace("<logCurveInfo", "<startDateTimeIndex>2026-12-18T04:00:00Z</startDateTimeIndex>"
+                                    "<endDateTimeIndex>2026-12-18T04:18:56Z</endDateTimeIndex><logCurveInfo", 1)
+            return WmlsResponse(WmlsResult(1), xml)
+        return r
+
+    port.get_from_store = time_log
+    port.objects[ObjectType.LOG]["L"] = ("W", "B")
+    feeder = LogFeeder(port, PROFILE, FeederTarget("W", "B", "L"), DataObjectCap(10, 1000))
+    import pytest
+    with pytest.raises(ValueError, match="tiempo"):
+        feeder.prepare()
+
+
+def test_epoch_out_of_range_is_a_frame_without_index():
+    from features.channel_mapping.domain.mapping import TimeSource, build_row
+    p = MappingProfile("t", "time", "0105", "TIME", "", [ChannelMapping("0113", "ROPA", "m/h")],
+                       time_source=TimeSource.EPOCH_CODE)
+    assert build_row(p, {"0105": "1e20", "0113": "1"}, NOW) is None
+    assert build_row(p, {"0105": "-5", "0113": "1"}, NOW) is None

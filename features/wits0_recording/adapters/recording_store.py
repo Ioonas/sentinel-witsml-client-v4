@@ -7,14 +7,16 @@ línea cruda (`r`). Lo grabado no depende del perfil ni del destino: se mapea al
 """
 import gzip
 import json
-import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
+from shared.sqlite_open import open_or_set_aside
+
 Frame = Tuple[datetime, Dict[str, str], str]
+
 
 _SCHEMA = """
 create table if not exists blocks (
@@ -47,7 +49,11 @@ def _pack(frames: Sequence[Frame]) -> bytes:
 
 
 def _unpack(blob: bytes) -> List[dict]:
-    return [json.loads(line) for line in gzip.decompress(blob).decode("utf-8").splitlines() if line]
+    """Tramas de un bloque; un bloque ilegible (disco dañado) se salta en vez de detener el envío."""
+    try:
+        return [json.loads(line) for line in gzip.decompress(blob).decode("utf-8").splitlines() if line]
+    except (OSError, EOFError, UnicodeDecodeError, ValueError):
+        return []
 
 
 class RecordingStore:
@@ -55,10 +61,8 @@ class RecordingStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
-        self._db.execute("pragma journal_mode=wal")
-        self._db.execute("pragma synchronous=normal")
-        self._db.executescript(_SCHEMA)
+        # Un archivo dañado se aparta y se empieza otro: la app abre igual (lo avisa el controlador).
+        self._db, self.recovered_from = open_or_set_aside(self.path, _SCHEMA)
 
     def close(self) -> None:
         with self._lock:

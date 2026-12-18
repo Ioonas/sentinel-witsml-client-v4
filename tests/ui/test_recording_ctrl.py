@@ -258,3 +258,43 @@ def test_rows_not_sent_are_also_audited_every_hour_when_they_change(world):
     now[0] = 11000
     run(w, 2)
     assert ops(w).count("RowsNotSent") == 2
+
+
+def test_switching_a_time_profile_to_depth_with_rows_in_the_queue_does_not_crash(world, tmp_path):
+    """Reporte 18-dic: ValueError al pulsar Transmitir tras cambiar de perfil por tiempo a profundidad."""
+    from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile
+    from features.transmission_queue.adapters.sqlite_spool import SpoolStore
+    w = world
+    w["ctrl"].spool = SpoolStore(tmp_path / "cola.db")
+    monitor_only(w)
+    w["ctrl"].put_profile(MappingProfile("Tiempo", "time", "", "TIME", "", [ChannelMapping("0113", "ROPA", "m/h")]))
+    w["ctrl"].save_profile_by_name("Tiempo")
+    w["ctrl"].set_profile("Equipo", "Tiempo")
+    w["ctrl"].set_destinations("Equipo", [PRINCIPAL])
+    w["wmls"].connect_to("https://panel", "u", "p")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    w["port"].update_in_store = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("sin red"))
+    assert w["ctrl"].transmit("Equipo")
+    feed(w, 100, 101)
+    run(w)
+    w["ctrl"].stop_sending("Equipo")
+    w["ctrl"].wait()
+    assert w["ctrl"].queued("Equipo") >= 1               # filas por tiempo esperando en la cola
+    MappingPanel(w["ctrl"]).create_from_service("Depth_RN", "0110")
+    w["ctrl"].save_profile_by_name("Depth_RN")
+    w["ctrl"].set_profile("Equipo", "Depth_RN")
+    assert w["ctrl"].transmit("Equipo")                   # antes: ValueError: could not convert string to float
+    feed(w, 102)
+    run(w)
+    assert w["ctrl"].is_sending("Equipo")
+
+
+def test_transmit_reports_unexpected_errors_instead_of_raising(world, monkeypatch):
+    w = world
+    monitor_only(w)
+    configure(w)
+    monkeypatch.setattr(w["ctrl"], "_sender", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("falla rara")))
+    errors = []
+    w["ctrl"].error.connect(lambda n, m: errors.append(m))
+    assert w["ctrl"].transmit("Equipo") is False
+    assert errors and "falla rara" in errors[0] and not w["ctrl"].is_sending("Equipo")

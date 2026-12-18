@@ -104,3 +104,12 @@ def test_concurrent_appends(tmp_path):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert s.summary("a").segments == 500 and s.summary("b").segments == 500
+
+
+def test_damaged_queue_file_is_set_aside_and_a_new_one_starts(tmp_path):
+    from features.transmission_queue.adapters.sqlite_spool import SpoolStore
+    path = tmp_path / "cola.db"
+    path.write_bytes(b"basura" * 100)
+    s = SpoolStore(path)
+    assert s.recovered_from is not None and s.recovered_from.read_bytes().startswith(b"basura")
+    assert s.summary("k").rows == 0
