@@ -6,7 +6,7 @@ Formato: una línea "&&", líneas "RRIIvalor" (RR registro, II ítem; código de
 cualquier tamaño (TCP, UDP o serie) y devuelve tramas completas.
 """
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 FRAME_START = "&&"
 FRAME_END = "!!"
@@ -37,9 +37,13 @@ class FrameAssembler:
         self.stats = AssemblerStats()
 
     def feed(self, chunk: bytes) -> List[Dict[str, str]]:
+        return [frame for frame, _ in self.feed_with_raw(chunk)]
+
+    def feed_with_raw(self, chunk: bytes) -> List[Tuple[Dict[str, str], str]]:
+        """Como feed(), con el texto de cada trama tal como llegó (entre && y !!)."""
         # latin-1 nunca falla al decodificar: un byte corrupto no detiene la ingesta.
         self.pending += chunk.decode("latin-1")
-        frames: List[Dict[str, str]] = []
+        frames: List[Tuple[Dict[str, str], str]] = []
         while True:
             start = self.pending.find(FRAME_START)
             if start < 0:
@@ -58,7 +62,7 @@ class FrameAssembler:
             self.pending = self.pending[end + len(FRAME_END):]
             data = parse_frame(body)
             if data:
-                frames.append(data)
+                frames.append((data, body))
                 self.stats.frames += 1
         if len(self.pending) > self.max_frame_bytes:
             # Sin "!!" a la vista: se descarta lo acumulado para no crecer sin límite.

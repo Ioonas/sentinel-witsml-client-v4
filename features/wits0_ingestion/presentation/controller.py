@@ -4,7 +4,7 @@ arranca y detiene las fuentes y envía a cada destino (la conexión del panel
 Servidor WMLS u otro servidor) con su propio emisor en paralelo. No crea widgets.
 """
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from dataclasses import asdict, replace
 from typing import Callable, Dict, List, Optional
 
@@ -27,6 +27,8 @@ from features.transmission_queue.application.spool_buffer import SpoolBuffer
 from features.transmission_queue.domain.volume import NORMAL, QueueLimits, VolumeReport, assess, describe
 from features.wits0_ingestion.application.fanout import READY as SENDER_READY, DestinationSender
 from features.wits0_ingestion.application.pipeline import Pipeline
+from features.wits0_recording.adapters.recording_store import RecordingStore, RecordingSummary
+from features.wits0_recording.application.recorder import Recorder
 from features.wits0_ingestion.domain.not_sent import not_sent, not_sent_text
 from features.wits0_ingestion.application.shared_transport import SharedTransports, endpoint_key
 from features.transmission.domain.health import (
@@ -57,6 +59,7 @@ _QUEUE_OPS = {"normal": "QueueNormal", "aviso": "QueueWarning", "alto": "QueueHi
 from shared.secret_store import MemorySecretStore, SecretStore
 
 PUMP_INTERVAL_MS = 1000
+PRUNE_EVERY_S = 3600  # retención de la grabación WITS0 y filas no enviadas: cada hora
 MAX_SEND_THREADS = 8  # un envío a la vez por destino; varios destinos en paralelo
 
 
@@ -127,8 +130,14 @@ class Wits0Controller(QObject):
     def __init__(self, store: ConfigStore, wmls: WitsmlController, *,
                  transport_factory=None, port_factory=None, secrets: Optional[SecretStore] = None,
                  audit=None, spool: Optional[SpoolStore] = None, disk_usage=shutil.disk_usage,
-                 clock=time.monotonic) -> None:
+                 clock=time.monotonic, recording: Optional[RecordingStore] = None) -> None:
         super().__init__()
+        # Grabación WITS0: lo que llega se guarda sin mapear para enviarlo después (None: no se graba).
+        self.recording = recording
+        self.recorder: Optional[Recorder] = Recorder(recording) if recording is not None else None
+        self._recording_alerted = False
+        self._pruned_at: Optional[float] = None
+        self._backfills: Dict[str, str] = {}  # fuente → detalle del envío de lo grabado en curso
         self.spool = spool            # cola en disco; None: en memoria (pruebas y monitoreo)
         self._disk_usage, self._clock = disk_usage, clock
         self._volume_level: Optional[str] = None
@@ -177,11 +186,26 @@ class Wits0Controller(QObject):
         self._last_frames.setdefault(name, {}).update(frame)
 
     def last_frame(self, name: str) -> Dict[str, str]:
-        """Último valor recibido de cada código de la fuente (acumula tramas parciales)."""
-        return dict(self._last_frames.get(name, {}))
+        """Último valor recibido de cada código de la fuente (acumula tramas parciales); si no está
+        recibiendo, lo último que se grabó."""
+        live = self._last_frames.get(name)
+        if live:
+            return dict(live)
+        if self.recording is not None:
+            try:
+                return self.recording.last_frame(name)
+            except Exception:  # grabación dañada o bloqueada: el asistente sigue sin ella
+                return {}
+        return {}
 
     def frame_sources(self) -> List[str]:
-        return sorted(self._last_frames)
+        names = set(self._last_frames)
+        if self.recording is not None:
+            try:
+                names |= {s for s in self.recording.sources() if self.source(s) is not None}
+            except Exception:
+                pass
+        return sorted(names)
 
     # ---- preferencias -------------------------------------------------------
 
@@ -210,13 +234,14 @@ class Wits0Controller(QObject):
         return next((p for p in self.config.profiles if p.name == name), None)
 
     def profile_locked_by(self, name: str) -> List[str]:
-        """Transmisiones recibiendo que usan el perfil: mientras haya alguna, el perfil no se cambia."""
-        return [s.name for s in self.config.sources if s.profile_name == name and name and self.is_running(s.name)]
+        """Transmisiones enviando que usan el perfil: mientras haya alguna, el perfil no se cambia
+        (una fuente que solo recibe y graba no lo bloquea)."""
+        return [s.name for s in self.config.sources if s.profile_name == name and name and self.is_sending(s.name)]
 
     def _check_unlocked(self, *names: str) -> None:
         users = sorted({u for n in names for u in self.profile_locked_by(n)})
         if users:
-            raise ValueError(f"El perfil se usa en {', '.join(users)}, que está recibiendo. "
+            raise ValueError(f"El perfil se usa en {', '.join(users)}, que está transmitiendo. "
                              "Detén la transmisión para cambiarlo.")
 
     def put_profile(self, profile: MappingProfile, previous_name: str = "") -> None:
@@ -258,6 +283,8 @@ class Wits0Controller(QObject):
         key = previous_name or cfg.name
         if self.is_running(key):
             raise ValueError("Detén la fuente antes de modificarla.")
+        if previous_name and previous_name != cfg.name and self.recording is not None:
+            self.recording.rename(previous_name, cfg.name)  # lo grabado sigue a la fuente
         self.config.sources = [s for s in self.config.sources if s.name not in (key, cfg.name)] + [cfg]
         self._save_config()
         self.sources_changed.emit()
@@ -276,6 +303,10 @@ class Wits0Controller(QObject):
 
     def sending_names(self) -> List[str]:
         return [n for n, p in self._pipelines.items() if p.feeder is not None]
+
+    def is_sending(self, name: str) -> bool:
+        p = self._pipelines.get(name)
+        return p is not None and p.feeder is not None
 
     def is_running(self, name: str) -> bool:
         return name in self._pipelines
@@ -322,7 +353,7 @@ class Wits0Controller(QObject):
 
     def set_profile(self, source: str, profile: str) -> bool:
         cfg = self.source(source)
-        if cfg is not None and cfg.profile_name != profile and self.is_running(source):
+        if cfg is not None and cfg.profile_name != profile and self.is_sending(source):
             raise ValueError("Detén la transmisión para cambiar su perfil de mapeo.")
         return self._update_source(source, profile_name=profile)
 
@@ -728,6 +759,12 @@ class Wits0Controller(QObject):
             return
         self._start_now(cfg, profile)
 
+    def _set_was_running(self, name: str, value: bool) -> None:
+        cfg = self.source(name)
+        if cfg is not None and cfg.was_running != value:
+            cfg.was_running = value
+            self._save_config()
+
     def _start_with_detection(self, cfg: SourceConfig, profile: Optional[MappingProfile]) -> None:
         """Velocidad automática: detecta velocidad y formato, los guarda y arranca con ellos."""
         self.status.emit(cfg.name, "connecting", f"Detectando velocidad en {cfg.serial_port}…")
@@ -762,18 +799,24 @@ class Wits0Controller(QObject):
             self._shared.transport(cfg), senders,
             on_raw=lambda b: self.raw.emit(name, b.decode("latin-1")),
             on_frame=lambda f: self.frame.emit(name, f),
-            on_status=lambda s, d: self.status.emit(name, s, d))
+            on_status=lambda s, d: self.status.emit(name, s, d),
+            on_received=self._record_hook(name))
         self._pipelines[name] = pipeline
+        self._set_was_running(name, True)
         pipeline.start()
         self.running_changed.emit(name, True)
         self._emit_state(name)
         if not self._timer.isActive():  # también en monitoreo: el pulso publica las métricas
             self._timer.start()
 
-    def stop(self, name: str) -> None:
+    def stop(self, name: str, manual: bool = True) -> None:
+        """Detiene la fuente. `manual=False` al cerrar la app: así se reanuda al volver a abrirla."""
         pipeline = self._pipelines.pop(name, None)
         if pipeline is None:
             return
+        if manual:
+            self._set_was_running(name, False)
+        self._end_backfill(name, pipeline, cancelled=True)
         pipeline.stop()
         pipeline.dispatch()
         for sender in pipeline.senders:  # lo que llegó y no se envió, una entrada por destino
@@ -789,6 +832,7 @@ class Wits0Controller(QObject):
         self.running_changed.emit(name, False)
         if not self._pipelines:
             self._timer.stop()
+            self.flush_recording()
 
     def shared_with(self, name: str) -> List[str]:
         """Otras transmisiones recibiendo por la misma conexión que esta (mismo equipo y puerto)."""
@@ -799,8 +843,9 @@ class Wits0Controller(QObject):
         return [n for n in self._pipelines if n != name and self.source(n) and endpoint_key(self.source(n)) == key]
 
     def stop_all(self) -> None:
+        """Al cerrar la app: detiene todo sin marcarlo como detenido a mano (se reanuda al abrir)."""
         for name in list(self._pipelines):
-            self.stop(name)
+            self.stop(name, manual=False)
 
     # ---- envío ------------------------------------------------------------------
 
@@ -820,7 +865,9 @@ class Wits0Controller(QObject):
         self._pool.start(_Job(work))
 
     def pump_all(self) -> None:
-        """Pulso del temporizador: reparte tramas y lanza un envío por cada destino listo."""
+        """Pulso del temporizador: graba, reparte tramas y lanza un envío por cada destino listo."""
+        self.flush_recording()
+        self._prune_recording()
         for name, pipeline in list(self._pipelines.items()):
             snapshot = pipeline.metrics.snapshot()
             self._audit_silence(name, snapshot)
@@ -828,6 +875,8 @@ class Wits0Controller(QObject):
             if not pipeline.senders:
                 continue
             pipeline.dispatch()
+            if name in self._backfills and pipeline.backfill_done:
+                self._end_backfill(name, pipeline)
             for sender in pipeline.senders:
                 if id(sender) in self._busy:
                     continue
@@ -837,6 +886,153 @@ class Wits0Controller(QObject):
                     self._schedule(name, pipeline, sender, sender.persist)
             self._emit_state(name, pipeline)
         self.check_volume()
+
+    # ---- grabación WITS0 ---------------------------------------------------------
+
+    def _record_hook(self, name: str):
+        recorder = self.recorder
+        if recorder is None:
+            return lambda f, t, r: None
+        def hook(frame, received, raw) -> None:
+            if self.config.settings.record_wits0:  # se lee en cada trama: Configuración puede cambiarlo
+                recorder.add(name, received, frame, raw)
+        return hook
+
+    def flush_recording(self) -> int:
+        """Guarda en disco lo recibido desde el último pulso. Un fallo se avisa una vez y no detiene nada."""
+        rec = self.recorder
+        if rec is None:
+            return 0
+        saved = rec.flush()
+        if rec.failed and not self._recording_alerted:
+            self._recording_alerted = True
+            self._audit_queue("RecordingFailed", f"No se pudo grabar lo recibido por WITS0: {rec.failed}. "
+                              "La recepción y el envío siguen; lo nuevo no queda grabado.", "WITS0", -1)
+            for name in self._pipelines:
+                self.error.emit(name, f"No se pudo grabar lo recibido: {rec.failed}. La recepción sigue.")
+        return saved
+
+    def _prune_recording(self, force: bool = False) -> int:
+        if self.recording is None:
+            return 0
+        now = self._clock()
+        if not force and self._pruned_at is not None and now - self._pruned_at < PRUNE_EVERY_S:
+            return 0
+        self._pruned_at = now
+        st = self.config.settings
+        try:
+            return self.recording.prune(datetime.now(timezone.utc), st.recording_days, st.recording_max_mb * 1024 * 1024)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("No se pudo depurar la grabación WITS0: %s", exc)
+            return 0
+
+    def recording_summary(self, name: str) -> RecordingSummary:
+        if self.recording is None:
+            return RecordingSummary(0, None, None, 0)
+        self.flush_recording()
+        return self.recording.summary(name)
+
+    def backfill_count(self, name: str, since: datetime) -> int:
+        if self.recording is None:
+            return 0
+        self.flush_recording()
+        return self.recording.count(name, since, datetime.now(timezone.utc))
+
+    def export_recording(self, name: str, path) -> int:
+        self.flush_recording()
+        return self.recording.export_raw(name, Path(path)) if self.recording is not None else 0
+
+    def delete_recording(self, name: str) -> int:
+        if self.recording is None:
+            return 0
+        self.flush_recording()
+        n = self.recording.delete(name)
+        self._audit_queue("RecordingDeleted", f"{n} tramas grabadas borradas.", name, -1)
+        return n
+
+    # ---- transmitir sin cortar la recepción --------------------------------------
+
+    def can_transmit(self, name: str) -> List[str]:
+        """Lo que falta para transmitir la fuente (vacío: se puede)."""
+        cfg = self.source(name)
+        if cfg is None:
+            return [f"No existe la fuente «{name}»."]
+        profile = self.profile(cfg.profile_name)
+        problems = []
+        if profile is None:
+            problems.append("Elige un perfil de mapeo.")
+        if not cfg.destinations:
+            problems.append("Agrega un destino (servidor, pozo, wellbore y log).")
+        if profile is not None and cfg.destinations:
+            if all(d.use_panel_connection for d in cfg.destinations) and self.wmls._port is None:
+                problems.append("Conéctate al servidor en el panel o usa un servidor del catálogo.")
+            problems += [p for p in self._start_problems(cfg, profile) if p not in problems]
+        return problems
+
+    def transmit(self, name: str, since: Optional[datetime] = None) -> bool:
+        """
+        Empieza a enviar la fuente. Si ya recibe (monitoreo), no corta la recepción. Con `since`,
+        primero envía lo grabado desde esa hora hasta este momento y después lo que va llegando.
+        """
+        problems = self.can_transmit(name)
+        if problems:
+            self.error.emit(name, " ".join(problems))
+            return False
+        cfg, pipeline = self.source(name), self._pipelines.get(name)
+        if pipeline is not None and pipeline.senders:
+            return True
+        profile = self.profile(cfg.profile_name)
+        if pipeline is None:
+            self.start(name)
+            pipeline = self._pipelines.get(name)
+            if pipeline is None or not pipeline.senders:
+                return False
+            cut = datetime.now(timezone.utc)
+        else:
+            cut = pipeline.add_senders([self._sender(d, profile, name) for d in cfg.destinations])
+            self._set_was_running(name, True)
+            if not self._timer.isActive():
+                self._timer.start()
+        if since is not None and self.recording is not None:
+            self.flush_recording()
+            total = self.recording.count(name, since, cut)
+            if total:
+                pipeline.backfill(self.recording.frames(name, since, cut), total)
+                detail = (f"{total} tramas grabadas desde {since.astimezone().strftime('%d/%m %H:%M:%S')} "
+                          f"hasta {cut.astimezone().strftime('%H:%M:%S')}")
+                self._backfills[name] = detail
+                self._audit_queue("BackfillStarted", f"Envío de lo grabado: {detail}.", name, 0)
+        self._emit_state(name, pipeline)
+        self.running_changed.emit(name, True)  # la interfaz pasa de «monitoreando» a «transmitiendo»
+        return True
+
+    def _end_backfill(self, name: str, pipeline: Pipeline, cancelled: bool = False) -> None:
+        detail = self._backfills.pop(name, None)
+        if detail is None:
+            return
+        if cancelled and not pipeline.backfill_done:
+            left = pipeline.cancel_backfill()
+            self._audit_queue("BackfillCancelled", f"Se detuvo el envío de lo grabado ({detail}); "
+                              f"faltaron {left} tramas. Siguen grabadas.", name, -1)
+        else:
+            self._audit_queue("BackfillDone", f"Lo grabado se pasó a los destinos ({detail}).", name, 0)
+
+    def stop_sending(self, name: str) -> None:
+        """Deja de transmitir y sigue recibiendo y grabando. Lo que estaba en cola sigue en la cola."""
+        pipeline = self._pipelines.get(name)
+        if pipeline is None or not pipeline.senders:
+            return
+        self._end_backfill(name, pipeline, cancelled=True)
+        pipeline.dispatch()
+        senders = pipeline.remove_senders()
+        for sender in senders:
+            snap = sender.snapshot()
+            if not_sent(snap) or snap.get("out_of_range"):
+                self._audit_queue("RowsNotSent", not_sent_text(snap), f"{name} › {sender.destination.name}", -1)
+            if id(sender) not in self._busy:  # lo pendiente pasa a disco o se intenta enviar
+                self._schedule(name, pipeline, sender, sender.persist if self.spool is not None else sender.send_once)
+        self._emit_state(name, pipeline)
+        self.running_changed.emit(name, True)
 
     def _audit_silence(self, name: str, m: dict) -> None:
         """Auditoría de la fuente que deja de enviar tramas y de cuando vuelve (solo los cambios)."""
@@ -981,6 +1177,7 @@ class Wits0Controller(QObject):
         if pipeline is None:
             return
         state = {"mode": "send" if pipeline.senders else "monitor", "queued": pipeline.queued,
+                 "backfill_left": pipeline.backfill_left, "backfill_total": pipeline.backfill_total,
                  "frames": pipeline.assembler.stats.frames,
                  "discarded_bytes": pipeline.assembler.stats.discarded_bytes,
                  "destinations": [s.snapshot() for s in pipeline.senders]}

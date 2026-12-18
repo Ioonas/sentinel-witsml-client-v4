@@ -31,6 +31,13 @@ class Settings:
     queue_critical_pct: int = 90
     queue_reserve_gb: float = 2.0   # espacio libre que nunca usa la cola
     audit_compress_days: int = 7    # la auditoría más vieja pasa a .gz mensuales
+    # Grabación WITS0 (docs/grabacion-wits0.md): todo lo que llega, sin mapear, para enviarlo después.
+    record_wits0: bool = True
+    recording_days: int = 14
+    recording_max_mb: int = 2048
+    start_with_windows: bool = False  # abrir la app al iniciar sesión en Windows
+    guide_seen: bool = False          # la guía de primeros pasos ya se mostró una vez
+    last_server: str = ""             # último servidor elegido para un destino (se propone el siguiente)
 
     def errors(self) -> List[str]:
         errors = []
@@ -48,6 +55,10 @@ class Settings:
             errors.append("La reserva de disco debe estar entre 0.1 y 100 GB.")
         if not 1 <= self.audit_compress_days <= 365:
             errors.append("Los días para comprimir la auditoría deben estar entre 1 y 365.")
+        if not 1 <= self.recording_days <= 365:
+            errors.append("Los días de grabación deben estar entre 1 y 365.")
+        if not 50 <= self.recording_max_mb <= 100000:
+            errors.append("El tamaño de la grabación debe estar entre 50 MB y 100 000 MB.")
         if self.theme not in THEMES:
             errors.append(f"El tema debe ser uno de: {', '.join(THEMES)}.")
         return errors

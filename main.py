@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication
 from features.audit.adapters.audit_log import AuditLog
 from features.audit.adapters.audit_xml_store import AuditXmlStore
 from features.transmission_queue.adapters.sqlite_spool import SpoolStore
+from features.wits0_recording.adapters.recording_store import RecordingStore
 from features.transmission_queue.domain.volume import describe
 from features.audit.adapters.auditing_port import AuditingWmlsPort
 from features.audit.presentation.audit_panel import AuditPanel
@@ -62,9 +63,12 @@ def build_window() -> MainWindow:
     controller = WitsmlController(open_port)
     # Las contraseñas de otros servidores (destinos) se guardan cifradas con DPAPI junto a la configuración.
     settings = store.load().settings
-    spool = SpoolStore(Path(settings.queue_dir or config_path().parent) / "cola.db")  # cola en disco (gzip)
+    data_dir = Path(settings.queue_dir or config_path().parent)
+    spool = SpoolStore(data_dir / "cola.db")  # cola en disco (gzip)
+    recording = RecordingStore(data_dir / "grabacion-wits0.db")  # lo que llega por WITS0, sin mapear
     wits0 = Wits0Controller(store, controller, port_factory=open_port,
-                            secrets=default_secret_store(config_path().parent), audit=audit, spool=spool)
+                            secrets=default_secret_store(config_path().parent), audit=audit, spool=spool,
+                            recording=recording)
     holder["wits0"] = wits0
     mapping = MappingPanel(wits0)
     fixer = FixService(wits0)  # módulo de corrección de errores (Auditoría y Transmisión)

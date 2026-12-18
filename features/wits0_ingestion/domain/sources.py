@@ -49,6 +49,9 @@ class SourceConfig:
     channels: List[str] = field(default_factory=list)
     # Re-enrutamiento físico: canales del perfil que este equipo manda por otro código.
     routes: List[ChannelRoute] = field(default_factory=list)
+    # Reanudar: si estaba transmitiendo al cerrar la app (no detenida a mano), arranca sola al abrir.
+    resume_on_open: bool = True
+    was_running: bool = False
 
     def physical(self, code: str) -> str:
         """Código de la trama del que se lee el código del perfil (el mismo si no está re-enrutado)."""

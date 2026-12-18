@@ -1,18 +1,28 @@
-"""Los perfiles no se cambian mientras una transmisión que los usa está recibiendo."""
+"""Los perfiles no se cambian mientras una transmisión que los usa está enviando (monitorear no bloquea)."""
 import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt  # noqa: E402
 from features.channel_mapping.presentation.mapping_panel import MappingPanel  # noqa: E402
-from tests.ui.test_destinations_ui import source, world  # noqa: E402,F401
+from tests.ui.test_destinations_ui import PRINCIPAL, source, world  # noqa: E402,F401
 from tests.ui.test_wits0_panels import app, spin  # noqa: E402,F401
 
 
 def _start(w):
+    w["wmls"].connect_to("https://panel", "u", "p")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    w["ctrl"].save_source(source(PRINCIPAL))
+    w["ctrl"].start("Equipo")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    assert w["ctrl"].is_sending("Equipo")
+
+
+def test_monitoring_does_not_lock_the_profile(world):
+    w = world
     w["ctrl"].save_source(source())
     w["ctrl"].start("Equipo")
     spin(w["app"], w["ctrl"], w["wmls"])
-    assert w["ctrl"].is_running("Equipo")
+    assert w["ctrl"].is_running("Equipo") and w["ctrl"].profile_locked_by("Depth_RN") == []
 
 
 def test_controller_refuses_profile_changes_while_receiving(world):

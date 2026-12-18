@@ -129,14 +129,20 @@ def test_transmission_channels_limit_what_is_sent(world):
     assert feeder.profile.mnemonics() == [profile.index_mnemonic, first]
 
 
-def test_profile_is_locked_but_channels_save_while_running(world):
+def test_profile_is_locked_only_while_sending_and_channels_save_while_running(world):
     # Decisión del usuario (2026-12-17): los cambios de perfil se bloquean durante la transmisión.
+    # (2026-12-18) Recibir primero: una fuente que solo recibe y graba sí puede tomar su perfil.
     w = world
     c = w["ctrl"]
     c.save_source(SourceConfig("Equipo", TransportKind.UDP))
     c.start("Equipo")
     spin(w["app"], c, w["wmls"])
+    c.set_profile("Equipo", "Depth_RN")
+    assert c.source("Equipo").profile_name == "Depth_RN"
+    c.set_destinations("Equipo", [Destination("Principal", well="W", wellbore="B", log="L", log_name="RT")])
+    w["wmls"].connect_to("https://panel", "u", "p")
+    spin(w["app"], c, w["wmls"])
+    assert c.transmit("Equipo")
     with pytest.raises(ValueError, match="Detén"):
-        c.set_profile("Equipo", "Depth_RN")
-    assert c.source("Equipo").profile_name == ""
+        c.set_profile("Equipo", "")
     assert c.set_channels("Equipo", ["ROPA"]) is True  # True: aplica al reiniciar la fuente
