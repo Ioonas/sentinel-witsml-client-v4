@@ -25,7 +25,7 @@ from features.wits0_ingestion.domain.link_check import LinkReport, link_report
 from features.transmission_queue.adapters.sqlite_spool import SpoolStore
 from features.transmission_queue.application.spool_buffer import SpoolBuffer
 from features.transmission_queue.domain.volume import NORMAL, QueueLimits, VolumeReport, assess, describe
-from features.wits0_ingestion.application.fanout import DestinationSender
+from features.wits0_ingestion.application.fanout import READY as SENDER_READY, DestinationSender
 from features.wits0_ingestion.application.pipeline import Pipeline
 from features.transmission.domain.health import (
     AUTH,
@@ -796,6 +796,7 @@ class Wits0Controller(QObject):
                 job()
             finally:
                 self._busy.discard(key)
+                self._audit_auth(name, sender)
                 self._emit_state(name, pipeline)
 
         self._pool.start(_Job(work))
@@ -877,6 +878,25 @@ class Wits0Controller(QObject):
             self._audit_queue(op, describe(report), "", 1 if report.level == NORMAL else -1)
         self.volume.emit(report)
         return report
+
+    def _audit_auth(self, source: str, sender: DestinationSender) -> None:
+        """Contraseña rechazada (401/403) y su recuperación: una entrada por cambio, no por reintento."""
+        d = sender.destination
+        key = (source, d.name)
+        rejected = sender.state == AUTH
+        audited = self.__dict__.setdefault("_auth_rejected", set())
+        if rejected == (key in audited) or self.audit is None or (not rejected and sender.state != SENDER_READY):
+            return
+        (audited.add if rejected else audited.discard)(key)
+        who = f"{d.user} @ {d.url}" if not d.use_panel_connection else "conexión del panel"
+        self.audit.append(AuditEntry(
+            time=datetime.now().astimezone().isoformat(timespec="seconds"),
+            operation="AuthRejected" if rejected else "AuthAccepted", object_type="conexión", uid_well="",
+            uid_wellbore="", uid=f"{source} › {d.name}", code=-1 if rejected else 1,
+            message=sender.message if rejected else "", duration_ms=0, server=d.url,
+            detail=(f"{who}: no se reintenta hasta cambiar la contraseña; lo recibido espera en la cola"
+                    if rejected else f"{who}: contraseña aceptada, se reanuda el envío"),
+            http_status=401 if rejected else 0))
 
     def _audit_queue(self, operation: str, detail: str, uid: str, code: int, message: str = "") -> None:
         if self.audit is None:

@@ -160,6 +160,41 @@ def test_retry_destination_resumes_after_rejection(world):
     assert w["opened"][-1][2] == "nueva"
 
 
+class _Audit:
+    def __init__(self):
+        self.entries = []
+
+    def append(self, e):
+        self.entries.append(e)
+
+
+def test_rejected_credentials_are_audited_once_and_the_recovery_too(world):
+    w = world
+    w["ctrl"].audit = audit = _Audit()
+    w["secrets"].put(BACKUP.secret_key, "x")
+    from features.witsml_transmission.adapters.httpx_wmls_client import WmlsHttpError
+
+    def denied(*a, **k):
+        raise WmlsHttpError(401, "credenciales rechazadas")
+    original, w["backup_port"].get_from_store = w["backup_port"].get_from_store, denied
+    w["ctrl"].save_source(source(BACKUP))
+    w["ctrl"].start("Equipo")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    feed(w, 100)
+    run(w)
+    w["ctrl"].retry_destination("Equipo", "Respaldo")   # vuelve a fallar: no se repite la entrada
+    run(w)
+    auth = [e for e in audit.entries if e.operation == "AuthRejected"]
+    assert len(auth) == 1
+    assert auth[0].uid == "Equipo › Respaldo" and auth[0].server == BACKUP.url and auth[0].http_status == 401
+    assert "svc" in auth[0].detail and auth[0].code < 0
+    w["backup_port"].get_from_store = original
+    w["ctrl"].set_password(BACKUP, "nueva", remember=False)
+    w["ctrl"].retry_destination("Equipo", "Respaldo")
+    run(w)
+    assert [e.operation for e in audit.entries if e.operation.startswith("Auth")] == ["AuthRejected", "AuthAccepted"]
+
+
 # ---- interfaz ------------------------------------------------------------------
 
 from features.wits0_ingestion.presentation.destination_dialog import DestinationDialog  # noqa: E402
