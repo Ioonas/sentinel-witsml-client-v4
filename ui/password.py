@@ -19,11 +19,7 @@ def add_reveal(edit: QLineEdit) -> QAction:
     action.setText(_SHOW)  # nombre accesible del botón
 
     def toggle() -> None:
-        shown = edit.echoMode() == QLineEdit.EchoMode.Password
-        edit.setEchoMode(QLineEdit.EchoMode.Normal if shown else QLineEdit.EchoMode.Password)
-        action.setIcon(icon("eye-off" if shown else "eye"))
-        action.setToolTip(_HIDE if shown else _SHOW)
-        action.setText(action.toolTip())
+        _show(edit, action, edit.echoMode() == QLineEdit.EchoMode.Password)
 
     action.triggered.connect(toggle)
     edit.installEventFilter(_HideOnClose(edit))  # al cerrar el diálogo o la ventana, vuelve a ocultarse
@@ -37,13 +33,23 @@ class _HideOnClose(QObject):
         return False
 
 
+def _show(edit: QLineEdit, action: QAction, shown: bool) -> None:
+    try:
+        edit.setEchoMode(QLineEdit.EchoMode.Normal if shown else QLineEdit.EchoMode.Password)
+        action.setIcon(icon("eye-off" if shown else "eye"))
+        action.setToolTip(_HIDE if shown else _SHOW)
+        action.setText(action.toolTip())
+    except RuntimeError:  # la ventana se está destruyendo: ya no hay nada que mostrar ni ocultar
+        pass
+
+
 def hide(edit: QLineEdit) -> None:
     try:
         action = reveal_action(edit)
-        if action is not None and edit.echoMode() != QLineEdit.EchoMode.Password:
-            action.trigger()
-    except RuntimeError:  # la ventana se está destruyendo: ya no hay nada que ocultar
-        pass
+    except RuntimeError:
+        return
+    if action is not None:
+        _show(edit, action, False)
 
 
 def reveal_action(edit: QLineEdit) -> Optional[QAction]:
