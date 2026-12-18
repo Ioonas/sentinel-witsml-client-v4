@@ -29,6 +29,7 @@ from features.audit.presentation.labels import OPERATIONS, SOURCE_EVENTS, WARNIN
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import DARK
 from ui.icons import apply_icons, header_tips
+from ui.tables import in_bulk
 
 COLUMNS = ["Hora", "Operación", "Objeto", "UID", "Pozo / wellbore", "Detalle", "Resultado", "Mensaje", "ms",
            "Correlación"]
@@ -66,12 +67,15 @@ class AuditPanel(QWidget):
             ("export_btn", "download", "Exportar CSV · guarda en un CSV las entradas que se ven con el filtro", True),
             ("detail_btn", "", "Ver detalle · la petición, la respuesta y cómo corregir el error", False),
         ))
+    @in_bulk("table")
     def _reload(self) -> None:
         """Reconstruye la tabla: lo comprimido (si se pidió), luego lo reciente; lo más nuevo arriba."""
-        self.table.setRowCount(0)
         older = self.log.archived() if self.include_archive.isChecked() and hasattr(self.log, "archived") else []
-        for e in older + list(reversed(self.log.recent())):
-            self._prepend(e)
+        entries = list(reversed(older + list(reversed(self.log.recent()))))[:5000]  # lo más nuevo arriba (tope)
+        # De una vez y en orden: insertar arriba una por una movía todas las filas (miles de entradas: segundos).
+        self.table.setRowCount(len(entries))
+        for r, e in enumerate(entries):
+            self._set_row(r, e)
         self._apply_filter()
 
     def _build(self) -> None:
@@ -146,6 +150,13 @@ class AuditPanel(QWidget):
 
     def _prepend(self, e: AuditEntry) -> None:
         self.table.insertRow(0)
+        self._set_row(0, e)
+        if self.table.rowCount() > 5000:
+            self.table.removeRow(self.table.rowCount() - 1)
+        self._apply_row(0)
+        self._update_count()
+
+    def _set_row(self, row: int, e: AuditEntry) -> None:
         for c, value in enumerate(_cells(e)):
             item = QTableWidgetItem(value)
             if len(value) > 20:
@@ -155,13 +166,9 @@ class AuditPanel(QWidget):
             if c == 6 and not e.ok:
                 item.setForeground(QColor(DARK.warning_text if e.operation in _WARNINGS else DARK.danger_text))
                 item.setData(Qt.ItemDataRole.UserRole, "error")
-            self.table.setItem(0, c, item)
-        self.table.item(0, 0).setData(Qt.ItemDataRole.UserRole + 1, e.ok)
-        self.table.item(0, 0).setData(_ENTRY, e)
-        if self.table.rowCount() > 5000:
-            self.table.removeRow(self.table.rowCount() - 1)
-        self._apply_row(0)
-        self._update_count()
+            self.table.setItem(row, c, item)
+        self.table.item(row, 0).setData(Qt.ItemDataRole.UserRole + 1, e.ok)
+        self.table.item(row, 0).setData(_ENTRY, e)
 
     def _matches(self, r: int) -> bool:
         if self.only_errors.isChecked() and self.table.item(r, 0).data(Qt.ItemDataRole.UserRole + 1):

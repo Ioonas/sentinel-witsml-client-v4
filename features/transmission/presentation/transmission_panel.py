@@ -45,6 +45,7 @@ from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConf
 from features.wits0_ingestion.presentation.sources_panel import _DEST_STATE, _queue_text
 from features.wits0_ingestion.presentation.sparkline import SparklineDelegate, TrendHistory
 from ui.icons import apply_icons, header_tips
+from ui.tables import bulk_update
 
 CHANNEL_COLUMNS = ["Enviar", "Código", "Llega en", "Mnemónico", "Unidad", "Último valor", "Tendencia"]
 COL_SEND, COL_CODE, COL_PHYS, COL_MNEM, COL_UNIT, COL_VALUE, COL_TREND = range(7)
@@ -194,6 +195,7 @@ class TransmissionPanel(QWidget):
         self._live: Dict[str, List[dict]] = {}
         self._rejected = None  # destino cuyo lote rechazado muestra la barra
         self._loading = False
+        self._own_channel_change = False  # guardar canales desde la tabla no la vuelve a llenar
         root = QVBoxLayout(self)
         title = QLabel("Transmisión")
         title.setObjectName("Title")
@@ -530,10 +532,10 @@ class TransmissionPanel(QWidget):
             item = QListWidgetItem(f"{running}{s.name}\n   {detail}")
             item.setData(Qt.ItemDataRole.UserRole, s.name)
             self.sources.addItem(item)
-        self.sources.blockSignals(False)
         names = [s.name for s in self.c.sources]
-        if names:
+        if names:  # sin señal: si no, la fila elegida dispara otro _show() completo
             self.sources.setCurrentRow(names.index(keep) if keep in names else 0)
+        self.sources.blockSignals(False)
         self._show()
 
     # ---- detalle ----------------------------------------------------------------------
@@ -714,6 +716,14 @@ class TransmissionPanel(QWidget):
     # ---- canales ----------------------------------------------------------------------
 
     def _fill_channels(self, cfg: SourceConfig, profile) -> None:
+        if self._own_channel_change:  # el cambio salió de esta tabla: ya muestra lo que se guardó
+            self._update_channel_summary(cfg, profile)
+            return
+        with bulk_update(self.channel_table):
+            self._fill_channel_rows(cfg, profile)
+        self._update_channel_summary(cfg, profile)
+
+    def _fill_channel_rows(self, cfg: SourceConfig, profile) -> None:
         t = self.channel_table
         t.blockSignals(True)
         rows = []
@@ -757,7 +767,6 @@ class TransmissionPanel(QWidget):
             trend.setToolTip(self.trend.summary(cfg.name, physical))
             t.setItem(r, COL_TREND, trend)
         t.blockSignals(False)
-        self._update_channel_summary(cfg, profile)
 
     def _checked(self) -> List[str]:
         t = self.channel_table
@@ -793,7 +802,11 @@ class TransmissionPanel(QWidget):
             self.channel_warning.show()
             return
         channels = [] if len(checked) == len(profile.active()) else checked
-        self._note(self.c.set_channels(cfg.name, channels))
+        self._own_channel_change = True
+        try:
+            self._note(self.c.set_channels(cfg.name, channels))
+        finally:
+            self._own_channel_change = False
 
     def _channel_toggled(self, item: QTableWidgetItem) -> None:
         if self._loading or item.column() != 0:
@@ -832,12 +845,13 @@ class TransmissionPanel(QWidget):
         if name != self.selected():
             return
         t = self.channel_table
-        for r in range(t.rowCount()):
-            code = t.item(r, COL_PHYS).data(Qt.ItemDataRole.UserRole)  # el valor llega por el código físico
-            if code in frame:
-                t.item(r, COL_VALUE).setText(frame[code])
-                t.item(r, COL_TREND).setData(Qt.ItemDataRole.UserRole, self.trend.values(name, code))
-                t.item(r, COL_TREND).setToolTip(self.trend.summary(name, code))
+        with bulk_update(t):
+            for r in range(t.rowCount()):
+                code = t.item(r, COL_PHYS).data(Qt.ItemDataRole.UserRole)  # el valor llega por el código físico
+                if code in frame:
+                    t.item(r, COL_VALUE).setText(frame[code])
+                    t.item(r, COL_TREND).setData(Qt.ItemDataRole.UserRole, self.trend.values(name, code))
+                    t.item(r, COL_TREND).setToolTip(self.trend.summary(name, code))
 
     # ---- re-enrutamiento físico -------------------------------------------------------
 
@@ -940,6 +954,10 @@ class TransmissionPanel(QWidget):
         live = {d["name"]: d for d in self._live.get(cfg.name, [])}
         profile = self.c.profile(cfg.profile_name)
         total = len(profile.active()) if profile else 0
+        with bulk_update(self.dest_table):
+            self._fill_destination_rows(cfg, live, profile, total)
+
+    def _fill_destination_rows(self, cfg: SourceConfig, live, profile, total) -> None:
         t = self.dest_table
         keep = t.currentRow()
         t.setRowCount(len(cfg.destinations))

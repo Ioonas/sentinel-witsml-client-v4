@@ -26,6 +26,7 @@ from features.channel_mapping.domain.wizard import (
 from features.witsml_transmission.domain import units
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import palette_named
+from ui.tables import in_bulk
 
 COLUMNS = ["", "Código", "Mnemónico", "Llega en", "Se envía en", "Offset", "En vivo",
            "Se enviará", "Estado"]
@@ -352,6 +353,7 @@ class MappingWizard(QDialog):
     def candidate_at(self, row: int) -> Candidate:
         return self.cands[row]
 
+    @in_bulk("table")
     def _fill_table(self) -> None:
         self._filling = True
         self.table.setRowCount(len(self.cands))
@@ -419,6 +421,7 @@ class MappingWizard(QDialog):
             time_source=self.time_source.currentData() if is_time else TimeSource.CLOCK,
             date_code=getattr(self, "_date_code", ""), date_time_utc=getattr(self, "_date_utc", True))
 
+    @in_bulk("table")
     def _refresh_status(self) -> None:
         if self._filling or not self.cands:
             return

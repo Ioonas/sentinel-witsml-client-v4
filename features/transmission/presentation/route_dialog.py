@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from features.channel_mapping.domain.catalog import WITS0_CATALOG, describe_code
 from features.channel_mapping.domain.conversion import sources_for
 from features.channel_mapping.domain.routing import ChannelRoute
+from ui.tables import bulk_update, in_bulk
 
 Row = Tuple[str, str, str, Optional[ChannelRoute]]  # código del perfil, mnemónico, unidad, ruta actual
 Validator = Callable[[List[ChannelRoute]], Tuple[List[str], List[str]]]
@@ -50,36 +51,37 @@ class RouteDialog(QDialog):
         self._suggestions = [f"{code} · {value}" + (f" · {WITS0_CATALOG[code][0]}" if code in WITS0_CATALOG else "")
                              for code, value in candidates]
         catalog = [f"{code} · {mnem}" for code, (mnem, _u, _d) in sorted(WITS0_CATALOG.items())]
-        for r, (code, mnemonic, unit, route) in enumerate(self._rows):
-            for c, text in enumerate((code, mnemonic)):
-                item = QTableWidgetItem(text)
-                item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                item.setToolTip(describe_code(code))
-                self.table.setItem(r, c, item)
-            phys = QComboBox()
-            phys.setEditable(True)
-            phys.addItem(code)  # el propio código: sin re-enrutar
-            phys.addItems(self._suggestions)
-            completer = QCompleter(catalog + self._suggestions, phys)
-            completer.setFilterMode(Qt.MatchFlag.MatchContains)
-            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-            phys.setCompleter(completer)
-            phys.setCurrentText(route.physical if route else code)
-            phys.setAccessibleName(f"Llega en, {mnemonic}")
-            phys.currentTextChanged.connect(self._refresh)
-            self.table.setCellWidget(r, COL_PHYS, phys)
-            now = QTableWidgetItem()
-            now.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            self.table.setItem(r, COL_NOW, now)
-            units = QComboBox()
-            for u in self._unit_options(code, unit):
-                units.addItem(u or f"Igual que el perfil ({unit})" if not u else u, u)
-            units.setCurrentIndex(max(0, units.findData(route.from_unit if route else "")))
-            units.setEnabled(code != index_code)
-            units.setToolTip("No aplica al índice." if code == index_code else
-                             "Si el equipo manda este dato en otra unidad, la transmisión la convierte.")
-            units.currentIndexChanged.connect(self._refresh)
-            self.table.setCellWidget(r, COL_UNIT, units)
+        with bulk_update(self.table):  # con muchos canales, una sola medición de columnas
+            for r, (code, mnemonic, unit, route) in enumerate(self._rows):
+                for c, text in enumerate((code, mnemonic)):
+                    item = QTableWidgetItem(text)
+                    item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                    item.setToolTip(describe_code(code))
+                    self.table.setItem(r, c, item)
+                phys = QComboBox()
+                phys.setEditable(True)
+                phys.addItem(code)  # el propio código: sin re-enrutar
+                phys.addItems(self._suggestions)
+                completer = QCompleter(catalog + self._suggestions, phys)
+                completer.setFilterMode(Qt.MatchFlag.MatchContains)
+                completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+                phys.setCompleter(completer)
+                phys.setCurrentText(route.physical if route else code)
+                phys.setAccessibleName(f"Llega en, {mnemonic}")
+                phys.currentTextChanged.connect(self._refresh)
+                self.table.setCellWidget(r, COL_PHYS, phys)
+                now = QTableWidgetItem()
+                now.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                self.table.setItem(r, COL_NOW, now)
+                units = QComboBox()
+                for u in self._unit_options(code, unit):
+                    units.addItem(u or f"Igual que el perfil ({unit})" if not u else u, u)
+                units.setCurrentIndex(max(0, units.findData(route.from_unit if route else "")))
+                units.setEnabled(code != index_code)
+                units.setToolTip("No aplica al índice." if code == index_code else
+                                 "Si el equipo manda este dato en otra unidad, la transmisión la convierte.")
+                units.currentIndexChanged.connect(self._refresh)
+                self.table.setCellWidget(r, COL_UNIT, units)
         root.addWidget(self.table, 1)
         self.message = QLabel()
         self.message.setWordWrap(True)
@@ -130,6 +132,7 @@ class RouteDialog(QDialog):
 
     # ---- validación ------------------------------------------------------------------------
 
+    @in_bulk("table")
     def _refresh(self, *_args) -> None:
         for r in range(len(self._rows)):  # qué trae ahora cada código elegido
             code = self._physical(r)

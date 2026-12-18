@@ -46,6 +46,7 @@ from features.wits0_ingestion.presentation.destination_dialog import Destination
 from features.wits0_ingestion.presentation.sparkline import MAX_POINTS, SparklineDelegate, TrendHistory
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.icons import apply_icons, header_tips
+from ui.tables import in_bulk
 
 _KINDS = list(TRANSPORT_LABELS)
 _STATE_TEXT = {
@@ -790,6 +791,7 @@ class SourcesPanel(QWidget):
         if name == self._selected() and not self._paused:
             self.console.appendPlainText(text.replace("\r", "").rstrip("\n"))
 
+    @in_bulk("frame_table")
     def _on_frame(self, name: str, frame: dict) -> None:
         self.trend.add(name, frame)  # el historial se lleva para todas las fuentes
         if name != self._selected():

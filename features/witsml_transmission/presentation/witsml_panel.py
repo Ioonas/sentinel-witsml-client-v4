@@ -56,6 +56,7 @@ from features.witsml_transmission.presentation.summary import pretty_xml, summar
 from features.witsml_transmission.presentation.witsml_controller import ServerInfo, WitsmlController
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from shared.timefmt import local_offset
+from ui.tables import in_bulk
 
 DEFAULT_URL = "https://www.witsml.sentinel.com.mx/witsml"
 _ROLE = int(Qt.ItemDataRole.UserRole)
@@ -681,6 +682,7 @@ class WitsmlPanel(QWidget):
             self._detail_xml = xml
             self._show_details(item, xml)
 
+    @in_bulk("summary")
     def _show_details(self, item: Optional[ObjectId], xml: str) -> None:
         rows = summarize(xml) if xml else []
         self.summary.setRowCount(len(rows))
@@ -945,6 +947,7 @@ class WitsmlPanel(QWidget):
         self.up_btn.setEnabled(connected and History.parent(folder) is not None)
         self.filter.setEnabled(connected)
 
+    @in_bulk("contents")
     def _on_folder(self, key: tuple, rows) -> None:
         if tuple(key) != getattr(self, "_folder", None):
             return  # llegó tarde: ya se navegó a otra carpeta

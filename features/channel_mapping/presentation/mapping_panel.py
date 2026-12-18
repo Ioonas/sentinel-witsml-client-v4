@@ -42,6 +42,7 @@ from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.witsml_transmission.domain import units
 from features.witsml_transmission.presentation.growing_dialogs import UnitDelegate
 from ui.icons import apply_icons, header_tips, icon
+from ui.tables import in_bulk
 
 COLUMNS = ["Activo", "Código", "Mnemónico", "Llega en", "Se envía en", "Offset", "Descripción"]
 COL_ACTIVE, COL_CODE, COL_MNEMONIC, COL_ARRIVES, COL_SENDS, COL_OFFSET, COL_DESC = range(7)
@@ -542,6 +543,7 @@ class MappingPanel(QWidget):
             return
         self._fill_editor(profile)
 
+    @in_bulk("channels")
     def _fill_editor(self, profile: MappingProfile) -> None:
         self._loading = True
         self.name.setText(profile.name)
@@ -693,6 +695,7 @@ class MappingPanel(QWidget):
         self._update_dirty()
         self._update_lock()
 
+    @in_bulk("channels")
     def _mark_rows(self, errors: List[str]) -> None:
         """La fila de cada error «Canal X: …» se marca en la tabla, con el error en su tooltip."""
         by_mnemonic: Dict[str, List[str]] = {}

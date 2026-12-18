@@ -38,6 +38,7 @@ from features.witsml_transmission.domain.survey import (
 )
 from ui.styles.tokens import palette_named
 from ui.fit import fit_to_screen, scroll_body
+from ui.tables import bulk_update
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.domain.objects import LOG_DATA_TYPES, Curve
 from features.witsml_transmission.presentation.forms import (
@@ -182,6 +183,11 @@ def _cell(table: QTableWidget, row: int, col: int) -> str:
 
 
 def _fill(table: QTableWidget, rows: Sequence[Sequence[str]]) -> None:
+    with bulk_update(table):
+        _fill_rows(table, rows)
+
+
+def _fill_rows(table: QTableWidget, rows: Sequence[Sequence[str]]) -> None:
     table.blockSignals(True)
     table.setRowCount(len(rows))
     for r, values in enumerate(rows):
