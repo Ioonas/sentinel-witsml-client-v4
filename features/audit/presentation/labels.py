@@ -9,12 +9,18 @@ OPERATIONS = {"AddToStore": "Alta", "UpdateInStore": "Actualización", "DeleteFr
               "QueueCritical": "Cola crítica", "QueueSetAside": "Lote a cuarentena",
               "QueueDiscarded": "Filas descartadas", "QueueRequeued": "Lote reintegrado",
               "AuthRejected": "Contraseña rechazada", "AuthAccepted": "Contraseña aceptada",
-              "RowsNotSent": "Filas no enviadas"}
+              "RowsNotSent": "Filas no enviadas",
+              "BackfillStarted": "Envío de lo grabado", "BackfillDone": "Lo grabado, enviado",
+              "BackfillCancelled": "Envío de lo grabado detenido", "RecordingFailed": "Grabación fallida",
+              "RecordingDeleted": "Grabación borrada", "TransmissionResumed": "Reanudada al abrir",
+              "TransmissionNotResumed": "No se pudo reanudar"}
+_NEW = {"BackfillStarted", "BackfillDone", "BackfillCancelled", "RecordingFailed", "RecordingDeleted",
+        "TransmissionResumed", "TransmissionNotResumed"}
 # Eventos del equipo (fuentes y cola): aviso, no error del servidor.
 WARNINGS = {"SourceSilent", "QueueWarning", "QueueHigh", "QueueCritical", "QueueSetAside", "QueueDiscarded",
-            "RowsNotSent"}
+            "RowsNotSent", "BackfillCancelled", "RecordingFailed", "TransmissionNotResumed", "RecordingDeleted"}
 SOURCE_EVENTS = {"SourceSilent", "SourceResumed", "QueueNormal", "QueueWarning", "QueueHigh", "QueueCritical",
-                 "QueueSetAside", "QueueDiscarded", "QueueRequeued", "AuthRejected", "AuthAccepted", "RowsNotSent"}  # sin intercambio con el servidor: el detalle es solo la ficha
+                 "QueueSetAside", "QueueDiscarded", "QueueRequeued", "AuthRejected", "AuthAccepted", "RowsNotSent"} | _NEW  # sin intercambio con el servidor: el detalle es solo la ficha
 
 
 def when(iso: str) -> str:

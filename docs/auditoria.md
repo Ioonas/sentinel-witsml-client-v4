@@ -51,3 +51,11 @@ El detalle de un error del servidor («Ver detalle y corregir…») incluye la s
 
 - **Contraseña rechazada / aceptada:** un destino que recibe 401/403 y su recuperación.
 - **Filas no enviadas:** al detener una transmisión, por destino. Cuenta las filas de repaso, las tramas sin índice y los valores fuera de rango.
+
+## Eventos agregados (18-dic-2026)
+
+- **Envío de lo grabado / Lo grabado, enviado / Envío de lo grabado detenido:** transmitir desde lo grabado (cuántas tramas y de qué hora a qué hora).
+- **Grabación fallida** (aviso): el disco no permitió grabar; la transmisión sigue.
+- **Grabación borrada** (aviso): alguien borró lo grabado de una fuente.
+- **Reanudada al abrir / No se pudo reanudar** (aviso): al abrir la app, con el motivo.
+- **Filas no enviadas** también cada hora mientras transmite, si cambió («resumen horario»).

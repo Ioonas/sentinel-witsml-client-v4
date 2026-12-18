@@ -113,3 +113,21 @@ Al detener la transmisión, Auditoría registra «Filas no enviadas» por destin
 ## Contraseña rechazada en Auditoría
 
 Un destino con la contraseña rechazada (401/403) deja una entrada «Contraseña rechazada», una sola vez y no una por reintento. Al volver a enviar deja «Contraseña aceptada».
+
+## Recibir primero y transmitir lo grabado (18-dic-2026)
+
+- **Iniciar** recibe y graba; si la fuente ya tiene perfil y destino, también transmite.
+- **Transmitir…** aparece cuando la fuente recibe sin transmitir o tiene algo grabado: empieza a enviar sin cortar la recepción, desde ahora o desde lo grabado. **Dejar de transmitir** sigue grabando.
+- Estado: Transmitiendo, Recibiendo y grabando, Recibiendo o Detenida. Debajo del nombre, «Para transmitir falta: …» hasta que se pueda.
+- El perfil se elige mientras la fuente solo recibe; se bloquea al transmitir.
+- **Opciones** en la tarjeta Fuente: Reanudar al abrir, Exportar y Borrar lo grabado.
+- **Repaso:** lo que el log de profundidad no acepta va a `<log>-repaso` (por tiempo). «Enviadas» muestra «N · M al repaso»; «sin enviar» queda para lo que ni el repaso aceptó.
+- Filas no enviadas: además de al detener, un resumen cada hora mientras transmite, solo si cambió.
+- **Primer arranque:** el diálogo del servidor pide la contraseña; un destino nuevo propone «Principal» o «Respaldo» y el último servidor usado (o el único del catálogo); una fuente nueva toma el único perfil; «Crear perfil…» vuelve a Transmisión y asigna el perfil a la fuente elegida; con transmisiones configuradas la app abre en Transmisión.
+- **1280×720 con letra grande:** tarjetas, barra de rechazo y pestañas se desplazan juntas; Editar destino y los diálogos de objetos desplazan su contenido y dejan errores y botones abajo.
+
+Ver `docs/grabacion-wits0.md`.
+
+## Reanudar al abrir
+
+Una transmisión en marcha al cerrar la app (o al cortarse la luz) arranca sola al volver a abrirla, si tiene «Reanudar al abrir» (activado por omisión). Detenerla a mano evita que se reanude. Queda «Reanudada al abrir» o, con el motivo, «No se pudo reanudar» en Auditoría. Junto con «Abrir la aplicación al iniciar sesión en Windows» (Configuración › Inicio), el equipo vuelve a transmitir tras un reinicio sin que nadie la abra. Un destino que usa la conexión del panel no envía hasta conectar el panel; mientras tanto la fuente graba.
