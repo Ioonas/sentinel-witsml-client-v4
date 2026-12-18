@@ -47,6 +47,7 @@ from features.wits0_ingestion.presentation.sparkline import MAX_POINTS, Sparklin
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.icons import apply_icons, header_tips
 from ui.tables import in_bulk
+from ui.password import add_reveal
 
 _KINDS = list(TRANSPORT_LABELS)
 _STATE_TEXT = {
@@ -73,6 +74,7 @@ class PasswordDialog(QDialog):
         form.addRow(QLabel(f"{dest.server_label()}\n{dest.url}"))
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        add_reveal(self.password)
         self.remember = QCheckBox("Guardar la contraseña cifrada en este equipo")
         self.remember.setChecked(True)
         form.addRow("Contraseña", self.password)

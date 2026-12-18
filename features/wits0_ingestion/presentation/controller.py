@@ -114,6 +114,7 @@ class Wits0Controller(QObject):
     profiles_changed = Signal()
     sources_changed = Signal()
     servers_changed = Signal()            # catálogo de servidores (Configuración › Servidores)
+    passwords_changed = Signal(str)       # clave (url|usuario) cuya contraseña se guardó o cambió
     raw = Signal(str, str)            # fuente, texto recibido
     frame = Signal(str, object)       # fuente, {código: valor}
     status = Signal(str, str, str)    # fuente, estado del transporte, detalle
@@ -602,6 +603,7 @@ class Wits0Controller(QObject):
             self.secrets.put(dest.secret_key, password)
         else:
             self.secrets.delete(dest.secret_key)
+        self.passwords_changed.emit(dest.secret_key)
         QTimer.singleShot(0, lambda: self.check_servers(force=True))  # el estado en línea se ve al momento
 
     def test_destination(self, dest: Destination, password: Optional[str],

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from features.wits0_ingestion.domain.destinations import ServerConfig
 from ui.icons import apply_icons, header_tips
+from ui.password import add_reveal
 
 COLUMNS = ["Nombre", "URL", "Usuario", "Lo usan"]
 
@@ -45,6 +46,7 @@ class ServerDialog(QDialog):
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.setPlaceholderText("Sin cambios" if server else "Contraseña de la cuenta")
+        add_reveal(self.password)
         form.addRow("Contraseña", self.password)
         self.remember = QCheckBox("Guardarla cifrada en este equipo")
         self.remember.setChecked(True)

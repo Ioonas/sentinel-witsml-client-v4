@@ -57,6 +57,7 @@ from features.witsml_transmission.presentation.witsml_controller import ServerIn
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from shared.timefmt import local_offset
 from ui.tables import in_bulk
+from ui.password import add_reveal, hide as hide_password
 
 DEFAULT_URL = "https://www.witsml.sentinel.com.mx/witsml"
 _CONTENT_COLUMNS = ["Nombre", "Tipo", "Rango"]
@@ -217,6 +218,7 @@ class WitsmlPanel(QWidget):
         self.password = QLineEdit()
         self.password.setPlaceholderText("Contraseña")
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        add_reveal(self.password)
         fm = self.password.fontMetrics()
         for w, text in ((self.user, "Cuenta de servicio"), (self.password, "Contraseña")):
             w.setMinimumWidth(fm.horizontalAdvance(text) + 28)  # el texto de ayuda no se corta con letra grande
@@ -419,6 +421,9 @@ class WitsmlPanel(QWidget):
         self.server_combo.currentIndexChanged.connect(self._server_chosen)
         if self._defaults is not None and hasattr(self._defaults, "servers_changed"):
             self._defaults.servers_changed.connect(self.reload_servers)
+        if self._defaults is not None and hasattr(self._defaults, "passwords_changed"):
+            # Una contraseña guardada en un destino (Transmisión) o en Configuración sirve aquí sin reabrir.
+            self._defaults.passwords_changed.connect(lambda *_: self._server_chosen())
         self.password.returnPressed.connect(self._toggle_connection)
         self.refresh_btn.clicked.connect(self.refresh_folder)
         self.new_well_btn.triggered.connect(self._new_well)
@@ -554,6 +559,7 @@ class WitsmlPanel(QWidget):
     def _on_connected(self, info: ServerInfo) -> None:
         caps = info.capabilities
         self.password.clear()  # el secreto no se conserva en la interfaz
+        hide_password(self.password)
         if self._defaults is not None:
             self._defaults.remember_server(info.url, self.user.text().strip())
         _set_badge(self.badge, "Conectado", "ok")

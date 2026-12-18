@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 from features.channel_mapping.domain.mapping import MappingProfile
 from features.wits0_ingestion.domain.destinations import Destination
+from ui.password import add_reveal
 
 
 class DestinationDialog(QDialog):
@@ -59,6 +60,7 @@ class DestinationDialog(QDialog):
         self.user.setPlaceholderText("Cuenta de servicio")
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        add_reveal(self.password)
         self.password.setPlaceholderText("Contraseña guardada (escribe otra para cambiarla)" if has_password
                                          else "Contraseña")
         self.remember = QCheckBox("Guardar la contraseña cifrada en este equipo")
