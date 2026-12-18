@@ -85,3 +85,31 @@ Los perfiles de mapeo son reutilizables: un mismo perfil (Depth_RN, por ejemplo)
   - **Avisos, que permiten aplicar:** un código físico que alimenta varias curvas, o que no llegó en la última trama.
 - **Cuándo aplica:** con la fuente recibiendo, el cambio aplica al detenerla y volver a iniciarla.
 - **Dónde se guarda:** en la fuente (`routes` en la configuración), con el código del perfil, el código físico y la unidad de origen.
+
+## Unidades propias de un destino
+
+Un destino puede registrar algunas curvas en otra unidad de la misma magnitud que la del perfil. Sirve, por ejemplo, para el log de un cliente que tiene SPPA en psi mientras el principal la tiene en Pa. Se convierten solo para ese destino, después de la regla del perfil.
+
+- Antes de enviar a un log que ya existe, se comparan sus unidades con las que se envían. Una diferencia se reporta sin esperar al -452 (otro servidor podría guardar el dato con la unidad equivocada).
+- «Cómo corregirlo», para esa revisión y para el -452 del DataStore:
+  - nombra la curva y las dos unidades;
+  - si son de la misma magnitud, ofrece «Enviar SPPA en psi a este destino». Esto guarda la unidad propia, convierte lo que espera en la cola (filas y encabezado) y reintenta; no se descarta nada.
+  - si no son de la misma magnitud, lo explica y no ofrece corrección.
+- El editor del destino muestra sus unidades propias y permite quitarlas.
+
+## Una conexión por equipo
+
+Varias transmisiones del mismo equipo (misma IP y puerto TCP, mismo puerto UDP o serie), por ejemplo una duplicada con otro perfil, comparten una sola conexión. Muchos equipos aceptan un solo cliente, y un puerto UDP o serie no se abre dos veces. Cada transmisión recibe los mismos datos. La conexión se cierra al detener la última, y la tarjeta Fuente dice con cuál se comparte.
+
+## Lo que no se envía
+
+En Destinos, «Enviadas» muestra «N · M sin enviar». El tooltip separa:
+- las filas de repaso (índice menor o igual al ya enviado: un log de profundidad no acepta datos más arriba);
+- las tramas sin índice;
+- los valores fuera del rango válido, que se enviaron como nulo.
+
+Al detener la transmisión, Auditoría registra «Filas no enviadas» por destino.
+
+## Contraseña rechazada en Auditoría
+
+Un destino con la contraseña rechazada (401/403) deja una entrada «Contraseña rechazada», una sola vez y no una por reintento. Al volver a enviar deja «Contraseña aceptada».

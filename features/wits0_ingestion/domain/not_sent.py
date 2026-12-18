@@ -14,5 +14,6 @@ def not_sent_text(snapshot: dict) -> str:
     if snapshot.get("without_index"):
         parts.append(f"{snapshot['without_index']} sin índice (trama sin profundidad u hora válida)")
     if snapshot.get("out_of_range"):
-        parts.append(f"{snapshot['out_of_range']} valores fuera de rango enviados como nulo")
+        n = snapshot["out_of_range"]
+        parts.append(f"{n} {'valor fuera de rango enviado' if n == 1 else 'valores fuera de rango enviados'} como nulo")
     return "; ".join(parts)

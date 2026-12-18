@@ -36,7 +36,7 @@ Cada canal sigue la regla **llega en → se envía en → offset**:
   Las listas solo ofrecen unidades compatibles; una incompatible escrita a mano es un error del perfil.
 - **Valores imposibles:** si la conversión no es posible, la celda se envía vacía (nulo). Nunca se envía el valor sin convertir.
 - **«Unidad y offset…»** (botón, doble clic en esas columnas o menú contextual) muestra:
-  - la relación («1 kPa = 0.145038 psi»);
+  - la relación («1 kPa = 0.145038 psi»; si el factor es muy chico se escribe al revés: «1 psi = 6894.76 Pa»);
   - el valor actual de una fuente que use el perfil y el que se enviaría;
   - la regla de cálculo.
   Solo acepta unidades convertibles.
@@ -53,6 +53,31 @@ Se importan sin conversión y con una nota:
 - las que hacía entre magnitudes distintas con la misma base.
 
 **Re-enrutamiento.** La «Unidad de origen» de una ruta reemplaza «Llega en» para ese equipo. El offset del perfil se conserva.
+
+## Nulos
+
+WITS0 marca un dato ausente con `-999.25`. Según el Store API 1.4.1.1:
+- un valor sin dato va como el `nullValue` de la curva o, si no hay, como celda vacía;
+- el servidor trata igual un valor que coincide con el `nullValue` que dos comas seguidas;
+- los nulos no cuentan para el rango de la curva.
+
+El DataStore de Sentinel guarda los nulos explícitos.
+
+Por eso:
+- `-999.25` (escrito como sea), vacío, NaN, infinito o texto que no es número son **nulo**;
+- un nulo **nunca se convierte ni se le suma offset**;
+- se envía como **celda vacía**, que es nulo en cualquier log, aunque lo haya creado otro y declare otro `nullValue`;
+- un índice nulo no produce fila;
+- los logs que crea la app declaran `<nullValue>-999.25</nullValue>` en el log y en cada curva, como los ejemplos de WITSML;
+- «Solo con datos» deja fuera los canales que solo traen nulos y las tendencias no los grafican.
+
+## Rango válido
+
+Opcional por canal, en «Unidad y offset…». Es el mínimo y el máximo del valor enviado, en la unidad «Se envía en». Un valor fuera del rango (sensor dañado, trama cortada) se envía como nulo y se cuenta en Transmisión. Atrapa valores imposibles, como una presión negativa, pero no uno plausible y equivocado.
+
+## Índice por tiempo
+
+Al cambiar el tipo de índice, el nombre por omisión cambia con él: DMEA con Profundidad y TIME con Tiempo. Un nombre escrito por el operador se respeta. Un perfil por tiempo con nombre de curva de profundidad (DMEA, DBTM…) recibe un aviso.
 
 ## Perfiles en uso
 

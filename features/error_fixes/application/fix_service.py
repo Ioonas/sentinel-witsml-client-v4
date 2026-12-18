@@ -117,6 +117,7 @@ class FixService:
         cfg = self.c.source(source)
         dests = [replace(d, units={**d.units, **new_units}) if d.name == dest else d for d in cfg.destinations]
         self.c._update_source(source, destinations=dests)
+        sender.feeder.commit()  # lo armado con las unidades viejas pasa a la cola con su encabezado viejo
         sender.destination = next(d for d in dests if d.name == dest)
         sender.feeder.profile = for_destination(sender.feeder.profile, new_units)
         buffer = sender.feeder.buffer

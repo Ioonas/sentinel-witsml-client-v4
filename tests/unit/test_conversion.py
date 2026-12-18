@@ -65,6 +65,7 @@ def test_relation_text():
     assert relation("kPa", "psi") == "1 kPa = 0.145038 psi"
     assert relation("min/m", "m/h") == ""
     assert relation("m", "m") == ""
+    assert relation("Pa", "psi") == "1 psi = 6894.76 Pa"   # se lee mejor que 1 Pa = 0.000145038 psi
 
 
 def test_sources_for_lists_only_compatible_units():

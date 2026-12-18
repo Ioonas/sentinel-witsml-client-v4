@@ -46,3 +46,8 @@ Los cambios de nivel de la cola en disco y las decisiones sobre lotes rechazados
 
 El detalle de un error del servidor («Ver detalle y corregir…») incluye la sección «Cómo corregirlo», con la explicación, los hallazgos y las correcciones con vista previa y reenvío confirmado. Ver `docs/correccion-de-errores.md`.
 
+
+## Eventos agregados (17-dic-2026)
+
+- **Contraseña rechazada / aceptada:** un destino que recibe 401/403 y su recuperación.
+- **Filas no enviadas:** al detener una transmisión, por destino. Cuenta las filas de repaso, las tramas sin índice y los valores fuera de rango.

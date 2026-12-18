@@ -96,6 +96,8 @@ def relation(src: str, dst: str) -> str:
     if pair is not None:
         a, b = pair
         if abs(b) < 1e-12:
+            if abs(a) < 0.01:  # mejor «1 psi = 6894.76 Pa» que «1 Pa = 0.000145038 psi»
+                return f"1 {dst} = {1 / a:.6g} {src}"
             return f"1 {src} = {a:.6g} {dst}"
         return f"{dst} = {a:.6g} × {src} {'+' if b > 0 else '−'} {abs(b):.6g}"
     return ""
