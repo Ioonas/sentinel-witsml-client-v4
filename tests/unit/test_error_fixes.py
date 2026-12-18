@@ -133,3 +133,16 @@ def test_unitlist_rebuilt_from_the_server_message():
     r = apply_fix("all", d.context)
     assert "<unitList>m,min/m</unitList>" in r.xml_in
     assert r.xml_in.index("<data>11,1") < r.xml_in.index("<data>12,1")
+
+
+def test_unit_mismatch_names_the_curve_and_offers_the_log_units():
+    msg = "código -452: unidad de 'SPPA' en unitList ('Pa') no coincide con logCurveInfo ('psi')"
+    d = diagnose_rows(-452, msg, ["DMEA", "SPPA"], [["1", "100"]])
+    assert "SPPA" in " ".join(d.findings) and "psi" in " ".join(d.findings)
+    assert [f.id for f in d.fixes] == ["use_log_units"] and "psi" in d.fixes[0].label
+
+
+def test_unit_mismatch_between_magnitudes_has_no_automatic_fix():
+    msg = "unidad de 'SPPA' en unitList ('Pa') no coincide con logCurveInfo ('m')"
+    d = diagnose_rows(-452, msg, ["DMEA", "SPPA"], [["1", "100"]])
+    assert d.fixes == [] and "magnitud" in " ".join(d.findings)

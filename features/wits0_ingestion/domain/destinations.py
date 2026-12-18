@@ -8,9 +8,10 @@ intentos por minuto y por IP devuelven 429, así que una credencial rechazada no
 reintenta sola y la saturación respeta Retry-After.
 """
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
+from features.channel_mapping.domain.conversion import can_convert
 from features.channel_mapping.domain.mapping import MappingProfile
 
 MIN_WAIT_S, MAX_WAIT_S = 2, 60
@@ -30,6 +31,8 @@ class Destination:
     depth_offset: float = 0.0
     enabled: bool = True
     server: str = ""  # nombre en el catálogo de servidores; vacío con use_panel_connection: el panel
+    # Curvas que este destino registra en otra unidad compatible ({mnemónico: unidad}); el resto, la del perfil.
+    units: Dict[str, str] = field(default_factory=dict)
 
     def server_label(self) -> str:
         if self.use_panel_connection:
@@ -57,6 +60,12 @@ class Destination:
             missing = [m for m in self.channels if m not in known]
             if missing:
                 errors.append(f"El perfil «{profile.name}» no tiene los canales {', '.join(missing)}.")
+            sent = {c.mnemonic: c.unit for c in profile.active()}
+            for mnem, unit in sorted(self.units.items()):
+                if mnem not in sent:
+                    errors.append(f"Unidad propia de {mnem}: el perfil «{profile.name}» no tiene esa curva.")
+                elif not can_convert(sent[mnem], unit):
+                    errors.append(f"Unidad propia de {mnem}: {unit} no es la misma magnitud que {sent[mnem]}.")
             if self.depth_offset and profile.is_time:
                 errors.append("El desplazamiento de profundidad solo aplica a logs de profundidad.")
         return errors

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict
 
+from features.channel_mapping.domain.unit_check import mismatch_message
 from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, MappingProfile, RowBatcher, _fmt, build_row
 from features.witsml_transmission.application.errors import WmlsError
 from features.witsml_transmission.application.growing_service import GrowingService
@@ -102,11 +103,15 @@ class LogFeeder:
                                       "returnElements=header-only")
         if not r.result.ok:
             raise WmlsError("WMLS_GetFromStore(log)", r.result.code, r.result.supp_msg)
-        existing = {m for m, _ in log_curves(r.xml_out)}
+        existing = dict(log_curves(r.xml_out))
         missing = [m for m in p.mnemonics() if m not in existing]
         if missing:
             raise ValueError(f"El log {t.log_uid} no tiene las curvas {', '.join(missing)} del perfil. "
                              "Usa otro log o ajusta el perfil.")
+        other = [(m, u, existing[m]) for m, u in zip(p.mnemonics(), p.units())
+                 if existing.get(m) and u and existing[m] != u and m != p.index_mnemonic]
+        if other:  # antes de enviar: el DataStore rechazaría con -452 y otro servidor mezclaría unidades
+            raise ValueError(mismatch_message(t.log_uid, other))
         end = log_range(r.xml_out).end
         if end:
             self._batcher.resume_after(end)

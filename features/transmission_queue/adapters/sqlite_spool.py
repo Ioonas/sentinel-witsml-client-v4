@@ -195,13 +195,18 @@ class SpoolStore:
     def quarantine(self, ids: Sequence[int], error: str) -> None:
         self._many("update segments set state='quarantine', last_error=? where id in ({marks})", ids, error)
 
-    def replace_rows(self, seg_id: int, rows: Sequence[Sequence[str]]) -> None:
+    def replace_rows(self, seg_id: int, rows: Sequence[Sequence[str]],
+                     header: Optional["SegmentHeader"] = None) -> None:
+        """Reemplaza las filas de un segmento; con header, también sus mnemónicos y unidades."""
         if not rows:
             self.delete([seg_id])
             return
         with self._lock:
             self._db.execute("update segments set payload=?, rows=?, first_index=?, last_index=? where id=?",
                              (_pack(rows), len(rows), rows[0][0], rows[-1][0], seg_id))
+            if header is not None:
+                self._db.execute("update segments set mnemonics=?, units=? where id=?",
+                                 (",".join(header.mnemonics), ",".join(header.units), seg_id))
 
     def summary(self, dest_key: str) -> QueueSummary:
         with self._lock:

@@ -92,3 +92,47 @@ def test_policy_backs_off_exponentially_up_to_60s():
     policy.reset()
     assert policy.classify(httpx.ReadTimeout("lento")).wait_s == 2
     assert policy.classify(WmlsHttpError(503, "x")).kind == "busy"
+
+
+# ---- unidades propias del destino ------------------------------------------------------
+
+from datetime import datetime, timezone  # noqa: E402
+
+from features.channel_mapping.domain.mapping import build_row, convert_rows, for_destination  # noqa: E402
+
+NOW = datetime(2026, 12, 17, tzinfo=timezone.utc)
+P2 = MappingProfile("P", "depth", "0110", "DMEA", "m", [
+    ChannelMapping("0121", "SPPA", "Pa", source_unit="kPa", offset=1000),
+    ChannelMapping("0133", "MTOA", "degC", offset=-0.8),
+    ChannelMapping("0113", "ROPA", "m/h")])
+
+
+def test_destination_units_convert_after_the_profile_rule():
+    p = for_destination(P2, {"SPPA": "psi", "MTOA": "degF"})
+    row = build_row(p, {"0110": "1", "0121": "100", "0133": "50", "0113": "-999.25"}, NOW)
+    pa = 100 * 1000 + 1000                      # lo que envía el perfil, en Pa
+    assert float(row[1]) == pytest.approx(pa / 6894.757, rel=1e-9)
+    assert float(row[2]) == pytest.approx((50 - 0.8) * 1.8 + 32, rel=1e-9)
+    assert row[3] == ""                         # el nulo sigue nulo
+    assert [c.unit for c in p.channels] == ["psi", "degF", "m/h"]
+
+
+def test_destination_unit_must_be_compatible_and_known():
+    d = dest(units={"SPPA": "m", "XXX": "psi"})
+    errs = " ".join(d.errors(P2))
+    assert "SPPA" in errs and "magnitud" in errs and "XXX" in errs
+
+
+def test_convert_rows_changes_only_the_named_columns_and_keeps_nulls():
+    rows = [["1", "101000", "49.2", "5"], ["2", "", "50", "6"]]
+    out = convert_rows(rows, ["DMEA", "SPPA", "MTOA", "ROPA"], {"SPPA": ("Pa", "psi")})
+    assert float(out[0][1]) == pytest.approx(101000 / 6894.757, rel=1e-9) and out[1][1] == ""
+    assert out[0][2:] == ["49.2", "5"] and out[0][0] == "1"
+
+
+def test_destination_units_survive_saving(tmp_path):
+    store = ConfigStore(tmp_path / "c.json")
+    cfg = store.load()
+    cfg.sources.append(SourceConfig("E", TransportKind.UDP, destinations=[dest(units={"SPPA": "psi"})]))
+    store.save(cfg)
+    assert store.load().sources[0].destinations[0].units == {"SPPA": "psi"}

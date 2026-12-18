@@ -5,11 +5,14 @@ lote rechazado de la cola. Todo en segundo plano; los envíos pasan por el puert
 auditado, así que quedan en Auditoría.
 """
 import re
+from dataclasses import replace
 from typing import Callable, List, Optional
 
 from features.error_fixes.domain.diagnose import ErrorContext, diagnose_rows, fix_rows, missing_curves
 from features.witsml_transmission.application.store_client import StoreClient
-from features.channel_mapping.domain.mapping import WITS_NULL_TEXT
+from features.channel_mapping.domain.conversion import can_convert
+from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, convert_rows, for_destination
+from features.channel_mapping.domain.unit_check import unit_mismatches
 from features.witsml_transmission.domain import objects as o
 from features.witsml_transmission.domain.models import ObjectType
 from shared.timefmt import local_offset
@@ -100,8 +103,42 @@ class FixService:
         mnemonics = list(segments[0].header.mnemonics) if segments else sender.feeder.profile.mnemonics()
         return diagnose_rows(code_of(sender.message), sender.message, mnemonics, rows), rows, mnemonics
 
+    def use_log_units(self, source: str, dest: str) -> str:
+        """
+        El destino envía en las unidades de su log las curvas que el servidor reportó: lo guarda como unidad
+        propia del destino, aplica la conversión al envío en curso, convierte lo que espera en la cola y
+        reintenta. Solo entre unidades de la misma magnitud.
+        """
+        sender = self._sender(source, dest)
+        mismatches = unit_mismatches(sender.message)
+        if not mismatches or not all(can_convert(sent, logu) for _, sent, logu in mismatches):
+            raise ValueError("No hay unidades compatibles que corregir en este rechazo.")
+        new_units = {m: logu for m, _, logu in mismatches}
+        cfg = self.c.source(source)
+        dests = [replace(d, units={**d.units, **new_units}) if d.name == dest else d for d in cfg.destinations]
+        self.c._update_source(source, destinations=dests)
+        sender.destination = next(d for d in dests if d.name == dest)
+        sender.feeder.profile = for_destination(sender.feeder.profile, new_units)
+        buffer = sender.feeder.buffer
+        converted = 0
+        if buffer is not None and hasattr(buffer, "store"):
+            for seg in buffer.store.scan(buffer.dest_key):
+                units = dict(zip(seg.header.mnemonics, seg.header.units))
+                changes = {m: (units[m], u) for m, u in new_units.items() if m in units and units[m] != u}
+                if not changes:
+                    continue
+                rows = convert_rows(seg.rows, seg.header.mnemonics, changes)
+                header = replace(seg.header, units=tuple(new_units.get(m, units[m]) for m in seg.header.mnemonics))
+                buffer.store.replace_rows(seg.id, rows, header=header)
+                converted += len(rows)
+        self.c.retry_destination(source, dest)
+        names = ", ".join(f"{m} en {u}" for m, u in new_units.items())
+        return f"«{dest}» envía {names}; {converted} filas de la cola convertidas."
+
     def fix_rejected(self, source: str, dest: str, fix_id: str) -> str:
         """Corrige en disco las filas del lote rechazado y reintenta. Devuelve el resumen."""
+        if fix_id == "use_log_units":
+            return self.use_log_units(source, dest)
         sender = self._sender(source, dest)
         buffer = sender.feeder.buffer
         ids = buffer._next_ids()

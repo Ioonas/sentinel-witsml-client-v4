@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from collections import Counter
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG, source_unit as catalog_unit
 from features.channel_mapping.domain.conversion import can_convert, conversion, convert, sources_for
@@ -277,6 +277,44 @@ def build_row(profile: MappingProfile, frame: Dict[str, str], now_utc: datetime,
         sent = c.sent_value(value) if value is not None else None
         row.append(_fmt(sent) if sent is not None else "")
     return row
+
+
+# ---- unidades propias de un destino ----------------------------------------------
+
+def for_destination(profile: MappingProfile, units: Dict[str, str]) -> MappingProfile:
+    """
+    Copia del perfil para un destino que registra algunas curvas en otra unidad compatible ({mnemónico:
+    unidad}). Cada curva se convierte después de la regla del perfil: convertir(llega en → se envía en) +
+    offset, y el resultado a la unidad del destino. Con conversiones afines eso es una sola conversión
+    desde la unidad de llegada, con el offset escalado.
+    """
+    if not units:
+        return profile
+    channels = []
+    for c in profile.channels:
+        target = units.get(c.mnemonic, "")
+        pair = conversion(c.unit, target) if target and target != c.unit else None
+        if pair is None:
+            channels.append(c)
+            continue
+        channels.append(replace(c, unit=target, source_unit=c.source_unit or c.unit, offset=c.offset * pair[0]))
+    return replace(profile, channels=channels)
+
+
+def convert_rows(rows: Sequence[Sequence[str]], mnemonics: Sequence[str],
+                 changes: Dict[str, Tuple[str, str]]) -> List[List[str]]:
+    """Filas ya armadas con algunas columnas pasadas de una unidad a otra ({mnemónico: (de, a)})."""
+    cols = {i: changes[m] for i, m in enumerate(mnemonics) if m in changes}
+    out = []
+    for row in rows:
+        new = list(row)
+        for i, (src, dst) in cols.items():
+            value = wits_value(new[i]) if i < len(new) else None
+            if value is not None:
+                converted = convert(value, src, dst)
+                new[i] = _fmt(converted) if converted is not None else ""
+        out.append(new)
+    return out
 
 
 # ---- lotes --------------------------------------------------------------------

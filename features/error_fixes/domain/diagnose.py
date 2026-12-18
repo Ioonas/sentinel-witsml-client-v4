@@ -14,6 +14,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from lxml import etree
 
+from features.channel_mapping.domain.conversion import can_convert, relation
+from features.channel_mapping.domain.unit_check import unit_mismatches
 from features.error_fixes.domain.codes import TEXTS
 from features.witsml_transmission.domain import units
 
@@ -376,6 +378,24 @@ def diagnose_rows(code: int, message: str, mnemonics: Sequence[str], rows: Rows)
             d.findings.append(f"{_plural(len(bad), 'fila tiene', 'filas tienen')} un número de valores distinto de "
                               f"las {len(mnemonics)} curvas.")
             d.fixes.append(Fix("drop_bad_rows", "Quitar esas filas", "Envía solo las filas completas."))
+    mismatches = unit_mismatches(message)
+    if mismatches:
+        d.title = "Curvas en otra unidad"
+        d.explanation = ("El log del destino registra estas curvas en otra unidad que la que se envía. Si son la "
+                         "misma magnitud, este destino puede enviarlas en la unidad del log: se convierten solo "
+                         "para él, igual que lo que ya espera en la cola.")
+        bad = []
+        for mnem, sent, logu in mismatches:
+            if can_convert(sent, logu):
+                d.findings.append(f"{mnem} se envía en {sent} y el log la tiene en {logu} ({relation(sent, logu)}).")
+            else:
+                bad.append(mnem)
+                d.findings.append(f"{mnem} se envía en {sent} y el log la tiene en {logu}: no son la misma magnitud; "
+                                  "revisa el mnemónico o usa otro log.")
+        if not bad:
+            names = ", ".join(f"{m} en {logu}" for m, _, logu in mismatches)
+            d.fixes.append(Fix("use_log_units", f"Enviar {names} a este destino",
+                               "Guarda la unidad propia del destino y convierte la cola."))
     if "no tiene las curvas" in message:
         d.title = "Faltan curvas en el log"
         d.explanation = ("El log del servidor no tiene algunas curvas del perfil. Se pueden agregar al log y seguir "

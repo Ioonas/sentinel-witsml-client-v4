@@ -56,3 +56,14 @@ def test_editing_keeps_values(world):
     src = source(world, destinations=[d])
     ed = DestinationEditor(None, world["ctrl"], src, d)
     assert ed.destination() == d and ed.save_btn.isEnabled()
+
+
+def test_destination_units_are_shown_and_can_be_cleared(world):
+    from features.transmission.presentation.destination_editor import DestinationEditor
+    from features.wits0_ingestion.domain.destinations import Destination
+    d = Destination("Cliente", well="W", wellbore="B", log="L", units={"ROPA": "s/m"})
+    ed = DestinationEditor(None, world["ctrl"], source(world), d)
+    assert not ed.units_row.isHidden() and "ROPA en s/m" in ed.units_label.text()
+    assert ed.destination().units == {"ROPA": "s/m"}
+    ed.clear_units_btn.click()
+    assert ed.destination().units == {} and ed.units_row.isHidden()

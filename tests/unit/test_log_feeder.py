@@ -159,3 +159,17 @@ def test_frames_before_prepare_survive_an_existing_log(port):
     assert feeder.pending == 1
     feeder.on_frame({"0110": "100.5", "0113": "1"}, NOW)  # sigue exigiendo avanzar
     assert feeder.pending == 1
+
+
+def test_existing_log_with_other_units_is_caught_before_sending(port):
+    from features.channel_mapping.domain.unit_check import unit_mismatches
+    port.objects[ObjectType.LOG]["L"] = ("W", "B")
+    header = WmlsResponse(WmlsResult(1), '<logs xmlns="http://www.witsml.org/schemas/1series" version="1.4.1.1">'
+                          '<log uid="L"><logCurveInfo uid="DMEA"><mnemonic>DMEA</mnemonic><unit>m</unit></logCurveInfo>'
+                          '<logCurveInfo uid="ROPA"><mnemonic>ROPA</mnemonic><unit>ft/h</unit></logCurveInfo>'
+                          '</log></logs>')
+    original = port.get_from_store
+    port.get_from_store = lambda t, q, o="": header if "header-only" in o else original(t, q, o)
+    with pytest.raises(ValueError) as exc:
+        LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000)).prepare()
+    assert unit_mismatches(str(exc.value)) == [("ROPA", "m/h", "ft/h")]

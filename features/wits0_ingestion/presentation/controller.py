@@ -17,7 +17,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from features.channel_mapping.domain.routing import ChannelRoute, clean_routes, route_problems, routed
 from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
 from features.channel_mapping.domain.mapping import MappingProfile
-from features.channel_mapping.domain.mapping import WITS_NULL_TEXT
+from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, for_destination
 from features.wits0_ingestion.adapters import serial_tools
 from features.wits0_ingestion.adapters.transports import make_transport
 from features.wits0_ingestion.domain.frames import FrameAssembler
@@ -697,6 +697,7 @@ class Wits0Controller(QObject):
         cfg = self.source(source)
         channels = effective_channels(cfg, dest, profile) if cfg else dest.channels
         effective = routed(profile.subset(channels), cfg.routes) if cfg else profile.subset(channels)
+        effective = for_destination(effective, dest.units)  # unidades propias del destino
         feeder = LogFeeder(port, effective, target, DataObjectCap(),
                            index_offset=dest.depth_offset, buffer=buffer)
 

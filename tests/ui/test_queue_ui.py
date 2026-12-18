@@ -300,3 +300,28 @@ def test_how_to_fix_from_the_rejection_bar_and_quarantine_dialog(world):
     q.requeue()
     run(w, 3)
     assert q.batches.count() == 0 and w["ctrl"].queued("Equipo") == 0
+
+
+def test_unit_rejection_is_fixed_by_sending_in_the_log_units(world):
+    from features.error_fixes.application.fix_service import FixService
+    w = world
+    sent_xml = []
+    original = w["port"].update_in_store
+    w["port"].update_in_store = lambda t, x, o="": (sent_xml.append(x), original(t, x, o))[1]
+    w["ctrl"].start("Equipo")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    run(w)
+    w["port"].fail_next["update"] = WmlsResult(-452, "unidad de 'ROPA' en unitList ('min/m') no coincide con "
+                                                    "logCurveInfo ('s/m')")
+    feed(w, 100)
+    run(w, 3)
+    fx = FixService(w["ctrl"])
+    diagnosis, rows, _ = fx.rejected_batch("Equipo", "Respaldo")
+    assert [f.id for f in diagnosis.fixes] == ["use_log_units"]
+    summary = fx.fix_rejected("Equipo", "Respaldo", "use_log_units")
+    assert "ROPA" in summary and "s/m" in summary
+    assert w["ctrl"].source("Equipo").destinations[0].units == {"ROPA": "s/m"}
+    run(w, 3)
+    assert w["ctrl"].queued("Equipo") == 0
+    sent = sent_xml[-1]
+    assert "s/m" in sent and "<data>100,,,300," in sent  # 5 min/m = 300 s/m

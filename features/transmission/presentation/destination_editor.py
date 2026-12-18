@@ -106,6 +106,21 @@ class DestinationEditor(QDialog):
         off.addRow("Desplazamiento de profundidad", self.depth_offset)
         self.depth_offset.setEnabled(bool(self.profile and not self.profile.is_time))
         wf.addLayout(off)
+        # Unidades propias: se crean desde «Cómo corregirlo» cuando el log del destino usa otra unidad.
+        self._units = dict(d.units)
+        self.units_row = QWidget()
+        ur = QHBoxLayout(self.units_row)
+        ur.setContentsMargins(0, 0, 0, 0)
+        self.units_label = QLabel()
+        self.units_label.setObjectName("Muted")
+        self.units_label.setWordWrap(True)
+        self.clear_units_btn = QPushButton("Quitar")
+        self.clear_units_btn.setToolTip("Enviar estas curvas en la unidad del perfil")
+        self.clear_units_btn.clicked.connect(self._clear_units)
+        ur.addWidget(self.units_label, 1)
+        ur.addWidget(self.clear_units_btn)
+        wf.addWidget(self.units_row)
+        self._show_units()
         root.addWidget(where)
 
         chans = QGroupBox("Canales")
@@ -221,6 +236,16 @@ class DestinationEditor(QDialog):
 
     # ---- resultado ----------------------------------------------------------------
 
+    def _show_units(self) -> None:
+        text = ", ".join(f"{m} en {u}" for m, u in sorted(self._units.items()))
+        self.units_label.setText(f"Unidades del log de este destino: {text}. Se convierten solo para él." if text else "")
+        self.units_row.setVisible(bool(self._units))
+
+    def _clear_units(self) -> None:
+        self._units = {}
+        self._show_units()
+        self._validate()
+
     def destination(self) -> Destination:
         server = self._server()
         return Destination(
@@ -229,7 +254,7 @@ class DestinationEditor(QDialog):
             well=self.well.text().strip(), wellbore=self.wellbore.text().strip(), log=self.log.text().strip(),
             log_name=self.log_name.text().strip(), channels=self._checked() if self.own_channels.isChecked() else [],
             depth_offset=self.depth_offset.value(), enabled=self.enabled.isChecked(),
-            server=server.name if server else "")
+            server=server.name if server else "", units=dict(self._units))
 
     def _validate(self) -> None:
         d = self.destination()
