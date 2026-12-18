@@ -173,3 +173,10 @@ def test_existing_log_with_other_units_is_caught_before_sending(port):
     with pytest.raises(ValueError) as exc:
         LogFeeder(port, PROFILE, TARGET, DataObjectCap(100, 1000)).prepare()
     assert unit_mismatches(str(exc.value)) == [("ROPA", "m/h", "ft/h")]
+
+
+def test_feeder_counts_values_outside_the_valid_range(port):
+    p = MappingProfile("p", "depth", "0110", "DMEA", "m", [ChannelMapping("0113", "ROPA", "m/h", valid_max=100)])
+    feeder = LogFeeder(port, p, TARGET, DataObjectCap(100, 1000))
+    feeder.on_frame({"0110": "1", "0113": "5000"}, NOW)
+    assert feeder.stats.out_of_range == 1 and feeder.pending == 1

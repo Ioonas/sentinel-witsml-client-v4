@@ -257,3 +257,19 @@ def test_null_index_means_no_row():
 def test_time_profile_named_like_a_depth_curve_is_warned():
     p = MappingProfile("T", "time", "", "DMEA", "", [ChannelMapping("0113", "ROPA", "m/h")])
     assert any("tiempo" in w.lower() and "DMEA" in w for w in p.warnings())
+
+
+# ---- rango válido -------------------------------------------------------------------
+
+def test_values_outside_the_valid_range_are_sent_as_null_and_reported():
+    p = depth_profile(channels=[ChannelMapping("0121", "SPPA", "psi", source_unit="kPa", valid_min=0, valid_max=7500),
+                                ChannelMapping("0113", "ROPA", "m/h")])
+    out = []
+    assert build_row(p, {"0110": "1", "0121": "2", "0113": "4"}, NOW, out_of_range=out)[1] != ""
+    row = build_row(p, {"0110": "2", "0121": "-50", "0113": "4"}, NOW, out_of_range=out)
+    assert row[1] == "" and row[2] == "4" and out == ["SPPA"]
+
+
+def test_valid_range_must_be_ordered():
+    p = depth_profile(channels=[ChannelMapping("0113", "ROPA", "m/h", valid_min=10, valid_max=5)])
+    assert any("rango" in e.lower() for e in p.errors())

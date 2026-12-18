@@ -9,7 +9,7 @@ maxDataPoints; si falla, el lote vuelve a la cola para el siguiente intento.
 """
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict
+from typing import Dict, List
 
 from features.channel_mapping.domain.unit_check import mismatch_message
 from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, MappingProfile, RowBatcher, _fmt, build_row
@@ -45,6 +45,7 @@ class FeederStats:
     last_error: str = ""
     last_index: str = ""
     dropped: int = 0  # filas descartadas por rebasar la cola máxima
+    out_of_range: int = 0  # valores fuera del rango válido de su canal (se enviaron como nulo)
 
 
 class LogFeeder:
@@ -119,7 +120,9 @@ class LogFeeder:
 
     def on_frame(self, frame: Dict[str, str], now_utc: datetime) -> None:
         self.stats.frames += 1
-        row = build_row(self.profile, frame, now_utc)
+        bad: List[str] = []
+        row = build_row(self.profile, frame, now_utc, out_of_range=bad)
+        self.stats.out_of_range += len(bad)
         if row is None:
             self.stats.without_index += 1
             return

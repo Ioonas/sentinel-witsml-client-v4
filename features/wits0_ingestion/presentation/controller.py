@@ -27,6 +27,8 @@ from features.transmission_queue.application.spool_buffer import SpoolBuffer
 from features.transmission_queue.domain.volume import NORMAL, QueueLimits, VolumeReport, assess, describe
 from features.wits0_ingestion.application.fanout import READY as SENDER_READY, DestinationSender
 from features.wits0_ingestion.application.pipeline import Pipeline
+from features.wits0_ingestion.domain.not_sent import not_sent, not_sent_text
+from features.wits0_ingestion.application.shared_transport import SharedTransports, endpoint_key
 from features.transmission.domain.health import (
     AUTH,
     NO_PASSWORD,
@@ -137,6 +139,8 @@ class Wits0Controller(QObject):
         self.config = store.load()
         self._factory = transport_factory or (
             lambda cfg: make_transport(cfg, reconnect_seconds=self.config.settings.reconnect_s))
+        # Una conexión por equipo aunque varias transmisiones lo lean (ver shared_transport).
+        self._shared = SharedTransports(lambda cfg: self._factory(cfg))
         self._pipelines: Dict[str, Pipeline] = {}
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(MAX_SEND_THREADS)
@@ -755,7 +759,7 @@ class Wits0Controller(QObject):
     def _launch(self, cfg: SourceConfig, senders: List[DestinationSender]) -> None:
         name = cfg.name
         pipeline = Pipeline(
-            self._factory(cfg), senders,
+            self._shared.transport(cfg), senders,
             on_raw=lambda b: self.raw.emit(name, b.decode("latin-1")),
             on_frame=lambda f: self.frame.emit(name, f),
             on_status=lambda s, d: self.status.emit(name, s, d))
@@ -771,6 +775,11 @@ class Wits0Controller(QObject):
         if pipeline is None:
             return
         pipeline.stop()
+        pipeline.dispatch()
+        for sender in pipeline.senders:  # lo que llegó y no se envió, una entrada por destino
+            snap = sender.snapshot()
+            if not_sent(snap) or snap.get("out_of_range"):
+                self._audit_queue("RowsNotSent", not_sent_text(snap), f"{name} › {sender.destination.name}", -1)
         if pipeline.senders:
             # Lo que quedó en cola se intenta enviar antes de soltar la fuente.
             pipeline.dispatch()
@@ -780,6 +789,14 @@ class Wits0Controller(QObject):
         self.running_changed.emit(name, False)
         if not self._pipelines:
             self._timer.stop()
+
+    def shared_with(self, name: str) -> List[str]:
+        """Otras transmisiones recibiendo por la misma conexión que esta (mismo equipo y puerto)."""
+        cfg = self.source(name)
+        if cfg is None:
+            return []
+        key = endpoint_key(cfg)
+        return [n for n in self._pipelines if n != name and self.source(n) and endpoint_key(self.source(n)) == key]
 
     def stop_all(self) -> None:
         for name in list(self._pipelines):

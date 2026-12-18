@@ -41,6 +41,9 @@ class ChannelMapping:
     enabled: bool = True
     description: str = ""
     source_unit: str = ""           # «Llega en»; vacío: llega en la misma unidad que se envía
+    # Rango válido del valor enviado (en «Se envía en»); fuera de él se envía nulo. None: sin límite.
+    valid_min: Optional[float] = None
+    valid_max: Optional[float] = None
 
     def __post_init__(self) -> None:
         if self.source_unit == self.unit:
@@ -49,6 +52,10 @@ class ChannelMapping:
     @property
     def converts(self) -> bool:
         return bool(self.source_unit and self.unit and self.source_unit != self.unit)
+
+    def in_range(self, value: float) -> bool:
+        return ((self.valid_min is None or value >= self.valid_min)
+                and (self.valid_max is None or value <= self.valid_max))
 
     def sent_value(self, raw: float) -> Optional[float]:
         """Llega en → se envía en → offset. None si la conversión no es posible."""
@@ -148,6 +155,9 @@ class MappingProfile:
                     what = "es el del índice" if is_index else "está repetido"
                     errors.append(f"Canal {c.mnemonic}: el código {c.code} {what}.")
             seen_codes.add(c.code)
+            if c.valid_min is not None and c.valid_max is not None and c.valid_min > c.valid_max:
+                errors.append(f"Canal {c.mnemonic}: el rango válido va de {c.valid_min:g} a {c.valid_max:g}; "
+                              "el mínimo debe ser menor que el máximo.")
             if c.converts:
                 if not can_convert(c.source_unit, c.unit):
                     errors.append(f"Canal {c.mnemonic}: no se puede convertir {c.source_unit} a {c.unit}.")
@@ -262,8 +272,12 @@ def _time_index(profile: MappingProfile, frame: Dict[str, str], now_utc: datetim
 
 
 def build_row(profile: MappingProfile, frame: Dict[str, str], now_utc: datetime,
-              utc_offset_minutes: Optional[int] = None) -> Optional[List[str]]:
-    """Fila del log para una trama; None si la trama no trae un índice válido."""
+              utc_offset_minutes: Optional[int] = None,
+              out_of_range: Optional[List[str]] = None) -> Optional[List[str]]:
+    """
+    Fila del log para una trama; None si la trama no trae un índice válido. Un valor fuera del rango
+    válido de su canal va como nulo y su mnemónico se agrega a out_of_range.
+    """
     if profile.is_time:
         index = _time_index(profile, frame, now_utc, utc_offset_minutes)
     else:
@@ -275,6 +289,10 @@ def build_row(profile: MappingProfile, frame: Dict[str, str], now_utc: datetime,
     for c in profile.active():
         value = _number(frame.get(c.code, ""))
         sent = c.sent_value(value) if value is not None else None
+        if sent is not None and not c.in_range(sent):
+            if out_of_range is not None:
+                out_of_range.append(c.mnemonic)
+            sent = None
         row.append(_fmt(sent) if sent is not None else "")
     return row
 

@@ -57,3 +57,14 @@ def test_legacy_factor_can_be_removed(app):
 def test_null_sample_is_not_converted(app):
     d = UnitDialog(None, ChannelMapping("0121", "SPPA", "psi", source_unit="kPa", offset=1), live="-999.25")
     assert d.result.text() == "nulo: se envía vacío, sin convertir ni sumar offset"
+
+
+def test_valid_range_is_edited_and_previewed(app):
+    d = UnitDialog(None, ChannelMapping("0121", "SPPA", "psi", source_unit="kPa", valid_min=0, valid_max=7500),
+                   live="60000")
+    assert d.range_min.text() == "0" and d.range_max.text() == "7500" and "psi" in d.range_unit.text()
+    assert "fuera del rango" in d.result.text()
+    d.range_max.setText("")
+    assert d.result.text().endswith("psi") and d.channel().valid_max is None
+    d.range_min.setText("10"); d.range_max.setText("5")
+    assert not d.ok_btn.isEnabled() and "rango" in d.problem.text().lower()

@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from features.channel_mapping.domain.catalog import describe_code
 from features.channel_mapping.domain.mapping import wits_value
+from features.wits0_ingestion.domain.not_sent import not_sent, not_sent_text
 from features.channel_mapping.domain.routing import live_candidates, route_problems
 from features.transmission.domain.health import COLORS as HEALTH_COLORS
 from features.transmission.presentation.route_dialog import RouteDialog
@@ -481,7 +482,10 @@ class TransmissionPanel(QWidget):
         self.stop_btn.setEnabled(running)
         f = self.cards["fuente"]
         f.value.setText(TRANSPORT_LABELS[cfg.kind])
-        f.detail.setText(self._address(cfg))
+        shared = self.c.shared_with(cfg.name) if running else []
+        f.detail.setText(self._address(cfg) + (f"\nComparte la conexión con {', '.join(shared)}" if shared else ""))
+        f.detail.setToolTip("Una sola conexión al equipo: las transmisiones que lo leen reciben los mismos datos."
+                            if shared else "")
         m = self.cards["mapeo"]
         m.combo.blockSignals(True)
         m.combo.clear()
@@ -763,11 +767,16 @@ class TransmissionPanel(QWidget):
             key = "" if d.use_panel_connection else d.server
             health = self.c.health_of(key) if hasattr(self.c, "health_of") else None
             server = "● " + (d.server or d.server_label() if not d.use_panel_connection else "Panel Servidor WMLS")
-            cells = [d.name, text, "—" if s.get("sent_rows") is None else str(s["sent_rows"]), queued,
+            skipped = not_sent(s)
+            sent_text = "—" if s.get("sent_rows") is None else str(s["sent_rows"])
+            if skipped:
+                sent_text += f" · {skipped} sin enviar"
+            cells = [d.name, text, sent_text, queued,
                      f"{len(channels)}/{total}" + (" · propios" if d.channels else ""), server, where]
             tips = {6: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
                     1: s.get("message") or (" ".join(missing) if missing else text),
-                    2: f"Último índice enviado: {s.get('last_index') or '—'}",
+                    2: f"Último índice enviado: {s.get('last_index') or '—'}"
+                       + (f"\nNo enviadas: {not_sent_text(s)}" if not_sent_text(s) else ""),
                     3: full + (f" · {s['quarantined']} filas en cuarentena" if s.get("quarantined") else ""),
                     5: (f"{health.label()}" + (f" · {health.message}" if health.message else "")
                         + (f" · comprobado a las {health.checked_at}" if health.checked_at else ""))

@@ -302,3 +302,27 @@ def test_destination_test_reports_what_it_found(world):
     w["ctrl"].test_destination(missing, None, lambda ok, msg: results.append((ok, msg)))
     spin(w["app"], w["ctrl"], w["wmls"])
     assert not results[-1][0] and "NOPE" in results[-1][1]
+
+
+def test_rows_not_sent_are_visible_and_audited_on_stop(world):
+    from features.transmission.presentation.transmission_panel import TransmissionPanel
+    w = world
+    w["ctrl"].audit = audit = _Audit()
+    w["wmls"].connect_to("https://panel", "u", "p")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    w["ctrl"].save_source(source(PRINCIPAL))
+    p = TransmissionPanel(w["ctrl"])
+    p.select("Equipo")
+    p.tabs.setCurrentIndex(1)
+    w["ctrl"].start("Equipo")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    feed(w, 100, 101, 99, 98)                                   # repaso: 99 y 98 no avanzan
+    w["transports"][-1].on_bytes(b"&&\r\n0113 5\r\n!!")         # sin índice
+    run(w)
+    cell = p.dest_table.item(0, 2)
+    assert cell.text() == "2 · 3 sin enviar"
+    assert "2 por repaso" in cell.toolTip() and "1 sin índice" in cell.toolTip()
+    w["ctrl"].stop("Equipo")
+    w["ctrl"].wait()
+    notes = [e for e in audit.entries if e.operation == "RowsNotSent"]
+    assert len(notes) == 1 and "2 por repaso" in notes[0].detail and notes[0].uid == "Equipo › Principal"

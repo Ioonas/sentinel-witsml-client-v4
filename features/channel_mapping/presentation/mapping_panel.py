@@ -1,8 +1,9 @@
 """Panel "Mapeo de canales": perfiles que convierten códigos WITS0 en curvas de log."""
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QComboBox,
     QCompleter,
@@ -48,6 +49,8 @@ _COLUMN_TIPS = {COL_ARRIVES: "Unidad en la que el equipo manda el dato; vacío: 
                 COL_SENDS: "Unidad de la curva en el servidor (diccionario WITSML)",
                 COL_OFFSET: "Calibración: se suma después de convertir, en la unidad «Se envía en»"}
 _FACTOR = Qt.ItemDataRole.UserRole  # factor heredado de perfiles anteriores (en la celda «Llega en»)
+_RANGE = Qt.ItemDataRole.UserRole  # (mín, máx) del rango válido (en la celda «Offset»)
+_MARK = Qt.ItemDataRole.UserRole + 7  # "error" en el mnemónico de una fila con errores
 
 
 class _ArrivesDelegate(QStyledItemDelegate):
@@ -562,6 +565,7 @@ class MappingPanel(QWidget):
         for c, v in enumerate(values, start=1):
             self.channels.setItem(r, c, QTableWidgetItem(v))
         self.channels.item(r, COL_ARRIVES).setData(_FACTOR, ch.factor)
+        self.channels.item(r, COL_OFFSET).setData(_RANGE, (ch.valid_min, ch.valid_max))
         if ch.code:
             self.channels.item(r, COL_CODE).setToolTip(describe_code(ch.code))
         self._row_tips(r)
@@ -576,6 +580,12 @@ class MappingPanel(QWidget):
         if factor != 1.0:
             tip += f"\nFactor heredado ×{factor:g}: quítalo en «Unidad y offset…»."
         arrives.setToolTip(tip)
+        offset_item = self.channels.item(r, COL_OFFSET)
+        lo, hi = (offset_item.data(_RANGE) or (None, None)) if offset_item is not None else (None, None)
+        if offset_item is not None:
+            rng = ("" if lo is None and hi is None else
+                   f"\nRango válido: {'—' if lo is None else f'{lo:g}'} a {'—' if hi is None else f'{hi:g}'} {unit}")
+            offset_item.setToolTip("Se suma después de convertir, en la unidad «Se envía en»." + rng)
 
     def _add_row(self) -> None:
         self._append_row(ChannelMapping("", "", ""))
@@ -635,12 +645,15 @@ class MappingPanel(QWidget):
             active = self.channels.item(r, 0)
             unit, src = self._cell(r, COL_SENDS), self._cell(r, COL_ARRIVES)
             arrives = self.channels.item(r, COL_ARRIVES)
+            offset_item = self.channels.item(r, COL_OFFSET)
+            lo, hi = (offset_item.data(_RANGE) if offset_item is not None and offset_item.data(_RANGE) else (None, None))
             channels.append(ChannelMapping(
                 code=self._cell(r, COL_CODE), mnemonic=self._cell(r, COL_MNEMONIC), unit=unit,
                 factor=float(arrives.data(_FACTOR) or 1.0) if arrives else 1.0,
                 offset=_num(self._cell(r, COL_OFFSET), 0.0),
                 enabled=bool(active) and active.checkState() == Qt.CheckState.Checked,
-                description=self._cell(r, COL_DESC), source_unit=src if src != unit else ""))
+                description=self._cell(r, COL_DESC), source_unit=src if src != unit else "",
+                valid_min=lo, valid_max=hi))
         return MappingProfile(
             name=self.name.text().strip(), index_kind="time" if is_time else "depth",
             index_code=self.index_code.text().strip(), index_mnemonic=self.index_mnemonic.text().strip(),
@@ -668,12 +681,33 @@ class MappingPanel(QWidget):
             errors.insert(0, f"Ya existe un perfil llamado «{profile.name}».")
         self.errors.setText("\n".join(f"• {e}" for e in errors[:8]))
         self.errors.setVisible(bool(errors))
+        self._mark_rows(errors)
         warnings = profile.warnings()
         self.warnings.setText("\n".join(f"• {w}" for w in warnings[:4]))
         self.warnings.setVisible(bool(warnings))
         self._has_errors = bool(errors)
         self._update_dirty()
         self._update_lock()
+
+    def _mark_rows(self, errors: List[str]) -> None:
+        """La fila de cada error «Canal X: …» se marca en la tabla, con el error en su tooltip."""
+        by_mnemonic: Dict[str, List[str]] = {}
+        for e in errors:
+            if e.startswith("Canal ") and ":" in e:
+                by_mnemonic.setdefault(e[6:e.index(":")].strip(), []).append(e)
+        from PySide6.QtWidgets import QApplication
+        from ui.styles.tokens import palette_named
+        danger = QColor(palette_named(QApplication.instance().property("theme_name") or "dark").danger_text)
+        loading, self._loading = self._loading, True
+        for r in range(self.channels.rowCount()):
+            item = self.channels.item(r, COL_MNEMONIC)
+            if item is None:
+                continue
+            found = by_mnemonic.get(item.text().strip())
+            item.setData(_MARK, "error" if found else None)
+            item.setToolTip("\n".join(found) if found else "")
+            item.setForeground(QBrush(danger) if found and danger is not None else QBrush())
+        self._loading = loading
 
     def _save(self) -> None:
         if self._locked_by():
@@ -710,11 +744,16 @@ class MappingPanel(QWidget):
 
     def _live_for(self, code: str):
         """(valor actual, fuente) de una fuente que use este perfil, si llegó en la última trama."""
-        for s in self.c.sources:
-            if s.profile_name == self._current:
-                value = self.c.last_frame(s.name).get(s.physical(code))
-                if value is not None:
-                    return value, s.name
+        sources = sorted(self.c.sources, key=lambda s: s.profile_name != self._current)  # primero las del perfil
+        for s in sources:
+            physical = s.physical(code) if s.profile_name == self._current else code
+            value = self.c.last_frame(s.name).get(physical)
+            if value is not None:
+                return value, s.name
+        for name in getattr(self.c, "_last_frames", {}):  # fuentes que reciben sin estar configuradas aquí
+            value = self.c.last_frame(name).get(code)
+            if value is not None:
+                return value, name
         return None, ""
 
     def unit_dialog(self, row: int) -> UnitDialog:
@@ -735,6 +774,7 @@ class MappingPanel(QWidget):
         for col, value in ((COL_ARRIVES, ch.source_unit), (COL_SENDS, ch.unit), (COL_OFFSET, _num_text(ch.offset))):
             self.channels.item(row, col).setText(value)
         self.channels.item(row, COL_ARRIVES).setData(_FACTOR, ch.factor)
+        self.channels.item(row, COL_OFFSET).setData(_RANGE, (ch.valid_min, ch.valid_max))
         self._row_tips(row)
         self._loading = False
         self._validate()

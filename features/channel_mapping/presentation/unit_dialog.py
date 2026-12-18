@@ -78,6 +78,19 @@ class UnitDialog(QDialog):
         form.addRow("", self.relation)
         form.addRow("", self.legacy)
         form.addRow("Offset", offset_row)
+        self.range_min = QLineEdit("" if channel.valid_min is None else _num_text(channel.valid_min))
+        self.range_max = QLineEdit("" if channel.valid_max is None else _num_text(channel.valid_max))
+        for w, tip in ((self.range_min, "Mínimo"), (self.range_max, "Máximo")):
+            w.setPlaceholderText("sin límite")
+            w.setToolTip(f"{tip} del valor enviado. Fuera del rango se envía nulo (sensor dañado, trama "
+                         "cortada). Vacío: sin límite.")
+        self.range_unit = QLabel()
+        range_row = QHBoxLayout()
+        range_row.addWidget(self.range_min, 1)
+        range_row.addWidget(QLabel("a"))
+        range_row.addWidget(self.range_max, 1)
+        range_row.addWidget(self.range_unit)
+        form.addRow("Rango válido", range_row)
         root.addLayout(form)
 
         test = QFormLayout()
@@ -117,6 +130,8 @@ class UnitDialog(QDialog):
         self.offset.textChanged.connect(self._refresh)
         self.sample.textChanged.connect(self._refresh)
         self.legacy.toggled.connect(self._refresh)
+        self.range_min.textChanged.connect(self._refresh)
+        self.range_max.textChanged.connect(self._refresh)
         self._refresh()
 
     def _fill_arrives(self, keep: str) -> None:
@@ -135,7 +150,8 @@ class UnitDialog(QDialog):
         unit, src = self.sends.currentText().strip(), self.arrives.currentText().strip()
         factor = 1.0 if self.legacy.isChecked() else self._channel.factor
         return replace(self._channel, unit=unit, source_unit=src if src and src != unit else "",
-                       offset=_number(self.offset.text()) or 0.0, factor=factor)
+                       offset=_number(self.offset.text()) or 0.0, factor=factor,
+                       valid_min=_number(self.range_min.text()), valid_max=_number(self.range_max.text()))
 
     def _refresh(self) -> None:
         unit, src = self.sends.currentText().strip(), self.arrives.currentText().strip()
@@ -144,8 +160,14 @@ class UnitDialog(QDialog):
             problems.append(f"No se puede convertir {src} a {unit}: son magnitudes distintas.")
         if _number(self.offset.text() or "0") is None:
             problems.append(f"El offset «{self.offset.text()}» no es un número.")
+        lo, hi = (w.text().strip() for w in (self.range_min, self.range_max))
+        if (lo and _number(lo) is None) or (hi and _number(hi) is None):
+            problems.append("El rango válido debe ser numérico (o vacío).")
+        elif lo and hi and _number(lo) > _number(hi):
+            problems.append("En el rango válido el mínimo debe ser menor que el máximo.")
         self.relation.setText(relation(src, unit) if src and src != unit else "Sin conversión.")
         self.offset_unit.setText(unit or "(sin unidad)")
+        self.range_unit.setText(unit)
         self.rule.setText(f"Valor enviado = convertir(valor que llega) + offset. El offset está en "
                           f"{unit or 'la unidad que se envía'}.")
         self.problem.setText(" ".join(problems))
@@ -158,6 +180,10 @@ class UnitDialog(QDialog):
         if problems or raw is None:
             self.result.setText("—")
             return
-        sent = self.channel().sent_value(raw)
+        ch = self.channel()
+        sent = ch.sent_value(raw)
+        if sent is not None and not ch.in_range(sent):
+            self.result.setText(f"{_show(sent)} {unit}: fuera del rango válido, se envía nulo")
+            return
         self.result.setText(f"{_show(sent)} {unit}".strip() if sent is not None
                             else "nulo (no se puede convertir este valor)")

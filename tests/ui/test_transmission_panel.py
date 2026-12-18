@@ -176,3 +176,27 @@ def test_first_run_guides_the_steps_in_order(world):
     p.open_mapping.connect(lambda: asked.append(True))
     p.empty.rows["perfil"][1].click()
     assert asked == [True]
+
+
+def test_duplicated_transmission_shares_the_connection_and_says_so(world):
+    from tests.ui.test_wits0_panels import spin
+    c = world["ctrl"]
+    made = []
+    from tests.unit.test_pipeline import FakeTransport
+    c._factory = lambda cfg: (made.append(FakeTransport()), made[-1])[1]
+    c.save_source(SourceConfig("Equipo", TransportKind.TCP_CLIENT, host="10.20.0.12", port=5000))
+    c.save_source(SourceConfig("Equipo · Lodos", TransportKind.TCP_CLIENT, host="10.20.0.12", port=5000))
+    frames = []
+    c.frame.connect(lambda n, f: frames.append(n))
+    c.start("Equipo")
+    c.start("Equipo · Lodos")
+    assert len(made) == 1 and c.shared_with("Equipo · Lodos") == ["Equipo"]
+    made[0].on_bytes(b"&&\r\n0110100\r\n!!\r\n")
+    assert sorted(frames) == ["Equipo", "Equipo · Lodos"]
+    p = TransmissionPanel(c)
+    p.select("Equipo · Lodos")
+    assert "Comparte la conexión con Equipo" in p.cards["fuente"].detail.text()
+    c.stop("Equipo")
+    assert not made[0].stopped
+    c.stop("Equipo · Lodos")
+    assert made[0].stopped

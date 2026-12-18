@@ -141,4 +141,5 @@ class DestinationSender:
                 "log": self.destination.log, "state": self.state, "message": self.message,
                 "sent_rows": s.sent_rows, "batches": s.batches, "pending": self.feeder.pending + self._inbox.qsize(),
                 "errors": self.errors, "dropped": s.dropped, "latency_ms": self.latency_ms,
-                "last_index": s.last_index, "out_of_order": s.out_of_order}
+                "last_index": s.last_index, "out_of_order": s.out_of_order, "without_index": s.without_index,
+                "out_of_range": s.out_of_range}

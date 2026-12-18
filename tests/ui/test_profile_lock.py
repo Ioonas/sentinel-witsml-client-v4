@@ -2,6 +2,7 @@
 import pytest
 
 pytest.importorskip("PySide6")
+from PySide6.QtCore import Qt  # noqa: E402
 from features.channel_mapping.presentation.mapping_panel import MappingPanel  # noqa: E402
 from tests.ui.test_destinations_ui import source, world  # noqa: E402,F401
 from tests.ui.test_wits0_panels import app, spin  # noqa: E402,F401
@@ -85,3 +86,28 @@ def test_transmission_profile_selector_is_disabled_while_receiving(world):
     w["ctrl"].start("Equipo")
     spin(w["app"], w["ctrl"], w["wmls"])
     assert not combo.isEnabled() and "Detén" in combo.toolTip()
+
+
+def test_panel_keeps_the_valid_range_and_marks_rows_with_errors(world):
+    from features.channel_mapping.domain.mapping import ChannelMapping
+    from features.channel_mapping.presentation.mapping_panel import COL_MNEMONIC
+    w = world
+    panel = MappingPanel(w["ctrl"])
+    panel.show_profile("Depth_RN")
+    ch = panel._read_form().channels[0]
+    from dataclasses import replace
+    panel.set_row_channel(0, replace(ch, valid_min=0.0, valid_max=10.0))
+    assert (panel._read_form().channels[0].valid_min, panel._read_form().channels[0].valid_max) == (0.0, 10.0)
+    panel.set_row_channel(0, replace(ch, source_unit="psi"))  # magnitud distinta: error en esa fila
+    item = panel.channels.item(0, COL_MNEMONIC)
+    assert "no se puede convertir" in item.toolTip() and item.data(Qt.ItemDataRole.UserRole + 7) == "error"
+
+
+def test_unit_dialog_uses_any_receiving_source_when_none_uses_the_profile(world):
+    w = world
+    w["ctrl"]._remember_frame("Otro equipo", {"0110": "1", "0121": "2800"})
+    panel = MappingPanel(w["ctrl"])
+    panel.show_profile("Depth_RN")
+    row = next(i for i, c in enumerate(panel._read_form().channels) if c.code == "0121")
+    dlg = panel.unit_dialog(row)
+    assert dlg.sample.text() == "2800" and "Otro equipo" in dlg.sample.toolTip()
