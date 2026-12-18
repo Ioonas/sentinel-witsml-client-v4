@@ -86,15 +86,20 @@ def test_panel_columns_catalog_fill_and_unit_dialog_with_live_value(world):
     assert panel.channels.item(row, COL_OFFSET).text() == "3" and panel.is_dirty
 
 
-def test_transmission_profile_selector_is_disabled_while_receiving(world):
+def test_transmission_profile_selector_is_disabled_only_while_sending(world):
     from features.transmission.presentation.transmission_panel import TransmissionPanel
     w = world
     w["ctrl"].save_source(source())
     panel = TransmissionPanel(w["ctrl"])
     combo = panel.cards["mapeo"].combo
     assert combo.isEnabled()
-    w["ctrl"].start("Equipo")
+    w["ctrl"].start("Equipo")  # solo recibe y graba: el perfil se puede elegir
     spin(w["app"], w["ctrl"], w["wmls"])
+    assert combo.isEnabled()
+    w["ctrl"].stop("Equipo")
+    w["ctrl"].delete_source("Equipo")
+    _start(w)
+    panel.select("Equipo")
     assert not combo.isEnabled() and "Detén" in combo.toolTip()
 
 

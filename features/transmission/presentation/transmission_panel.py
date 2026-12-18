@@ -12,6 +12,9 @@ from typing import Dict, List, Optional
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QFileDialog,
+    QToolButton,
     QMenu,
     QComboBox,
     QFrame,
@@ -99,7 +102,7 @@ class StepCard(QFrame):
 
 
 class FirstSteps(QFrame):
-    """Guía del primer arranque: servidor → perfil → fuente → destinos, con lo ya hecho marcado."""
+    """Guía del primer arranque: fuente → perfil → servidor → destinos (recibir primero), con lo hecho marcado."""
 
     def __init__(self, panel: "TransmissionPanel") -> None:
         super().__init__()
@@ -110,18 +113,22 @@ class FirstSteps(QFrame):
         title = QLabel("Para empezar a transmitir")
         title.setObjectName("Subtitle")
         lay.addWidget(title)
-        hint = QLabel("Cuatro pasos; puedes hacerlos en cualquier orden. Lo hecho se marca solo.")
+        hint = QLabel("Cuatro pasos; puedes hacerlos en cualquier orden y lo hecho se marca solo. Si el equipo ya "
+                      "transmite, empieza por la fuente: lo que llega se graba y lo envías cuando el mapeo esté listo.")
         hint.setObjectName("Muted")
+        hint.setWordWrap(True)
         lay.addWidget(hint)
         self.rows = {}
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(12)
         steps = [
-            ("servidor", "Servidor de destino", "Agrega un servidor con su cuenta, o conecta el panel Servidor WMLS.",
-             "Agregar servidor…"),
-            ("perfil", "Perfil de mapeo", "Convierte los códigos WITS0 en curvas del log.", "Crear perfil…"),
-            ("fuente", "Fuente WITS0", "La conexión con el equipo de campo (TCP, UDP o puerto serie).", "Nueva fuente…"),
+            ("fuente", "Fuente WITS0", "La conexión con el equipo de campo (TCP, UDP o puerto serie). Al iniciarla "
+             "empieza a grabar lo que llega.", "Nueva fuente…"),
+            ("perfil", "Perfil de mapeo", "Convierte los códigos WITS0 en curvas del log; con la fuente recibiendo, "
+             "el asistente propone los canales que llegan.", "Crear perfil…"),
+            ("servidor", "Servidor de destino", "Un servidor con su cuenta y contraseña, o el panel Servidor WMLS "
+             "conectado.", "Agregar servidor…"),
             ("destinos", "Destinos", "Con la fuente creada, elige aquí su perfil, los canales y a qué servidores "
              "enviar.", ""),
         ]
@@ -139,7 +146,11 @@ class FirstSteps(QFrame):
             self.rows[key] = (mark, btn)
         grid.setColumnStretch(1, 1)
         lay.addLayout(grid)
+        self.guide_btn = QPushButton("¿Cómo funciona?")
+        self.guide_btn.setToolTip("Cómo funciona · los dos caminos para transmitir: recibir primero o configurar primero")
+        lay.addWidget(self.guide_btn, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addStretch(1)
+        self.guide_btn.clicked.connect(panel.open_guide)
         self.rows["servidor"][1].clicked.connect(self._add_server)
         self.rows["perfil"][1].clicked.connect(panel.open_mapping.emit)
         self.rows["fuente"][1].clicked.connect(panel._new_source)
@@ -148,7 +159,7 @@ class FirstSteps(QFrame):
         c = self.panel.c
         done = {"servidor": bool(c.servers) or c.wmls.is_connected, "perfil": bool(c.profiles),
                 "fuente": bool(c.sources), "destinos": any(s.destinations for s in c.sources)}
-        first = next((k for k in ("servidor", "perfil", "fuente", "destinos") if not done[k]), None)
+        first = next((k for k in ("fuente", "perfil", "servidor", "destinos") if not done[k]), None)
         for key, (mark, btn) in self.rows.items():
             mark.setText("✓" if done[key] else "○")
             mark.setObjectName("Success" if done[key] else "Muted")
@@ -165,6 +176,7 @@ class FirstSteps(QFrame):
         if dlg.exec():
             try:
                 self.panel.c.put_server(dlg.server())
+                dlg.apply_password(self.panel.c)
             except ValueError as exc:
                 QMessageBox.warning(self, "Servidor", str(exc))
         self.refresh()
@@ -212,6 +224,11 @@ class TransmissionPanel(QWidget):
         self.badge.setObjectName("Badge")
         self.start_btn, self.stop_btn = QPushButton("Iniciar"), QPushButton("Detener")
         self.start_btn.setObjectName("Primary")
+        # Recibir primero: con la fuente recibiendo (y grabando), «Transmitir…» empieza a enviar sin cortarla.
+        self.transmit_btn = QPushButton("Transmitir…")
+        self.transmit_btn.setObjectName("Primary")
+        self.stop_sending_btn = QPushButton("Dejar de transmitir")
+        self.guide_btn = QToolButton()
         head.addWidget(self.name_label)
         head.addStretch(1)
         head.addWidget(self.badge)
@@ -219,9 +236,17 @@ class TransmissionPanel(QWidget):
         self.duplicate_btn.setToolTip("Copia conexión, perfil, canales y destinos a una fuente nueva "
                                       "(cada destino de la copia elige su propio log).")
         head.addWidget(self.duplicate_btn)
+        head.addWidget(self.guide_btn)
         head.addWidget(self.start_btn)
+        head.addWidget(self.transmit_btn)
+        head.addWidget(self.stop_sending_btn)
         head.addWidget(self.stop_btn)
         rv.addLayout(head)
+        self.missing = QLabel()  # qué falta para transmitir (hasta que se pueda)
+        self.missing.setObjectName("Muted")
+        self.missing.setWordWrap(True)
+        self.missing.hide()
+        rv.addWidget(self.missing)
         self.applies_note = QLabel()
         self.applies_note.setObjectName("Warning")
         self.applies_note.setWordWrap(True)
@@ -239,6 +264,26 @@ class TransmissionPanel(QWidget):
             "canales": StepCard(3, "Canales", "Elegir canales"),
             "destinos": StepCard(4, "Destinos", "Agregar destino…"),
         }
+        fuente = self.cards["fuente"]
+        self.recording_label = QLabel()
+        self.recording_label.setObjectName("Muted")
+        self.recording_label.setWordWrap(True)
+        fuente.body.addWidget(self.recording_label)
+        rec_row = QHBoxLayout()
+        self.resume_check = QCheckBox("Reanudar al abrir")
+        self.resume_check.setToolTip("Si estaba en marcha al cerrar la app (corte de luz, reinicio), arranca sola al "
+                                     "abrirla. Detenerla a mano evita que se reanude.")
+        rec_row.addWidget(self.resume_check)
+        rec_row.addStretch(1)
+        self.recording_btn = QToolButton()
+        self.recording_btn.setText("Grabación")
+        self.recording_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.recording_menu = QMenu(self.recording_btn)
+        self.export_recording_action = self.recording_menu.addAction("Exportar lo grabado…")
+        self.delete_recording_action = self.recording_menu.addAction("Borrar lo grabado…")
+        self.recording_btn.setMenu(self.recording_menu)
+        rec_row.addWidget(self.recording_btn)
+        fuente.body.addLayout(rec_row)
         mapping = self.cards["mapeo"]
         mapping.combo = QComboBox()
         mapping.body.insertWidget(0, mapping.combo)
@@ -387,6 +432,15 @@ class TransmissionPanel(QWidget):
         self.duplicate_btn.clicked.connect(self.duplicate)
         self.sources.currentItemChanged.connect(lambda *_: self.next_step.hide())
         self.start_btn.clicked.connect(lambda: self.c.start(self.selected()) if self.selected() else None)
+        self.transmit_btn.clicked.connect(self.open_transmit)
+        self.stop_sending_btn.clicked.connect(
+            lambda: self.c.stop_sending(self.selected()) if self.selected() else None)
+        self.guide_btn.clicked.connect(self.open_guide)
+        self.resume_check.toggled.connect(self._resume_toggled)
+        self.export_recording_action.triggered.connect(self.export_recording)
+        self.delete_recording_action.triggered.connect(self.delete_recording)
+        if hasattr(self.c, "metrics"):  # lo grabado crece: se refresca la línea de la tarjeta Fuente
+            self.c.metrics.connect(lambda name, *_: self._show_recording() if name == self.selected() else None)
         self.stop_btn.clicked.connect(lambda: self.c.stop(self.selected()) if self.selected() else None)
         self.c.sources_changed.connect(self._reload)
         self.c.profiles_changed.connect(self._show)   # perfiles nuevos, renombrados o importados
@@ -404,7 +458,12 @@ class TransmissionPanel(QWidget):
 
         apply_icons(self, (
             ("new_source_btn", "plus", "Nueva fuente · crea una fuente WITS0 y su transmisión", False),
-            ("start_btn", "play", "Iniciar · empieza a recibir de la fuente y a transmitir", False),
+            ("start_btn", "play", "Iniciar · empieza a recibir y a grabar; si ya tiene perfil y destino, también "
+                                  "transmite", False),
+            ("transmit_btn", "send", "Transmitir · empieza a enviar sin cortar la recepción, desde ahora o desde lo "
+                                     "grabado", False),
+            ("stop_sending_btn", "", "Dejar de transmitir · deja de enviar y sigue recibiendo y grabando", False),
+            ("guide_btn", "circle-help", "Cómo funciona · los dos caminos para llegar a transmitir", True),
             ("stop_btn", "square", "Detener · deja de recibir; lo pendiente queda en la cola", False),
             ("duplicate_btn", "copy-plus", "Duplicar · copia esta transmisión con otro nombre (los destinos quedan sin log)", True),
             ("all_btn", "", "Todos · marca todos los canales del perfil", False),
@@ -464,8 +523,12 @@ class TransmissionPanel(QWidget):
         cfg = self._source()
         if cfg is None:
             self.empty.refresh()
-        for w in (self.tabs, self.name_label, self.badge, self.start_btn, self.stop_btn, self.duplicate_btn):
+        for w in (self.tabs, self.name_label, self.badge, self.start_btn, self.stop_btn, self.duplicate_btn,
+                  self.guide_btn):
             w.setVisible(cfg is not None)
+        if cfg is None:
+            for w in (self.transmit_btn, self.stop_sending_btn, self.missing):
+                w.hide()
         for card in self.cards.values():
             card.setVisible(cfg is not None)
         self.empty.setVisible(cfg is None)
@@ -473,13 +536,34 @@ class TransmissionPanel(QWidget):
             return
         self._loading = True
         running = self.c.is_running(cfg.name)
+        sending = self.c.is_sending(cfg.name) if hasattr(self.c, "is_sending") else running
+        recording = self._recording_on()
         self.name_label.setText(cfg.name)
-        self.badge.setText("Recibiendo" if running else "Detenida")
-        self.badge.setProperty("state", "ok" if running else "idle")
+        self.badge.setText("Transmitiendo" if sending else
+                           ("Recibiendo y grabando" if recording else "Recibiendo") if running else "Detenida")
+        self.badge.setProperty("state", "ok" if sending else "busy" if running else "idle")
         self.badge.style().unpolish(self.badge)
         self.badge.style().polish(self.badge)
         self.start_btn.setEnabled(not running)
         self.stop_btn.setEnabled(running)
+        problems = self.c.can_transmit(cfg.name) if hasattr(self.c, "can_transmit") else []
+        summary = self._summary(cfg.name)
+        # «Transmitir…» cuando ya recibe (monitoreo) o cuando hay algo grabado que enviar; si no, Iniciar basta.
+        self.transmit_btn.setVisible(not sending and (running or bool(summary and summary.frames)))
+        self.transmit_btn.setEnabled(not problems)
+        self.transmit_btn.setToolTip("Transmitir · " + ("falta: " + " ".join(problems) if problems else
+                                     "empieza a enviar sin cortar la recepción, desde ahora o desde lo grabado"))
+        self.start_btn.setObjectName("" if self.transmit_btn.isVisible() else "Primary")
+        self.start_btn.style().unpolish(self.start_btn)
+        self.start_btn.style().polish(self.start_btn)
+        self.stop_sending_btn.setVisible(sending)
+        self.missing.setVisible(bool(problems) and not sending)
+        self.missing.setText("Para transmitir falta: " + " · ".join(p.rstrip(".") for p in problems) + "."
+                             + (" Mientras tanto, lo que llega se graba." if running and recording else ""))
+        self.resume_check.blockSignals(True)
+        self.resume_check.setChecked(cfg.resume_on_open)
+        self.resume_check.blockSignals(False)
+        self._show_recording()
         f = self.cards["fuente"]
         f.value.setText(TRANSPORT_LABELS[cfg.kind])
         shared = self.c.shared_with(cfg.name) if running else []
@@ -494,8 +578,8 @@ class TransmissionPanel(QWidget):
             m.combo.addItem(p.name, p.name)
         m.combo.setCurrentIndex(max(0, m.combo.findData(cfg.profile_name)))
         m.combo.blockSignals(False)
-        m.combo.setEnabled(not running)
-        m.combo.setToolTip("Detén la transmisión para cambiar su perfil de mapeo." if running else
+        m.combo.setEnabled(not sending)
+        m.combo.setToolTip("Detén la transmisión para cambiar su perfil de mapeo." if sending else
                            "Perfil de mapeo: convierte los códigos WITS0 en las curvas del log")
         profile = self.c.profile(cfg.profile_name)
         m.value.hide()  # el combo ya muestra el perfil
@@ -509,6 +593,96 @@ class TransmissionPanel(QWidget):
             self.cards[key].setEnabled(profile is not None)
         self.tabs.setEnabled(profile is not None)
         self._loading = False
+
+    # ---- grabación y transmitir ---------------------------------------------------------
+
+    def _recording_on(self) -> bool:
+        return getattr(self.c, "recording", None) is not None and self.c.config.settings.record_wits0
+
+    def _summary(self, name: str):
+        if getattr(self.c, "recording", None) is None:
+            return None
+        try:
+            return self.c.recording.summary(name)
+        except Exception:  # grabación ilegible: la página sigue
+            return None
+
+    def _show_recording(self) -> None:
+        cfg = self._source()
+        if cfg is None:
+            return
+        summary = self._summary(cfg.name)
+        has = bool(summary and summary.frames)
+        self.recording_btn.setVisible(getattr(self.c, "recording", None) is not None)
+        self.export_recording_action.setEnabled(has)
+        self.delete_recording_action.setEnabled(has)
+        failed = getattr(getattr(self.c, "recorder", None), "failed", "")
+        if failed:
+            self.recording_label.setText(f"No se está grabando: {failed}")
+            self.recording_label.setObjectName("Warning")
+        elif not self._recording_on():
+            self.recording_label.setText("Grabación desactivada (Configuración › Grabación WITS0).")
+            self.recording_label.setObjectName("Muted")
+        elif has:
+            first = summary.first_at.astimezone()
+            span = summary.last_at - summary.first_at
+            hours, rest = divmod(int(span.total_seconds()), 3600)
+            dur = f"{hours} h {rest // 60} min" if hours else f"{rest // 60} min {rest % 60} s"
+            self.recording_label.setText(f"Grabado: {summary.frames:,} tramas · {dur} · desde "
+                                         f"{first.strftime('%d/%m %H:%M')}".replace(",", " "))
+            self.recording_label.setObjectName("Muted")
+        else:
+            self.recording_label.setText("Nada grabado todavía: se graba al iniciar.")
+            self.recording_label.setObjectName("Muted")
+        self.recording_label.style().unpolish(self.recording_label)
+        self.recording_label.style().polish(self.recording_label)
+
+    def transmit_dialog(self):
+        from features.transmission.presentation.transmit_dialog import TransmitDialog
+        name = self.selected()
+        return TransmitDialog(self, name, self.c.recording_summary(name),
+                              lambda since: self.c.backfill_count(name, since))
+
+    def open_transmit(self) -> None:
+        name = self.selected()
+        if not name:
+            return
+        if getattr(self.c, "recording", None) is None or not self.c.recording_summary(name).frames:
+            self.c.transmit(name)
+            return
+        dlg = self.transmit_dialog()
+        if dlg.exec():
+            self.c.transmit(name, since=dlg.since_value())
+
+    def open_guide(self) -> None:
+        from ui.flow_guide import FlowGuide
+        FlowGuide(self).exec()
+
+    def _resume_toggled(self, on: bool) -> None:
+        cfg = self._source()
+        if cfg is not None and not self._loading:
+            self.c._update_source(cfg.name, resume_on_open=on)
+
+    def export_recording(self) -> None:
+        name = self.selected()
+        if not name:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar lo grabado", f"{name}-wits0.txt",
+                                              "Texto (*.txt)")
+        if path:
+            n = self.c.export_recording(name, path)
+            self.next_step.setText(f"Se exportaron {n:,} tramas a {path}.".replace(",", " "))
+            self.next_step.show()
+
+    def delete_recording(self) -> None:
+        name = self.selected()
+        if not name:
+            return
+        if QMessageBox.question(self, "Borrar lo grabado",
+                                f"¿Borrar todo lo grabado de «{name}»? Lo que ya se envió sigue en el servidor; "
+                                "lo no enviado ya no se podrá enviar.") == QMessageBox.StandardButton.Yes:
+            self.c.delete_recording(name)
+            self._show()
 
     @staticmethod
     def _address(cfg: SourceConfig) -> str:
@@ -733,7 +907,7 @@ class TransmissionPanel(QWidget):
         profile = self.cards["mapeo"].combo.currentData() or ""
         if profile != cfg.profile_name:
             # Otro perfil tiene otras curvas: la selección de canales vuelve a «todos».
-            if self.c.is_running(cfg.name):  # el selector está deshabilitado; por si acaso
+            if self.c.is_sending(cfg.name):  # el selector está deshabilitado; por si acaso
                 self._show()
                 return
             self._note(self.c._update_source(cfg.name, profile_name=profile, channels=[]))
@@ -883,7 +1057,9 @@ class TransmissionPanel(QWidget):
             return
         dlg = self._editor()
         if dlg.exec():
-            self._note(self.c.set_destinations(cfg.name, [*cfg.destinations, dlg.destination()]))
+            dest = dlg.destination()
+            self.c.config.settings.last_server = dest.server  # se propone en el siguiente destino (se guarda abajo)
+            self._note(self.c.set_destinations(cfg.name, [*cfg.destinations, dest]))
             self.tabs.setCurrentIndex(1)
 
     def edit_destination(self) -> None:
@@ -997,6 +1173,8 @@ class TransmissionPanel(QWidget):
         dlg = self._source_dialog()
         if dlg.exec():
             cfg = dlg.config()
+            if not cfg.profile_name and len(self.c.profiles) == 1:
+                cfg.profile_name = self.c.profiles[0].name  # un solo perfil: la fuente nueva lo toma
             self.c.save_source(cfg)
             self.select(cfg.name)
 

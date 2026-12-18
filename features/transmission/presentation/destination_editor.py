@@ -35,7 +35,7 @@ class DestinationEditor(QDialog):
         super().__init__(parent)
         self.c, self.source, self.original = controller, source, dest
         self.profile = controller.profile(source.profile_name)
-        d = dest or Destination("", well="", wellbore="", log="")
+        d = dest or Destination(self.suggest_name(source), well="", wellbore="", log="")
         self._names = ("", "")  # nombres del pozo y del wellbore elegidos (solo para mostrar)
         self.setWindowTitle("Editar destino" if dest else "Nuevo destino")
         self.setMinimumWidth(560)
@@ -58,7 +58,7 @@ class DestinationEditor(QDialog):
         for s in controller.servers:
             self.server_combo.addItem(s.label(), s.name)
         self.server_combo.addItem("Nuevo servidor…", NEW_SERVER)
-        current = "" if d.use_panel_connection else d.server
+        current = ("" if d.use_panel_connection else d.server) if dest else self.suggest_server(controller)
         self.server_combo.setCurrentIndex(max(0, self.server_combo.findData(current)))
         self._last_server = self.server_combo.currentData()
         sf.addRow("Enviar a", self.server_combo)
@@ -173,6 +173,28 @@ class DestinationEditor(QDialog):
 
     # ---- servidor -----------------------------------------------------------------
 
+    @staticmethod
+    def suggest_name(source: SourceConfig) -> str:
+        """Primer destino «Principal», segundo «Respaldo» (editables); después, sin propuesta."""
+        names = {d.name for d in source.destinations}
+        for name in ("Principal", "Respaldo"):
+            if name not in names:
+                return name if len(source.destinations) < 2 else ""
+        return ""
+
+    @staticmethod
+    def suggest_server(controller) -> str:
+        """El último servidor usado si sigue en el catálogo; si no, el único del catálogo cuando el panel
+        no está conectado; si no, la conexión del panel."""
+        names = [s.name for s in controller.servers]
+        last = getattr(controller.config.settings, "last_server", "")
+        if last in names:
+            return last
+        connected = getattr(controller.wmls, "is_connected", False)
+        if len(names) == 1 and not connected:
+            return names[0]
+        return ""
+
     def _server(self):
         return self.c.server(self.server_combo.currentData() or "")
 
@@ -184,6 +206,7 @@ class DestinationEditor(QDialog):
             if dlg.exec():
                 try:
                     self.c.put_server(dlg.server())
+                    dlg.apply_password(self.c)
                     created = dlg.server().name
                     self.server_combo.blockSignals(True)
                     self.server_combo.insertItem(self.server_combo.count() - 1, dlg.server().label(), created)
@@ -254,7 +277,8 @@ class DestinationEditor(QDialog):
             well=self.well.text().strip(), wellbore=self.wellbore.text().strip(), log=self.log.text().strip(),
             log_name=self.log_name.text().strip(), channels=self._checked() if self.own_channels.isChecked() else [],
             depth_offset=self.depth_offset.value(), enabled=self.enabled.isChecked(),
-            server=server.name if server else "", units=dict(self._units))
+            server=server.name if server else "", units=dict(self._units),
+            review_log=self.original.review_log if self.original else True)
 
     def _validate(self) -> None:
         d = self.destination()

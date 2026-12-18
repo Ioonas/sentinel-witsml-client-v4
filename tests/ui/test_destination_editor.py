@@ -26,7 +26,12 @@ def test_catalog_server_fills_url_and_user(world):
     assert ed.save_btn.isEnabled() and "guardada" in ed.password_state.text()
 
 
-def test_panel_connection_is_the_default(world):
+def test_the_only_catalog_server_is_preselected_unless_the_panel_is_connected(world):
+    ed = DestinationEditor(None, world["ctrl"], source(world))
+    assert ed.server_combo.currentData() == "rt" and ed.name.text() == "Principal"
+    world["wmls"].connect_to("https://panel", "u", "p")
+    world["wmls"].wait()
+    world["app"].processEvents()
     ed = DestinationEditor(None, world["ctrl"], source(world))
     assert ed.server_combo.currentData() == "" and ed.destination().use_panel_connection
 
@@ -67,3 +72,27 @@ def test_destination_units_are_shown_and_can_be_cleared(world):
     assert ed.destination().units == {"ROPA": "s/m"}
     ed.clear_units_btn.click()
     assert ed.destination().units == {} and ed.units_row.isHidden()
+
+
+def test_new_destination_suggests_name_and_server():
+    from features.transmission.presentation.destination_editor import DestinationEditor
+    from features.wits0_ingestion.domain.destinations import Destination
+    from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind
+    src = SourceConfig("Equipo", TransportKind.UDP, profile_name="p")
+    assert DestinationEditor.suggest_name(src) == "Principal"
+    src.destinations = [Destination("Principal")]
+    assert DestinationEditor.suggest_name(src) == "Respaldo"
+    src.destinations.append(Destination("Respaldo"))
+    assert DestinationEditor.suggest_name(src) == ""
+
+    class Ctl:
+        def __init__(self, servers, last="", connected=False):
+            from types import SimpleNamespace
+            self.servers = [SimpleNamespace(name=n) for n in servers]
+            self.config = SimpleNamespace(settings=SimpleNamespace(last_server=last))
+            self.wmls = SimpleNamespace(is_connected=connected)
+
+    assert DestinationEditor.suggest_server(Ctl(["rt"])) == "rt"
+    assert DestinationEditor.suggest_server(Ctl(["rt"], connected=True)) == ""
+    assert DestinationEditor.suggest_server(Ctl(["rt", "b"], last="b")) == "b"
+    assert DestinationEditor.suggest_server(Ctl(["rt", "b"], last="borrado")) == ""

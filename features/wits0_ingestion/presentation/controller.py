@@ -318,13 +318,14 @@ class Wits0Controller(QObject):
     # ---- transmisión: perfil y canales de una fuente ------------------------------
 
     def _update_source(self, name: str, **changes) -> bool:
-        """Guarda cambios de la transmisión aun con la fuente recibiendo. True: aplican al reiniciarla."""
+        """Guarda cambios de la transmisión aun con la fuente recibiendo. True: aplican al reiniciarla
+        (solo si está transmitiendo; si solo recibe, aplican al pulsar Transmitir)."""
         for i, s in enumerate(self.config.sources):
             if s.name == name:
                 self.config.sources[i] = replace(s, **changes)
                 self._save_config()
                 self.sources_changed.emit()
-                return self.is_running(name)
+                return self.is_sending(name)
         raise ValueError(f"No existe la fuente «{name}».")
 
     def suggest_copy_name(self, source: str) -> str:

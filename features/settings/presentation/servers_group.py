@@ -2,6 +2,7 @@
 from typing import Optional
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -40,11 +41,16 @@ class ServerDialog(QDialog):
         form.addRow("Nombre", self.name)
         form.addRow("URL", self.url)
         form.addRow("Usuario", self.user)
+        # La contraseña va aquí mismo (antes era otro diálogo): un paso menos al configurar.
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password.setPlaceholderText("Sin cambios" if server else "Contraseña de la cuenta")
+        form.addRow("Contraseña", self.password)
+        self.remember = QCheckBox("Guardarla cifrada en este equipo")
+        self.remember.setChecked(True)
+        self.remember.setToolTip("Cifrada con DPAPI para la cuenta de Windows. Sin marcar, vale solo hasta cerrar la app.")
+        form.addRow("", self.remember)
         root.addLayout(form)
-        note = QLabel("La contraseña se escribe con «Contraseña…» y se guarda cifrada en este equipo (DPAPI).")
-        note.setObjectName("Muted")
-        note.setWordWrap(True)
-        root.addWidget(note)
         self.errors = QLabel()
         self.errors.setObjectName("Error")
         self.errors.setWordWrap(True)
@@ -62,6 +68,13 @@ class ServerDialog(QDialog):
 
     def server(self) -> ServerConfig:
         return ServerConfig(self.name.text().strip(), self.url.text().strip(), self.user.text().strip())
+
+    def apply_password(self, controller) -> str:
+        """Guarda la contraseña escrita (si hay). Devuelve un texto para el estado, o vacío."""
+        if not self.password.text():
+            return ""
+        controller.set_password(self.server(), self.password.text(), self.remember.isChecked())
+        return "Contraseña guardada." if self.remember.isChecked() else "Contraseña guardada solo para esta sesión."
 
     def _validate(self) -> None:
         errors = self.server().errors()
@@ -152,22 +165,24 @@ class ServersGroup(QGroupBox):
 
     def _add(self) -> None:
         dlg = ServerDialog(self)
-        if dlg.exec():
-            self._apply(dlg.server(), "")
+        if dlg.exec() and self._apply(dlg.server(), ""):
+            self.status.setText(dlg.apply_password(self.c))
 
     def _edit(self) -> None:
         server = self.c.server(self.selected() or "")
         if server is None:
             return
         dlg = ServerDialog(self, server)
-        if dlg.exec():
-            self._apply(dlg.server(), server.name)
+        if dlg.exec() and self._apply(dlg.server(), server.name):
+            self.status.setText(dlg.apply_password(self.c))
 
-    def _apply(self, server: ServerConfig, previous: str) -> None:
+    def _apply(self, server: ServerConfig, previous: str) -> bool:
         try:
             self.c.put_server(server, previous_name=previous)
         except ValueError as exc:
             QMessageBox.warning(self, "Servidor", str(exc))
+            return False
+        return True
 
     def remove(self) -> None:
         name = self.selected()

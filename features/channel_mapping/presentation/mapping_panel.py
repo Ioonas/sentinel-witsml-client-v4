@@ -475,12 +475,16 @@ class MappingPanel(QWidget):
         self.c.import_items(list(profiles), list(sources))
         self._reload_list(profiles[0].name if profiles else "")
 
-    def _open_wizard(self) -> None:
+    def _open_wizard(self) -> Optional[str]:
+        """Abre el asistente. Devuelve el nombre del perfil nuevo creado (None si se canceló o se agregó)."""
         # incluye cambios sin guardar; un perfil bloqueado solo sirve de base para uno nuevo
         current = self._read_form() if self._current and not self._locked_by() else None
         dlg = MappingWizard(self.c, current, parent=self)
         if dlg.exec():
-            self.take_wizard_result(dlg.result_profile(), dlg.merged)
+            profile = dlg.result_profile()
+            self.take_wizard_result(profile, dlg.merged)
+            return None if dlg.merged else profile.name
+        return None
 
     def take_wizard_result(self, profile: MappingProfile, merged: bool) -> None:
         """Perfil nuevo: se agrega a la lista. Agregado al abierto: queda en el editor sin guardar."""

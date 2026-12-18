@@ -66,3 +66,30 @@ def test_test_connection_reports_wells(world):
         if "pozos" in g.status.text():
             break
     assert "Conexión correcta" in g.status.text() and "2 pozos" in g.status.text()
+
+
+def test_new_server_dialog_saves_the_password_too(world, monkeypatch):
+    c = world["ctrl"]
+    g = ServersGroup(c)
+
+    def fake_exec(dlg):
+        dlg.name.setText("respaldo")
+        dlg.url.setText("https://respaldo/witsml")
+        dlg.user.setText("svc")
+        dlg.password.setText("secreta")
+        return True
+
+    monkeypatch.setattr(ServerDialog, "exec", fake_exec)
+    g._add()
+    server = c.server("respaldo")
+    assert c.password_for(server) == "secreta" and c.secrets.get(server.secret_key) == "secreta"
+    assert "guardada" in g.status.text()
+
+
+def test_edit_without_password_keeps_the_saved_one(world, monkeypatch):
+    c = world["ctrl"]
+    monkeypatch.setattr(ServerDialog, "exec", lambda dlg: True)
+    g = ServersGroup(c)
+    g.table.selectRow(0)
+    g._edit()
+    assert c.password_for(c.server("rt")) == "clave"

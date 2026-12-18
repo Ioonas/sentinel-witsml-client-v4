@@ -49,7 +49,8 @@ def apply_theme(theme: str) -> None:
         app.setStyleSheet(stylesheet(LIGHT if theme == "light" else DARK, base_pt=base))
 
 
-def build_window() -> MainWindow:
+def build_window(step=lambda text: None) -> MainWindow:
+    step("Abriendo la auditoría…")
     audit = AuditLog(config_path().parent / "audit.jsonl")
     audit_xml = AuditXmlStore(config_path().parent / "audit-xml.jsonl")  # solo el XML de los errores
     store = ConfigStore(config_path())
@@ -63,6 +64,7 @@ def build_window() -> MainWindow:
     controller = WitsmlController(open_port)
     # Las contraseñas de otros servidores (destinos) se guardan cifradas con DPAPI junto a la configuración.
     settings = store.load().settings
+    step("Abriendo la cola en disco y la grabación WITS0…")
     data_dir = Path(settings.queue_dir or config_path().parent)
     spool = SpoolStore(data_dir / "cola.db")  # cola en disco (gzip)
     recording = RecordingStore(data_dir / "grabacion-wits0.db")  # lo que llega por WITS0, sin mapear
@@ -70,6 +72,7 @@ def build_window() -> MainWindow:
                             secrets=default_secret_store(config_path().parent), audit=audit, spool=spool,
                             recording=recording)
     holder["wits0"] = wits0
+    step("Preparando las secciones…")
     mapping = MappingPanel(wits0)
     fixer = FixService(wits0)  # módulo de corrección de errores (Auditoría y Transmisión)
     transmission = TransmissionPanel(wits0, fixer=fixer)
@@ -92,7 +95,17 @@ def build_window() -> MainWindow:
 
     def create_profile() -> None:  # «Crear perfil…» de los primeros pasos de Transmisión
         window.nav.setCurrentRow([t for t, _ in sections].index("Mapeo de canales"))
-        mapping._open_wizard()
+        name = mapping._open_wizard()
+        if not name:
+            return
+        wits0.save_profile_by_name(name)
+        # De vuelta a Transmisión; la fuente elegida sin perfil toma el nuevo (recibir primero, mapear después).
+        cfg = transmission._source()
+        if cfg is not None and not cfg.profile_name and not wits0.is_sending(cfg.name):
+            wits0.set_profile(cfg.name, name)
+        window.nav.setCurrentRow([t for t, _ in sections].index("Transmisión"))
+        if cfg is not None:
+            transmission.select(cfg.name)
 
     transmission.open_mapping.connect(create_profile)
 
@@ -121,6 +134,8 @@ def build_window() -> MainWindow:
     window._audit_timer.setInterval(24 * 3600 * 1000)
     window._audit_timer.timeout.connect(compress_audit)
     window._audit_timer.start()
+    if wits0.sources:  # ya hay transmisiones: se abre donde se trabaja a diario
+        window.nav.setCurrentRow([t for t, _ in sections].index("Transmisión"))
     window.running_sources = lambda: wits0.running_names()
     window.queued_rows = lambda: sum(wits0.queued(s.name) for s in wits0.sources)
     _wire_status(window, controller, wits0)
@@ -179,16 +194,38 @@ def _wire_shortcuts(window: MainWindow) -> None:
         shortcut.activated.connect(lambda a=attr, m=method: act(a, m))
 
 
+def after_show(window: MainWindow) -> None:
+    """Ya con la ventana a la vista: reanuda lo que estaba en marcha y, la primera vez, explica el flujo."""
+    wits0 = window._wits0
+    resumed = wits0.resume_on_open()
+    if resumed:
+        window.set_status(f"Reanudadas al abrir: {', '.join(resumed)}")
+    settings = wits0.config.settings
+    if not settings.guide_seen and not wits0.sources:
+        from ui.flow_guide import FlowGuide
+        guide = FlowGuide(window, first_time=True)
+        guide.exec()
+        if guide.dont_show.isChecked():
+            settings.guide_seen = True
+            wits0._save_config()
+
+
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setDesktopFileName(APP_APPLICATION_ID)
     app.setStyle("Fusion")
-    window = build_window()
+    from ui.splash import Splash
+    theme = ConfigStore(config_path()).load().settings.theme
+    splash = Splash(theme)
+    splash.show()
+    splash.set_step("Leyendo la configuración…")
+    window = build_window(splash.set_step)
     apply_theme(window._wits0.config.settings.theme)
     app.aboutToQuit.connect(window._wits0.stop_all)  # cierra sockets y envía lo pendiente
-    window.show()
+    splash.set_step("Listo")
+    splash.finish(window, lambda: after_show(window))
     return app.exec()
 
 
