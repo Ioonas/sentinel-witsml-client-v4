@@ -9,7 +9,7 @@ maxDataPoints; si falla, el lote vuelve a la cola para el siguiente intento.
 """
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from features.channel_mapping.domain.unit_check import mismatch_message
 from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, MappingProfile, RowBatcher, _fmt, build_row
@@ -118,20 +118,23 @@ class LogFeeder:
             self._batcher.resume_after(end)
         return "existing"
 
-    def on_frame(self, frame: Dict[str, str], now_utc: datetime) -> None:
+    def on_frame(self, frame: Dict[str, str], now_utc: datetime) -> Optional[str]:
+        """Pasa la trama a la cola. Devuelve None si entró, o el motivo: "without_index" u "out_of_order"."""
         self.stats.frames += 1
         bad: List[str] = []
         row = build_row(self.profile, frame, now_utc, out_of_range=bad)
         self.stats.out_of_range += len(bad)
         if row is None:
             self.stats.without_index += 1
-            return
+            return "without_index"
         if self.index_offset and not self.profile.is_time:
             row[0] = _fmt(float(row[0]) + self.index_offset)
         if not self._batcher.add(row):
             self.stats.out_of_order += 1
-        elif self._batcher.pending > self.max_pending:
+            return "out_of_order"
+        if self._batcher.pending > self.max_pending:
             self.stats.dropped += self._batcher.drop_oldest(self._batcher.pending - self.max_pending)
+        return None
 
     def send_batch(self) -> int:
         """Envía un lote; ante cualquier fallo el lote vuelve a la cola y se propaga el error."""

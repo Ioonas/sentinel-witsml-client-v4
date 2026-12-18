@@ -220,6 +220,20 @@ _number = wits_value
 # Nombres por omisión de la curva índice; al cambiar el tipo de índice se cambia uno por otro,
 # pero un nombre que escribió el operador se respeta.
 DEFAULT_INDEX_MNEMONIC = {"depth": "DMEA", "time": "TIME"}
+
+
+def review_profile(profile: MappingProfile, depth_offset: float = 0.0) -> Optional[MappingProfile]:
+    """
+    Perfil del log de repaso de un log de profundidad: índice por hora de llegada, la profundidad como
+    curva (con el desfase del destino) y los mismos canales. None si el perfil ya es por tiempo.
+    """
+    if profile.is_time:
+        return None
+    depth = ChannelMapping(profile.index_code, profile.index_mnemonic, profile.index_unit, offset=depth_offset,
+                           description="Profundidad del log principal")
+    return replace(profile, name=f"{profile.name} (repaso)", index_kind="time", index_code="",
+                   index_mnemonic=DEFAULT_INDEX_MNEMONIC["time"], index_unit="", time_source=TimeSource.CLOCK,
+                   date_code="", channels=[depth, *profile.channels])
 _DEPTH_INDEX_NAMES = {"DMEA", "DBTM", "DVER", "DBTV", "DEPTH", "MD"}
 
 

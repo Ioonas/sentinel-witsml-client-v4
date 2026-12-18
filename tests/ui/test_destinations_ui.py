@@ -305,12 +305,13 @@ def test_destination_test_reports_what_it_found(world):
 
 
 def test_rows_not_sent_are_visible_and_audited_on_stop(world):
+    from dataclasses import replace
     from features.transmission.presentation.transmission_panel import TransmissionPanel
     w = world
     w["ctrl"].audit = audit = _Audit()
     w["wmls"].connect_to("https://panel", "u", "p")
     spin(w["app"], w["ctrl"], w["wmls"])
-    w["ctrl"].save_source(source(PRINCIPAL))
+    w["ctrl"].save_source(source(replace(PRINCIPAL, review_log=False)))
     p = TransmissionPanel(w["ctrl"])
     p.select("Equipo")
     p.tabs.setCurrentIndex(1)
@@ -326,3 +327,25 @@ def test_rows_not_sent_are_visible_and_audited_on_stop(world):
     w["ctrl"].wait()
     notes = [e for e in audit.entries if e.operation == "RowsNotSent"]
     assert len(notes) == 1 and "2 por repaso" in notes[0].detail and notes[0].uid == "Equipo › Principal"
+
+
+def test_out_of_order_rows_go_to_the_review_log(world):
+    from features.transmission.presentation.transmission_panel import TransmissionPanel
+    w = world
+    w["wmls"].connect_to("https://panel", "u", "p")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    w["ctrl"].save_source(source(PRINCIPAL))
+    p = TransmissionPanel(w["ctrl"])
+    p.select("Equipo")
+    w["ctrl"].start("Equipo")
+    spin(w["app"], w["ctrl"], w["wmls"])
+    feed(w, 100, 101)
+    run(w)
+    import time
+    time.sleep(0.002)
+    feed(w, 99)                                                 # repaso
+    run(w)
+    assert "L-repaso" in w["panel_port"].objects[ObjectType.LOG]
+    cell = p.dest_table.item(0, 2)
+    assert cell.text() == "2 · 1 al repaso"
+    assert "log de repaso L-repaso" in cell.toolTip()

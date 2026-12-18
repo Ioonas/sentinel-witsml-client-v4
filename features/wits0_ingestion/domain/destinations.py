@@ -33,6 +33,12 @@ class Destination:
     server: str = ""  # nombre en el catálogo de servidores; vacío con use_panel_connection: el panel
     # Curvas que este destino registra en otra unidad compatible ({mnemónico: unidad}); el resto, la del perfil.
     units: Dict[str, str] = field(default_factory=dict)
+    # Log de profundidad: lo que no avanza (repaso) o llega sin profundidad va a «<log>-repaso», por tiempo.
+    review_log: bool = True
+
+    @property
+    def review_uid(self) -> str:
+        return f"{self.log}-repaso"
 
     def server_label(self) -> str:
         if self.use_panel_connection:

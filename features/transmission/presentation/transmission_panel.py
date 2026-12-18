@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 
 from features.channel_mapping.domain.catalog import describe_code
 from features.channel_mapping.domain.mapping import wits_value
-from features.wits0_ingestion.domain.not_sent import not_sent, not_sent_text
+from features.wits0_ingestion.domain.not_sent import not_sent, not_sent_text, review_count
 from features.channel_mapping.domain.routing import live_candidates, route_problems
 from features.transmission.domain.health import COLORS as HEALTH_COLORS
 from features.transmission.presentation.route_dialog import RouteDialog
@@ -769,6 +769,8 @@ class TransmissionPanel(QWidget):
             server = "● " + (d.server or d.server_label() if not d.use_panel_connection else "Panel Servidor WMLS")
             skipped = not_sent(s)
             sent_text = "—" if s.get("sent_rows") is None else str(s["sent_rows"])
+            if review_count(s):
+                sent_text += f" · {review_count(s)} al repaso"
             if skipped:
                 sent_text += f" · {skipped} sin enviar"
             cells = [d.name, text, sent_text, queued,
@@ -776,7 +778,9 @@ class TransmissionPanel(QWidget):
             tips = {6: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
                     1: s.get("message") or (" ".join(missing) if missing else text),
                     2: f"Último índice enviado: {s.get('last_index') or '—'}"
-                       + (f"\nNo enviadas: {not_sent_text(s)}" if not_sent_text(s) else ""),
+                       + (f"\n{'Repaso' if s.get('review_log') else 'No enviadas'}: {not_sent_text(s)}"
+                          if not_sent_text(s) else "")
+                       + (f"\nLog de repaso: {s['review_error']}" if s.get("review_error") else ""),
                     3: full + (f" · {s['quarantined']} filas en cuarentena" if s.get("quarantined") else ""),
                     5: (f"{health.label()}" + (f" · {health.message}" if health.message else "")
                         + (f" · comprobado a las {health.checked_at}" if health.checked_at else ""))

@@ -17,7 +17,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from features.channel_mapping.domain.routing import ChannelRoute, clean_routes, route_problems, routed
 from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
 from features.channel_mapping.domain.mapping import MappingProfile
-from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, for_destination
+from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, for_destination, review_profile
 from features.wits0_ingestion.adapters import serial_tools
 from features.wits0_ingestion.adapters.transports import make_transport
 from features.wits0_ingestion.domain.frames import FrameAssembler
@@ -735,6 +735,16 @@ class Wits0Controller(QObject):
         effective = for_destination(effective, dest.units)  # unidades propias del destino
         feeder = LogFeeder(port, effective, target, DataObjectCap(),
                            index_offset=dest.depth_offset, buffer=buffer)
+        review = None
+        rp = review_profile(effective, dest.depth_offset) if dest.review_log else None
+        if rp is not None:
+            rbuffer = None
+            if self.spool is not None:
+                rbuffer = SpoolBuffer(self.spool, self.queue_key(source, dest) + "|repaso", time_index=True)
+                rbuffer.accepting = self._accepting
+            review = LogFeeder(port, rp, FeederTarget(dest.well, dest.wellbore, dest.review_uid,
+                                                      f"{dest.log_name or dest.log} (repaso)"),
+                               DataObjectCap(), buffer=rbuffer)
 
         def load_limits() -> None:  # límites de envío del servidor de este destino (GetCap)
             if dest.use_panel_connection and self.wmls.store is not None and self.wmls.store.capabilities:
@@ -742,8 +752,10 @@ class Wits0Controller(QObject):
             else:
                 caps = StoreClient(port).load_capabilities()
             feeder.limits = caps.limits("WMLS_UpdateInStore", "log") or DataObjectCap()
+            if review is not None:
+                review.limits = feeder.limits
 
-        return DestinationSender(dest, feeder, before_prepare=load_limits)
+        return DestinationSender(dest, feeder, before_prepare=load_limits, review=review)
 
     def start(self, name: str) -> None:
         cfg = self.source(name)
