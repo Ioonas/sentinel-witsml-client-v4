@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QFileDialog,
     QAbstractSpinBox,
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
 from features.settings.presentation.servers_group import ServersGroup
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from shared.app_metadata import APP_NAME, APP_VERSION
+from shared.autostart import Autostart, default_registry
 from shared.config_store import Settings
 from shared.timefmt import local_offset
 
@@ -40,9 +42,11 @@ class SettingsPanel(QWidget):
         form.addRow(label, field)
         self.form_labels.append(label)
 
-    def __init__(self, controller: Wits0Controller, *, data_dir: Path, on_theme: Callable[[str], None]) -> None:
+    def __init__(self, controller: Wits0Controller, *, data_dir: Path, on_theme: Callable[[str], None],
+                 autostart: "Autostart | None" = None) -> None:
         super().__init__()
         self.c, self.data_dir, self._on_theme = controller, Path(data_dir), on_theme
+        self.autostart = autostart or Autostart(default_registry())
         self.form_labels = []
         cfg = controller.config
         # La página crece (servidores, cola…): va dentro de un área con desplazamiento.
@@ -168,6 +172,44 @@ class SettingsPanel(QWidget):
         if hasattr(self.c, "volume"):
             self.c.volume.connect(self._show_volume)
 
+        rec = QGroupBox("Grabación WITS0")
+        rf = QFormLayout(rec)
+        self.record = QCheckBox("Grabar todo lo que llega, aunque no se transmita")
+        self.record.setChecked(st.record_wits0)
+        self.record.setToolTip("Las tramas se guardan sin mapear, con su hora de llegada. Después se pueden mapear "
+                               "y transmitir desde una hora elegida, o exportar como texto.")
+        self._row(rf, "Grabación", self.record)
+        self.recording_days = QSpinBox()
+        self.recording_days.setRange(1, 365)
+        self.recording_days.setSuffix(" días")
+        self.recording_days.setValue(st.recording_days)
+        self.recording_days.setToolTip("Lo grabado más viejo se borra solo. Se revisa cada hora.")
+        self._row(rf, "Conservar", self.recording_days)
+        self.recording_mb = QSpinBox()
+        self.recording_mb.setRange(50, 100000)
+        self.recording_mb.setSingleStep(256)
+        self.recording_mb.setSuffix(" MB como máximo")
+        self.recording_mb.setValue(st.recording_max_mb)
+        self.recording_mb.setToolTip("Al pasar de este tamaño se borra lo más viejo primero.")
+        self._row(rf, "Tamaño", self.recording_mb)
+        self.recording_usage = QLabel(self._recording_text())
+        self.recording_usage.setObjectName("Muted")
+        self.recording_usage.setWordWrap(True)
+        self._row(rf, "Uso actual", self.recording_usage)
+        root.addWidget(rec)
+
+        start = QGroupBox("Inicio")
+        sf = QFormLayout(start)
+        self.start_with_windows = QCheckBox("Abrir la aplicación al iniciar sesión en Windows")
+        self.start_with_windows.setChecked(self.autostart.is_enabled())
+        self.start_with_windows.setEnabled(self.autostart.supported)
+        self.start_with_windows.setToolTip(
+            "Junto con «Reanudar al abrir» de cada transmisión, tras un corte de luz o un reinicio el equipo "
+            "vuelve a transmitir sin que nadie la abra." if self.autostart.supported
+            else "Solo disponible en Windows.")
+        self._row(sf, "Windows", self.start_with_windows)
+        root.addWidget(start)
+
         look = QGroupBox("Apariencia")
         h = QFormLayout(look)
         self.theme = QComboBox()
@@ -212,14 +254,17 @@ class SettingsPanel(QWidget):
 
         # Sin flechas: con la hoja de estilo se dibujan casi invisibles; teclado y rueda siguen funcionando.
         for spin in (self.timeout, self.interval, self.reconnect, self.dls_threshold, self.queue_warn,
-                     self.queue_high, self.queue_critical, self.queue_reserve, self.audit_days):
+                     self.queue_high, self.queue_critical, self.queue_reserve, self.audit_days,
+                     self.recording_days, self.recording_mb):
             spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         for w in (self.url, self.user):
             w.textChanged.connect(self._validate)
         self.dls_threshold.valueChanged.connect(self._validate)
         for w in (self.timeout, self.interval, self.reconnect, self.queue_warn, self.queue_high,
-                  self.queue_critical, self.queue_reserve, self.audit_days):
+                  self.queue_critical, self.queue_reserve, self.audit_days, self.recording_days, self.recording_mb):
             w.valueChanged.connect(self._validate)
+        self.record.toggled.connect(self._validate)
+        self.start_with_windows.toggled.connect(self._validate)
         self.theme.currentIndexChanged.connect(self._validate)
         self.save_btn.clicked.connect(self._save)
         self._validate()
@@ -231,7 +276,19 @@ class SettingsPanel(QWidget):
             dls_warn_per_30m=self.dls_threshold.value(), queue_dir=self._queue_dir_value,
             queue_warn_pct=self.queue_warn.value(), queue_high_pct=self.queue_high.value(),
             queue_critical_pct=self.queue_critical.value(), queue_reserve_gb=self.queue_reserve.value(),
-            audit_compress_days=self.audit_days.value())
+            audit_compress_days=self.audit_days.value(), record_wits0=self.record.isChecked(),
+            recording_days=self.recording_days.value(), recording_max_mb=self.recording_mb.value(),
+            start_with_windows=self.start_with_windows.isChecked())
+
+    def _recording_text(self) -> str:
+        store = getattr(self.c, "recording", None)
+        if store is None:
+            return "Sin grabación en esta sesión."
+        try:
+            mb = store.total_bytes() / (1024 * 1024)
+        except Exception:
+            return "No se pudo leer la grabación."
+        return f"{mb:.1f} MB en {store.path.parent}"
 
     def _pick_queue_dir(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Carpeta de la cola", self.queue_dir.text())
@@ -261,6 +318,7 @@ class SettingsPanel(QWidget):
         settings = self._settings()
         theme_changed = settings.theme != self.c.config.settings.theme
         self.c.save_settings(settings, self.url.text().strip(), self.user.text().strip())
+        self.autostart.set_enabled(settings.start_with_windows)
         if theme_changed:
             self._on_theme(settings.theme)
         self.status.setText("Guardado.")

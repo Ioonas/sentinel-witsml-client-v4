@@ -759,6 +759,28 @@ class Wits0Controller(QObject):
             return
         self._start_now(cfg, profile)
 
+    def resume_on_open(self) -> List[str]:
+        """
+        Al abrir la app: arranca las transmisiones que estaban en marcha al cerrarla (no las detenidas
+        a mano) y que tienen «Reanudar al abrir». Devuelve las que arrancaron.
+        """
+        resumed = []
+        for cfg in list(self.config.sources):
+            if not (cfg.resume_on_open and cfg.was_running) or self.is_running(cfg.name):
+                continue
+            problems = self._start_problems(cfg, self.profile(cfg.profile_name))
+            if problems:
+                text = " ".join(problems)
+                self._audit_queue("TransmissionNotResumed", f"No se pudo reanudar al abrir: {text}", cfg.name, -1)
+                self.error.emit(cfg.name, f"No se pudo reanudar al abrir: {text}")
+                continue
+            self.start(cfg.name)
+            if self.is_running(cfg.name) or (cfg.kind == TransportKind.SERIAL and cfg.auto_baud):
+                resumed.append(cfg.name)
+                mode = "transmitiendo" if self.is_sending(cfg.name) else "recibiendo"
+                self._audit_queue("TransmissionResumed", f"Reanudada al abrir la aplicación ({mode}).", cfg.name, 0)
+        return resumed
+
     def _set_was_running(self, name: str, value: bool) -> None:
         cfg = self.source(name)
         if cfg is not None and cfg.was_running != value:

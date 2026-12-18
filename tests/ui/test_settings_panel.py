@@ -88,3 +88,28 @@ def test_dls_threshold_is_saved(env):  # noqa: F811
     panel.dls_threshold.setValue(6.5)
     panel.save_btn.click()
     assert store.load().settings.dls_warn_per_30m == 6.5
+
+
+def test_recording_and_windows_start_are_saved(env):  # noqa: F811
+    from shared.autostart import RUN_KEY, VALUE_NAME, Autostart
+    from tests.unit.test_autostart import FakeRegistry
+    app, port, wmls, ctrl, transports, store = env
+    reg = FakeRegistry()
+    panel = SettingsPanel(ctrl, data_dir=store.path.parent, on_theme=lambda t: None,
+                          autostart=Autostart(reg, command="C:\\Sentinel.exe"))
+    assert panel.record.isChecked() and panel.recording_days.value() == 14
+    panel.record.setChecked(False)
+    panel.recording_days.setValue(30)
+    panel.recording_mb.setValue(4096)
+    panel.start_with_windows.setChecked(True)
+    panel.save_btn.click()
+    st = store.load().settings
+    assert (st.record_wits0, st.recording_days, st.recording_max_mb, st.start_with_windows) == (False, 30, 4096, True)
+    assert (RUN_KEY, VALUE_NAME) in reg.values
+
+
+def test_windows_start_is_disabled_off_windows(env):  # noqa: F811
+    from shared.autostart import Autostart
+    app, port, wmls, ctrl, transports, store = env
+    panel = SettingsPanel(ctrl, data_dir=store.path.parent, on_theme=lambda t: None, autostart=Autostart(None, "x"))
+    assert not panel.start_with_windows.isEnabled() and "Windows" in panel.start_with_windows.toolTip()
