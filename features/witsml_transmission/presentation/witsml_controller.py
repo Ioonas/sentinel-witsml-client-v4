@@ -306,7 +306,8 @@ class WitsmlController(QObject):
                 stations, _ = store.read_trajectory(item.uid_well, item.uid_wellbore, item.uid)
                 uom = next((s.values.get("md_uom") for s in stations if s.values.get("md_uom")), "m")
                 points, flagged = survey_points(stations, uom)
-                return ("trajectory", (points, flagged, uom))
+                md = sorted((s.md for s in stations), key=lambda m: m if m is not None else 0.0)
+                return ("trajectory", (points, flagged, uom, md))
             if kind == "mudLog":
                 intervals, _ = store.read_mudlog(item.uid_well, item.uid_wellbore, item.uid)
                 return ("mudLog", mudlog_intervals(intervals))

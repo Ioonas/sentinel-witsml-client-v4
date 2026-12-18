@@ -36,7 +36,7 @@ Registro local de todo lo que el cliente escribe en el servidor: altas, actualiz
 - Al abrir la app y cada 24 h, las operaciones más viejas que los días configurados (Configuración › Cola de transmisión › «Comprimir la auditoría después de», 7 por defecto) pasan a `audit-AAAA-MM.jsonl.gz`. El XML de los errores pasa a `audit-xml-AAAA-MM.jsonl.gz`.
 - Los `.gz` no se borran solos.
 - Primero se escribe el `.gz` y después el archivo vivo: un corte a medias puede repetir una línea en el `.gz`, nunca perderla. Las líneas ilegibles se quedan en el archivo vivo.
-- En el panel, «Incluir historial comprimido» carga también lo comprimido. El detalle de un error encuentra su XML también en los `.gz`.
+- En el panel, «Con historial» carga también lo comprimido. El detalle de un error encuentra su XML también en los `.gz`.
 
 ## Eventos de la cola de transmisión
 

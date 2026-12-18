@@ -7,7 +7,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
-from features.object_viewer.domain.view_data import Interval, LogView, decimate, lith_color, nice_ticks
+from features.object_viewer.domain.view_data import Interval, LogView, decimate, lith_color, lith_name, nice_ticks
 from ui.styles.tokens import palette_named
 
 AXIS_W = 78
@@ -27,9 +27,17 @@ def _fmt_index(value: float, time_index: bool, span: float = 0.0) -> str:
 
 
 def _fmt(value: Optional[float]) -> str:
+    """Número legible para escalas y lecturas: miles con espacio y sin notación científica (17 500, 0.0123)."""
     if value is None:
         return "—"
-    return f"{value:.4g}"
+    a = abs(value)
+    if a >= 1000:
+        text = f"{round(value):,}".replace(",", " ")
+    elif a == 0 or a >= 1e-4:
+        text = f"{value:.4g}"
+    else:
+        text = f"{value:.2e}"
+    return text.replace("-", "−")
 
 
 class LogTracksView(QWidget):
@@ -347,15 +355,26 @@ class MudLogColumnView(QWidget):
     def interval_text(self, i: int) -> str:
         iv = self.intervals[i]
         parts = [f"{_fmt(iv.top)} – {_fmt(iv.base)}"]
-        parts += [f"{kind or 'Sin tipo'} {pct:g}%" for kind, pct in iv.lith] or ["Sin litología"]
+        parts += [f"{lith_name(kind)} {pct:g}%" for kind, pct in iv.lith] or ["Sin litología"]
         if iv.description:
             parts.append(iv.description)
         return "\n".join(parts)
 
+    def legend(self) -> List[Tuple[str, str]]:
+        """(nombre, color) de cada litología presente, en el orden en que aparece."""
+        seen: List[Tuple[str, str]] = []
+        for iv in self.intervals:
+            for kind, _pct in iv.lith:
+                item = (lith_name(kind), lith_color(kind))
+                if item not in seen:
+                    seen.append(item)
+        return seen
+
     def _geometry(self):
         top = min(i.top for i in self.intervals)
         base = max(i.base for i in self.intervals)
-        rect = QRectF(AXIS_W, 12, 120, max(10, self.height() - 24))
+        legend_h = QFontMetrics(self.font()).height() + 10 if self.legend() else 0
+        rect = QRectF(AXIS_W, 12 + legend_h, 120, max(10, self.height() - 24 - legend_h))
         return top, (base - top) or 1.0, rect
 
     def _index_at(self, y: float) -> Optional[int]:
@@ -382,11 +401,22 @@ class MudLogColumnView(QWidget):
         def y_of(d: float) -> float:
             return rect.top() + (d - top) / span * rect.height()
 
+        # Leyenda arriba: cuadro de color y nombre en español de cada litología presente.
+        x = float(AXIS_W)
+        for name, color in self.legend():
+            sw = QRectF(x, 6, fm.height() * 0.8, fm.height() * 0.8)
+            p.fillRect(sw, QColor(color))
+            p.setPen(grid)
+            p.drawRect(sw)
+            p.setPen(text)
+            p.drawText(QPointF(sw.right() + 4, sw.bottom()), name)
+            x = sw.right() + 4 + fm.horizontalAdvance(name) + 14
+
         for d in nice_ticks(top, top + span, max(3, int(rect.height() // (fm.height() * 3)))):
             y = y_of(d)
             p.setPen(muted)
             p.drawText(QRectF(0, y - fm.height() / 2, AXIS_W - 6, fm.height()),
-                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _fmt(d))
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _fmt_index(d, False))
         for iv in self.intervals:
             y1, y2 = y_of(iv.top), y_of(iv.base)
             x = rect.left()
@@ -398,13 +428,20 @@ class MudLogColumnView(QWidget):
                 x += w
             p.setPen(grid)
             p.drawRect(QRectF(rect.left(), y1, rect.width(), max(1.0, y2 - y1)))
-            label = ", ".join(f"{kind} {pct:g}%" for kind, pct in iv.lith) or "Sin litología"
+            label = ", ".join(f"{lith_name(kind)} {pct:g}%" for kind, pct in iv.lith) or "Sin litología"
             if iv.description:
                 label += f" · {iv.description}"
-            if y2 - y1 >= fm.height():
+            if y2 - y1 >= fm.height() * 0.7:  # un poco apretado: letra algo menor en vez de perder el texto
                 p.setPen(text)
+                f = p.font()
+                small = y2 - y1 < fm.height()
+                if small:
+                    f.setPointSizeF(max(6.0, f.pointSizeF() * (y2 - y1) / fm.height()))
+                    p.setFont(f)
                 avail = self.width() - rect.right() - 16
                 p.drawText(QRectF(rect.right() + 10, y1, avail, y2 - y1),
                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                           fm.elidedText(label, Qt.TextElideMode.ElideRight, int(avail)))
+                           QFontMetrics(f).elidedText(label, Qt.TextElideMode.ElideRight, int(avail)))
+                if small:
+                    p.setFont(self.font())
         p.end()

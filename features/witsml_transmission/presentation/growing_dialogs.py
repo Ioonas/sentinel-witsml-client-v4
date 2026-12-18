@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QToolTip,
     QWidget,
 )
 
@@ -374,70 +375,162 @@ class _TableDialog(_FormDialog):
 
 
 class SurveyPreview(QWidget):
-    """Planta (N/S contra E/W) y perfil (TVD contra sección vertical) del survey."""
+    """Planta (N/S contra E/W) y perfil (TVD contra sección vertical) del survey.
+
+    Ejes con marcas redondas y rejilla, cabezal (▲) y fondo (●) marcados, estaciones con dogleg alto
+    resaltadas y, al pasar el cursor, los datos de la estación más cercana.
+    """
 
     def __init__(self) -> None:
         super().__init__()
         self.points: List[Tuple[float, float, float, float]] = []  # (ns, ew, tvd, vsec)
+        self.md: List[Optional[float]] = []
         self.flagged: set = set()  # índices con dogleg sospechoso: se dibujan resaltados
         self.warn_color = QColor("#E6C07B")
         self.unit = "m"
         self.setMinimumHeight(240)
+        self.setMouseTracking(True)
+        self.setAccessibleName("Planta y perfil de la trayectoria")
 
-    def set_points(self, points, unit: str, flagged=()) -> None:
+    def set_points(self, points, unit: str, flagged=(), md=None) -> None:
         self.points, self.unit, self.flagged = list(points), unit, set(flagged)
+        self.md = list(md) if md is not None else [None] * len(self.points)
         self.update()
 
+    # ---- geometría ----------------------------------------------------------------
+
+    def _panels(self):
+        """[(rect, título, puntos (x, y), y hacia abajo, nombres de ejes, transformación)] de las dos vistas."""
+        fh = self.fontMetrics().height()
+        w, h = self.width(), self.height()
+        half = w // 2
+        left_pad, bottom_pad = self.fontMetrics().horizontalAdvance("−00000") + 6, 2 * fh + 6
+        out = []
+        for k, (title, pts, down, names) in enumerate((
+                ("Planta (N arriba, E a la derecha)", [(ew, ns) for ns, ew, _, _ in self.points], False, ("E/W", "N/S")),
+                ("Perfil (TVD hacia abajo)", [(vs, tvd) for _, _, tvd, vs in self.points], True, ("Sec. vert.", "TVD")))):
+            x0 = k * half
+            rect = QRectF(x0 + left_pad, fh + 12, half - left_pad - 10, h - fh - 12 - bottom_pad)
+            transform = None
+            if len(pts) >= 2:
+                xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+                span = max(max(xs) - min(xs), max(ys) - min(ys), 1e-6) * 1.08
+                cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+                scale = min(rect.width(), rect.height()) / span
+
+                def to_screen(x, y, rect=rect, cx=cx, cy=cy, scale=scale, down=down):
+                    sy = (y - cy) * scale if down else -(y - cy) * scale
+                    return QPointF(rect.center().x() + (x - cx) * scale, rect.center().y() + sy)
+                transform = to_screen
+                transform.inverse = (lambda sx, sy, rect=rect, cx=cx, cy=cy, scale=scale, down=down:
+                                     (cx + (sx - rect.center().x()) / scale,
+                                      cy + ((sy - rect.center().y()) / scale if down
+                                            else -(sy - rect.center().y()) / scale)))
+            out.append((rect, title, pts, down, names, transform))
+        return out
+
+    def screen_point(self, panel: int, index: int) -> QPointF:
+        rect, _t, pts, _d, _n, transform = self._panels()[panel]
+        return transform(*pts[index])
+
+    def station_at(self, pos: QPointF, radius: float = 12.0) -> Optional[int]:
+        """Estación más cercana al cursor en cualquiera de las dos vistas (None si no hay ninguna cerca)."""
+        best, best_d = None, radius * radius
+        for rect, _t, pts, _d, _n, transform in self._panels():
+            if transform is None or not rect.adjusted(-radius, -radius, radius, radius).contains(pos):
+                continue
+            for k, pt in enumerate(pts):
+                q = transform(*pt)
+                d = (q.x() - pos.x()) ** 2 + (q.y() - pos.y()) ** 2
+                if d <= best_d:
+                    best, best_d = k, d
+        return best
+
+    def station_text(self, k: int) -> str:
+        ns, ew, tvd, vs = self.points[k]
+        md = self.md[k] if k < len(self.md) else None
+        u = self.unit
+        lines = [f"Estación {k + 1} de {len(self.points)}" + (" · dogleg alto" if k in self.flagged else "")]
+        if md is not None:
+            lines.append(f"MD {md:g} {u}")
+        lines += [f"TVD {tvd:.1f} {u}", f"N/S {ns:.1f} {u} · E/W {ew:.1f} {u}", f"Sec. vertical {vs:.1f} {u}"]
+        return "\n".join(lines)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        k = self.station_at(event.position())
+        if k is None:
+            QToolTip.hideText()
+        else:
+            QToolTip.showText(event.globalPosition().toPoint(), self.station_text(k), self)
+
+    # ---- dibujo ---------------------------------------------------------------------
+
     def paintEvent(self, event) -> None:  # noqa: N802 (API de Qt)
+        from features.object_viewer.domain.view_data import nice_ticks
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         pal = self.palette()
         text, line = pal.color(QPalette.ColorRole.Text), pal.color(QPalette.ColorRole.Highlight)
-        grid = pal.color(QPalette.ColorRole.Mid)
-        w, h = self.width(), self.height()
-        half = w // 2
-        fh = painter.fontMetrics().height()
-        panels = [(QRectF(8, 24, half - 16, h - 32 - fh), "Planta (N arriba, E a la derecha)",
-                   [(ew, ns) for ns, ew, _, _ in self.points], False, ("E/W", "N/S")),
-                  (QRectF(half + 8, 24, half - 16, h - 32 - fh), "Perfil (TVD hacia abajo)",
-                   [(vs, tvd) for _, _, tvd, vs in self.points], True, ("Sec. vert.", "TVD"))]
-        for rect, title, pts, down, (xname, yname) in panels:
+        grid, muted = pal.color(QPalette.ColorRole.Mid), pal.color(QPalette.ColorRole.PlaceholderText)
+        fm = painter.fontMetrics()
+        fh = fm.height()
+        dense = len(self.points) > 80  # muchas estaciones: línea sola, sin un punto por estación
+        for rect, title, pts, down, (xname, yname), transform in self._panels():
             painter.setPen(text)
-            painter.drawText(QPointF(rect.left(), rect.top() - 8), title)
+            painter.drawText(QPointF(rect.left(), rect.top() - 6), title)
             painter.setPen(grid)
             painter.drawRect(rect)
-            if len(pts) < 2:
+            if transform is None:
                 painter.setPen(text)
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Sin estaciones suficientes")
                 continue
-            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-            painter.setPen(pal.color(QPalette.ColorRole.PlaceholderText))
-            painter.drawText(QRectF(rect.left(), rect.bottom() + 2, rect.width(), fh), Qt.AlignmentFlag.AlignLeft,
-                             f"{xname} {min(xs):.0f} … {max(xs):.0f} · {yname} {min(ys):.0f} … {max(ys):.0f} {self.unit}")
-            span = max(max(xs) - min(xs), max(ys) - min(ys), 1e-6)
-            cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
-            scale = (min(rect.width(), rect.height()) - 16) / span
-
-            def to_screen(x, y):
-                sy = (y - cy) * scale if down else -(y - cy) * scale
-                return QPointF(rect.center().x() + (x - cx) * scale, rect.center().y() + sy)
-
+            # rejilla y marcas en los dos ejes, en unidades del survey
+            x_lo, y_hi = transform.inverse(rect.left(), rect.top())
+            x_hi, y_lo = transform.inverse(rect.right(), rect.bottom())
+            y_lo, y_hi = min(y_lo, y_hi), max(y_lo, y_hi)
+            dash = QPen(grid, 1, Qt.PenStyle.DotLine)
+            for xv in nice_ticks(x_lo, x_hi, max(3, int(rect.width() // 90))):
+                q = transform(xv, y_lo)
+                painter.setPen(dash)
+                painter.drawLine(QPointF(q.x(), rect.top()), QPointF(q.x(), rect.bottom()))
+                painter.setPen(muted)
+                painter.drawText(QRectF(q.x() - 40, rect.bottom() + 2, 80, fh), Qt.AlignmentFlag.AlignHCenter,
+                                 f"{xv:g}")
+            for yv in nice_ticks(y_lo, y_hi, max(3, int(rect.height() // (fh * 2.5)))):
+                q = transform(x_lo, yv)
+                painter.setPen(dash)
+                painter.drawLine(QPointF(rect.left(), q.y()), QPointF(rect.right(), q.y()))
+                painter.setPen(muted)
+                painter.drawText(QRectF(rect.left() - 80 - 4, q.y() - fh / 2, 80, fh),
+                                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{yv:g}")
+            painter.setPen(muted)
+            painter.drawText(QRectF(rect.left(), rect.bottom() + fh + 2, rect.width(), fh),
+                             Qt.AlignmentFlag.AlignHCenter, f"{xname} ({self.unit}) · eje vertical: {yname}")
+            painter.save()
+            painter.setClipRect(rect.adjusted(-6, -6, 6, 6))
             painter.setPen(QPen(line, 2))
-            screen = [to_screen(x, y) for x, y in pts]
+            screen = [transform(x, y) for x, y in pts]
             for p1, p2 in zip(screen, screen[1:]):
                 painter.drawLine(p1, p2)
             painter.setBrush(line)
-            offset = len(screen) - len(self.points)  # el punto de enlace no cuenta como estación nueva
-            for i, p in enumerate(screen):
-                if i - offset in self.flagged:
+            for i, q in enumerate(screen):
+                if i in self.flagged:
                     painter.setPen(QPen(self.warn_color, 2))
                     painter.setBrush(self.warn_color)
-                    painter.drawEllipse(p, 5, 5)
+                    painter.drawEllipse(q, 5, 5)
                     painter.setPen(QPen(line, 2))
                     painter.setBrush(line)
-                else:
-                    painter.drawEllipse(p, 2.5, 2.5)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
+                elif not dense:
+                    painter.drawEllipse(q, 2.5, 2.5)
+            # cabezal (triángulo) y fondo (círculo con borde)
+            head, end = screen[0], screen[-1]
+            painter.setPen(QPen(text, 1.5))
+            painter.setBrush(pal.color(QPalette.ColorRole.Base))
+            painter.drawPolygon([QPointF(head.x(), head.y() - 7), QPointF(head.x() - 6, head.y() + 5),
+                                 QPointF(head.x() + 6, head.y() + 5)])
+            painter.setBrush(line)
+            painter.drawEllipse(end, 5, 5)
+            painter.restore()
         painter.end()
 
 

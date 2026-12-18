@@ -146,19 +146,32 @@ def mudlog_intervals(stations: Sequence[Station]) -> List[Interval]:
     return sorted(out, key=lambda i: i.top)
 
 
-_LITH = (  # (fragmentos en inglés o español, color)
-    (("sand", "arenisca", "arena"), "#E3C565"),
-    (("shale", "lutita"), "#7A8B6F"),
-    (("clay", "arcill"), "#A1887F"),
-    (("silt", "limolita"), "#BCAAA4"),
-    (("lime", "caliza", "carbonat"), "#7FB3D5"),
-    (("dolom",), "#B39DDB"),
-    (("salt", "halite", "sal", "anhydr", "anhidr", "gyps", "yeso"), "#D5E3EA"),
-    (("coal", "carb"), "#4A4F55"),
+_LITH = (  # (fragmentos en inglés o español, color, nombre en español)
+    (("sand", "arenisca", "arena"), "#E3C565", "Arenisca"),
+    (("shale", "lutita"), "#7A8B6F", "Lutita"),
+    (("clay", "arcill"), "#A1887F", "Arcilla"),
+    (("silt", "limolita"), "#BCAAA4", "Limolita"),
+    (("lime", "caliza", "carbonat"), "#7FB3D5", "Caliza"),
+    (("dolom",), "#B39DDB", "Dolomía"),
+    (("salt", "halite", "sal", "anhydr", "anhidr", "gyps", "yeso"), "#D5E3EA", "Evaporita"),
+    (("coal", "carb"), "#4A4F55", "Carbón"),
 )
 UNKNOWN = "#8C96A0"
 
 
-def lith_color(kind: str) -> str:
+def _lith(kind: str):
     low = (kind or "").lower()
-    return next((color for keys, color in _LITH if any(k in low for k in keys)), UNKNOWN)
+    return next((entry for entry in _LITH if any(k in low for k in entry[0])), None)
+
+
+def lith_color(kind: str) -> str:
+    entry = _lith(kind)
+    return entry[1] if entry else UNKNOWN
+
+
+def lith_name(kind: str) -> str:
+    """Nombre en español de la litología (el servidor suele mandarla en inglés); si no se conoce, tal cual."""
+    if not (kind or "").strip():
+        return "Sin tipo"
+    entry = _lith(kind)
+    return entry[2] if entry else kind

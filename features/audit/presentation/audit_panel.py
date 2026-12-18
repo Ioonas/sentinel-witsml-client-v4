@@ -98,8 +98,12 @@ class AuditPanel(QWidget):
         self.operation.addItem("Todas las operaciones", "")
         for key, label in _OPERATIONS.items():
             self.operation.addItem(label, label)
+        # Las etiquetas largas no ensanchan la página (con letra grande no cabría en 1280×720).
+        self.operation.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.operation.setMinimumContentsLength(12)
+        self.search.setMinimumWidth(120)
         self.only_errors = QCheckBox("Solo errores")
-        self.include_archive = QCheckBox("Incluir historial comprimido")
+        self.include_archive = QCheckBox("Con historial")
         self.include_archive.setToolTip("Las operaciones más viejas que el límite de Configuración se guardan en "
                                         "archivos .gz mensuales; márcalo para buscar también en ellas.")
         self.export_btn = QPushButton("Exportar CSV…")

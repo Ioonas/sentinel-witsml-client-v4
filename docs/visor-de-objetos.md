@@ -4,13 +4,14 @@ La pestaña «Vista» del explorador (Servidor WMLS) dibuja el objeto elegido. E
 
 - **Leyendo:** el visor muestra «Leyendo …» con las filas leídas hasta ahora.
 - **Error:** si la lectura falla, la Vista dice por qué y ofrece «Reintentar».
-- **Ampliar:** el botón de la esquina (o Esc para salir) oculta la carpeta y el árbol para que la gráfica ocupe el ancho.
+- **Ampliar:** el botón de la esquina (o Esc para salir) oculta la carpeta para que la gráfica ocupe el ancho.
+- **Objetos borrados:** la Vista nunca muestra un objeto que ya no existe (ver `docs/explorador-servidor.md`).
 
 Diseño: `docs/superpowers/specs/2026-12-16-refinamiento-ui-y-visor-design.md`.
 
 ## Log
 
-- **Pistas:** el índice va hacia abajo (profundidad o tiempo) y hay una pista por curva. Cada pista muestra su nombre, unidad y escala (mín. — máx.).
+- **Pistas:** el índice va hacia abajo (profundidad o tiempo) y hay una pista por curva. Cada pista muestra su nombre, unidad y escala (mín. — máx.). Los números se escriben legibles: miles con espacio y sin notación científica (17 500 — 18 500, no 1.75e+04).
 - **Huecos:** un valor nulo corta la línea; no se une con el dato siguiente.
 - **Curvas:** por defecto se dibujan las 4 primeras. El ícono de columnas abre un menú para elegir otras.
 - **Zoom:**
@@ -28,13 +29,16 @@ Diseño: `docs/superpowers/specs/2026-12-16-refinamiento-ui-y-visor-design.md`.
 
 ## Trayectoria
 
-- **Vistas:** planta (N/S contra E/W) y perfil (TVD contra sección vertical), con el rango de cada eje debajo.
+- **Vistas:** planta (N/S contra E/W) y perfil (TVD contra sección vertical), con rejilla y marcas en los dos ejes.
+- **Cabezal y fondo:** el triángulo marca la primera estación y el círculo la última.
+- **Cursor:** al pasar sobre una estación, el tooltip da su número, MD, TVD, N/S, E/W y sección vertical (y si tiene dogleg alto). Con más de 80 estaciones se dibuja solo la línea.
 - **Dogleg alto:** las estaciones que superan el umbral de Configuración se resaltan.
 - **Datos faltantes:** si el servidor no trae TVD, N/S o E/W, se calculan con mínima curvatura.
 
 ## MudLog
 
 - **Columna:** muestra los intervalos de geología por profundidad. Cada intervalo se reparte según el porcentaje de cada litología.
+- **Leyenda y nombres:** arriba, una leyenda con el color de cada litología presente. Los nombres van en español aunque el servidor los mande en inglés (sandstone → Arenisca).
 - **Colores:**
 
   | Litología | Color |

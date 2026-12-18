@@ -7,6 +7,7 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
     QStackedLayout,
     QDialog,
@@ -158,6 +159,12 @@ class WellboreDialog(WellDialog):
         self.has_time_zone = False  # el wellbore no tiene zona horaria
 
 
+def _missing(error: str) -> bool:
+    """El servidor dice que el objeto no existe (-433) o la lectura no lo encontró."""
+    low = error.lower()
+    return "-433" in low or "no existe" in low or "not exist" in low or "no se encontró el objeto" in low
+
+
 class WitsmlPanel(QWidget):
     def __init__(self, controller: WitsmlController, defaults=None, gate: Optional[LicenseGate] = None) -> None:
         """defaults: objeto con config.server_url/server_user y remember_server(url, user)."""
@@ -182,6 +189,7 @@ class WitsmlPanel(QWidget):
             if cfg.server_url:
                 self.url.setText(cfg.server_url)
             self.user.setText(cfg.server_user)
+        self.reload_servers()
 
     # ---- construcción ----------------------------------------------------
 
@@ -215,9 +223,18 @@ class WitsmlPanel(QWidget):
         self.connect_btn = QPushButton("Conectar")
         self.connect_btn.setToolTip("Conectar · valida la cuenta con GetVersion y lee las capacidades (GetCap)")
         self.connect_btn.setObjectName("Primary")
-        conn.addWidget(QLabel("URL"))
+        # Servidores de destino de Configuración: URL, cuenta y contraseña guardada en un clic.
+        self.server_combo = QComboBox()
+        self.server_combo.setToolTip("Servidor · uno del catálogo de Configuración (usa su contraseña guardada) "
+                                     "u «Otro servidor» para escribir la URL y la cuenta")
+        self.server_combo.setAccessibleName("Servidor")
+        conn.addWidget(QLabel("Servidor"))
+        conn.addWidget(self.server_combo, 2)
+        # URL y usuario solo con «Otro servidor»: los del catálogo ya los tienen (y con letra grande no cabrían).
+        self.url_label, self.user_label = QLabel("URL"), QLabel("Usuario")
+        conn.addWidget(self.url_label)
         conn.addWidget(self.url, 3)
-        conn.addWidget(QLabel("Usuario"))
+        conn.addWidget(self.user_label)
         conn.addWidget(self.user, 1)
         conn.addWidget(QLabel("Contraseña"))
         conn.addWidget(self.password, 1)
@@ -399,6 +416,9 @@ class WitsmlPanel(QWidget):
 
     def _wire(self) -> None:
         self.connect_btn.clicked.connect(self._toggle_connection)
+        self.server_combo.currentIndexChanged.connect(self._server_chosen)
+        if self._defaults is not None and hasattr(self._defaults, "servers_changed"):
+            self._defaults.servers_changed.connect(self.reload_servers)
         self.password.returnPressed.connect(self._toggle_connection)
         self.refresh_btn.clicked.connect(self.refresh_folder)
         self.new_well_btn.triggered.connect(self._new_well)
@@ -465,17 +485,68 @@ class WitsmlPanel(QWidget):
         if not url.lower().startswith("https://"):
             self.message.show_message("La URL debe usar HTTPS: el DataStore rechaza WMLS sin TLS.", "error")
             return
-        if not user or not self.password.text():
+        secret = self.password.text() or self._saved_password()
+        if not user or not secret:
             self.message.show_message("Escribe la cuenta de servicio y su secreto.", "error")
             return
         self.message.hide()
         _set_badge(self.badge, "Conectando…", "busy")
         self._lock_connection(True)
-        self.c.connect_to(url, user, self.password.text())
+        self.c.connect_to(url, user, secret)
+
+    # ---- servidores del catálogo ------------------------------------------------------
+
+    def _catalog(self) -> list:
+        return list(getattr(self._defaults, "servers", []) or [])
+
+    def reload_servers(self) -> None:
+        """Lista «Otro servidor» y los servidores de destino de Configuración; conserva el elegido."""
+        keep = self.server_combo.currentData()
+        self.server_combo.blockSignals(True)
+        self.server_combo.clear()
+        self.server_combo.addItem("Otro servidor (escribir)", "")
+        for k, s in enumerate(self._catalog(), start=1):
+            self.server_combo.addItem(f"{s.name} · {s.user}", s.name)
+            self.server_combo.setItemData(k, s.label() + f"\n{s.url}", Qt.ItemDataRole.ToolTipRole)
+        index = self.server_combo.findData(keep) if keep else -1
+        if index < 0:  # al abrir: el último servidor usado, si es del catálogo
+            url, user = self.url.text().strip(), self.user.text().strip()
+            match = next((s for s in self._catalog() if s.url == url and s.user == user), None)
+            index = self.server_combo.findData(match.name) if match else 0
+        self.server_combo.setCurrentIndex(max(0, index))
+        self.server_combo.blockSignals(False)
+        self._server_chosen()
+
+    def _chosen_server(self):
+        name = self.server_combo.currentData()
+        return next((s for s in self._catalog() if s.name == name), None) if name else None
+
+    def _saved_password(self) -> str:
+        server = self._chosen_server()
+        finder = getattr(self._defaults, "password_for", None)
+        return (finder(server) or "") if server is not None and finder is not None else ""
+
+    def _server_chosen(self, *_args) -> None:
+        server = self._chosen_server()
+        if server is not None:
+            self.url.setText(server.url)
+            self.user.setText(server.user)
+        catalog = server is not None and not self.c.is_connected
+        for w in (self.url, self.user, self.url_label, self.user_label):  # del catálogo: se editan en Configuración
+            w.setVisible(server is None)
+        self.server_combo.setToolTip(f"{server.label()}\n{server.url}\nSe edita en Configuración › Servidores de destino."
+                                     if server is not None else "Servidor · uno del catálogo de Configuración "
+                                     "(usa su contraseña guardada) u «Otro servidor» para escribir la URL y la cuenta")
+        saved = bool(self._saved_password())
+        self.password.setPlaceholderText("Guardada (o escribe otra)" if saved else "Contraseña")
+        self.password.setToolTip("Se usa la contraseña guardada en Configuración › Servidores de destino."
+                                 if saved else "")
+        if catalog and saved:
+            self.connect_btn.setFocus()
 
     def _lock_connection(self, locked: bool) -> None:
         """Mientras conecta no se puede editar ni volver a pulsar Conectar (evita conexiones dobles)."""
-        for w in (self.url, self.user, self.password, self.connect_btn):
+        for w in (self.url, self.user, self.password, self.connect_btn, self.server_combo):
             w.setEnabled(not locked)
         self.connect_btn.setText("Conectando…" if locked else
                                  ("Desconectar" if self.c.is_connected else "Conectar"))
@@ -491,7 +562,7 @@ class WitsmlPanel(QWidget):
         self.connect_btn.style().unpolish(self.connect_btn)
         self.connect_btn.style().polish(self.connect_btn)
         self._lock_connection(False)
-        for w in (self.url, self.user, self.password):
+        for w in (self.url, self.user, self.password, self.server_combo):
             w.setEnabled(False)
         log = caps.limits("WMLS_GetFromStore", "log")
         self.server_info.setText(
@@ -499,7 +570,9 @@ class WitsmlPanel(QWidget):
             f"log: {log.max_data_nodes or '—'} nodos / {log.max_data_points or '—'} puntos por solicitud · "
             f"últimos valores hasta {caps.max_request_latest_values or '—'}")
         host = info.url.split("//")[-1].split("/")[0]
-        self.conn_summary_label.setText(f"{self.user.text().strip()} @ {host} · {caps.name} {caps.version}")
+        server = self._chosen_server()
+        self.conn_summary_label.setText((f"{server.name} · " if server is not None else "")
+                                        + f"{self.user.text().strip()} @ {host} · {caps.name} {caps.version}")
         self.conn_summary.setToolTip(f"{info.url}\n{self.server_info.text()}")
         self._fold_connection(True)
         self._update_actions()  # con un servidor vacío no hay cambio de selección que lo dispare
@@ -529,7 +602,7 @@ class WitsmlPanel(QWidget):
         self.connect_btn.setObjectName("Primary")
         self.connect_btn.style().unpolish(self.connect_btn)
         self.connect_btn.style().polish(self.connect_btn)
-        for w in (self.url, self.user, self.password):
+        for w in (self.url, self.user, self.password, self.server_combo):
             w.setEnabled(True)
         self._cache.clear()
         self.contents.setRowCount(0)
@@ -781,6 +854,12 @@ class WitsmlPanel(QWidget):
         self.refresh_folder()
 
     def _on_deleted(self, item: ObjectId) -> None:
+        view = self._view_item
+        if view is not None and (
+                item == view
+                or (item.object_type == "well" and item.uid == view.uid_well)
+                or (item.object_type == "wellbore" and item.uid == view.uid_wellbore and item.uid_well == view.uid_well)):
+            self._clear_view(f"«{view.name or view.uid}» se borró del servidor.")
         self.message.show_message(f"{item.object_type} {item.uid} borrado.", "info")
         self.refresh_folder()
 
@@ -792,6 +871,8 @@ class WitsmlPanel(QWidget):
             return
         if push:
             self.history.go(tuple(key))
+        if self._view_item is not None and self._view_folder() != tuple(key):
+            self._clear_view("Elige un log, trayectoria o mudLog para verlo.")  # la Vista sigue a la carpeta
         self._folder = tuple(key)
         self._rows = []
         self.contents.blockSignals(True)
@@ -980,6 +1061,10 @@ class WitsmlPanel(QWidget):
         if keep_key is None:
             self.contents.verticalScrollBar().setValue(scroll)
             return
+        view = self._view_item
+        if view is not None and self._view_folder() == self._folder and not any(
+                r.kind == "object" and r.uid == view.uid for r in self._rows):
+            self._clear_view(f"«{view.name or view.uid}» ya no está en el servidor.")
         index = next((i for i, r in enumerate(self._rows) if r.key and tuple(r.key) == keep_key), None)
         if index is None:  # se borró (aquí o en otro equipo): el detalle queda vacío
             self.contents.clearSelection()
@@ -1163,7 +1248,9 @@ class WitsmlPanel(QWidget):
         if item != self._view_item:
             return  # llegó tarde: ya se eligió otro objeto
         kind, data = payload
-        if kind == "error":
+        if kind == "error" and _missing(data):
+            self._clear_view(f"«{item.name or item.uid}» ya no existe en el servidor.")
+        elif kind == "error":
             self.viewer.show_error(data)
         elif kind == "log":
             self.viewer.show_log(data, keep_range=getattr(self, "_keep_range", False))
@@ -1173,6 +1260,20 @@ class WitsmlPanel(QWidget):
             self.viewer.show_mudlog(data)
         else:
             self.viewer.show_message(data)
+
+    def _view_folder(self) -> Optional[tuple]:
+        v = self._view_item
+        return ("group", v.object_type, v.uid_well, v.uid_wellbore) if v is not None else None
+
+    def _clear_view(self, message: str) -> None:
+        """La Vista deja de mostrar (y de seguir) un objeto que ya no está o que ya no se mira."""
+        self._follow_timer.stop()
+        self.viewer.follow.blockSignals(True)
+        self.viewer.follow.setChecked(False)
+        self.viewer.follow.blockSignals(False)
+        self._view_item = None
+        self._view_curves = []
+        self.viewer.show_message(message)
 
     def _curves_changed(self, curves: list) -> None:
         self._view_curves = curves

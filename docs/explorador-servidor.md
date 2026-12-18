@@ -39,3 +39,15 @@ Al terminar aparece «Descargado: N filas en …».
 - `tests/ui/test_server_explorer.py`: navegación, filtro, menú contextual, copiar, descargar y recarga.
 - `tests/ui/test_explorer_refresh.py`: sin árbol, actualizar conservando selección y desplazamiento, objeto borrado, cambios desde Transmisión y desplegables de la ruta (incluido un nivel no leído).
 - `tests/integration/test_live_explorer.py`: prueba en vivo. Crea objetos SWC-TEST, recorre las carpetas, descarga el log y los borra al terminar. Requiere `WMLS_URL`, `WMLS_USER`, `WMLS_PASS` y `WMLS_ALLOW_WRITES=1`.
+
+## Servidores del catálogo (18-dic-2026)
+
+La fila de conexión empieza con **Servidor**: «Otro servidor (escribir)» o uno de los servidores de destino de Configuración. Al elegir uno del catálogo se ocultan la URL y el usuario (se editan en Configuración), y si tiene la contraseña guardada basta con pulsar Conectar; la contraseña escrita, si la hay, manda. Al abrir la app se preselecciona el servidor del catálogo que coincide con la última conexión. Conectado, la línea plegada empieza con el nombre del servidor.
+
+## La Vista sigue a lo que existe
+
+La Vista deja de mostrar (y de seguir) un objeto cuando:
+- se borra desde el explorador, o se borra su wellbore o su pozo: «… se borró del servidor»;
+- al actualizar la carpeta ya no está (se borró en otro equipo): «… ya no está en el servidor»;
+- el servidor responde que no existe al volver a leerlo (Seguir): «… ya no existe en el servidor», y Seguir se apaga;
+- se navega a otra carpeta: vuelve a «Elige un log, trayectoria o mudLog».

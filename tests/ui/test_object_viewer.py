@@ -58,7 +58,7 @@ def test_mudlog_column_tooltip(app):
     v.grab()
     assert v.current() is v.mud_view
     text = v.mud_view.interval_text(0)
-    assert "Sandstone 80%" in text and "Shale 20%" in text and "100" in text and "grano fino" in text
+    assert "Arenisca 80%" in text and "Lutita 20%" in text and "100" in text and "grano fino" in text  # en español
 
 
 def test_trajectory_and_empty_message(app):

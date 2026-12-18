@@ -210,14 +210,15 @@ class ObjectViewer(QWidget):
 
     # ---- trayectoria y mudLog -----------------------------------------------------------------
 
-    def show_trajectory(self, points, flagged, uom: str) -> None:
+    def show_trajectory(self, points, flagged, uom: str, md=None) -> None:
         if len(points) < 2:
             self.show_message("La trayectoria necesita al menos dos estaciones para dibujarse.")
             return
         self.survey_view.warn_color = QColor(_pal().warning_text)
-        self.survey_view.set_points(points, uom, flagged)
+        self.survey_view.set_points(points, uom, flagged, md=md)
         self.retry_btn.hide()
-        self.note.setText(f"{len(points)} estaciones" + (f" · {len(flagged)} con dogleg alto" if flagged else ""))
+        self.note.setText(f"{len(points)} estaciones" + (f" · {len(flagged)} con dogleg alto" if flagged else "")
+                          + " · ▲ cabezal ● fondo · pasa el cursor por una estación")
         self._set_log_tools(False)
         self._stack.setCurrentWidget(self.survey_view)
         self._set_follow_visible(True)
