@@ -74,6 +74,17 @@ def test_only_with_data_uses_last_frame(world):
     assert p.channel_table.item(row, COL_VALUE).text() == "5"
 
 
+def test_only_with_data_skips_null_only_channels_and_keeps_intermittent_ones(world):
+    c, p = make(world)
+    profile = c.profile("Depth_RN")
+    a, b, d = (ch for ch in profile.active()[:3])
+    c.frame.emit("Equipo", {profile.index_code: "100", a.code: "-999.25", b.code: "7", d.code: "-999.25"})
+    c.frame.emit("Equipo", {profile.index_code: "101", a.code: "-999.25", b.code: "-999.25", d.code: "-999.25"})
+    p.check_with_data()
+    # a y d solo traen nulos; b trajo un valor hace una trama
+    assert checked(p) == [profile.index_mnemonic, b.mnemonic]
+
+
 def test_conflict_with_destination_channels_is_warned(world):
     c, p = make(world)
     profile = c.profile("Depth_RN")

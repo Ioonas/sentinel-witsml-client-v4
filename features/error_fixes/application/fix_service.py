@@ -9,6 +9,7 @@ from typing import Callable, List, Optional
 
 from features.error_fixes.domain.diagnose import ErrorContext, diagnose_rows, fix_rows, missing_curves
 from features.witsml_transmission.application.store_client import StoreClient
+from features.channel_mapping.domain.mapping import WITS_NULL_TEXT
 from features.witsml_transmission.domain import objects as o
 from features.witsml_transmission.domain.models import ObjectType
 from shared.timefmt import local_offset
@@ -129,7 +130,7 @@ class FixService:
             if not curves:
                 raise ValueError("No se encontraron curvas faltantes en el mensaje.")
             StoreClient(port).update(ObjectType.LOG, o.log_add_curves_xml(t.well_uid, t.wellbore_uid, t.log_uid,
-                                                                          curves))
+                                                                          curves, null_value=WITS_NULL_TEXT))
             return names
 
         def finished(result) -> None:

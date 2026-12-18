@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from features.channel_mapping.domain.conversion import can_convert, relation, sources_for
-from features.channel_mapping.domain.mapping import ChannelMapping
+from features.channel_mapping.domain.mapping import ChannelMapping, is_wits_null
 from features.witsml_transmission.domain import units
 
 
@@ -151,6 +151,9 @@ class UnitDialog(QDialog):
         self.problem.setText(" ".join(problems))
         self.problem.setVisible(bool(problems))
         self.ok_btn.setEnabled(not problems)
+        if self.sample.text().strip() and is_wits_null(self.sample.text()):
+            self.result.setText("nulo: se envía vacío, sin convertir ni sumar offset")
+            return
         raw = _number(self.sample.text())
         if problems or raw is None:
             self.result.setText("—")

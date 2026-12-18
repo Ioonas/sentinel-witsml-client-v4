@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES, describe_code
 from features.channel_mapping.domain.conversion import targets
+from features.channel_mapping.domain.mapping import index_mnemonic_for
 from features.channel_mapping.domain.mapping import MappingProfile, TimeSource
 from features.channel_mapping.domain.wizard import (
     ERROR, INDEX, OFF, OK, WARN, Candidate, apply, from_catalog, from_live, from_template, mark_mapped, preview,
@@ -336,6 +337,9 @@ class MappingWizard(QDialog):
 
     def _kind_changed(self) -> None:
         is_time = self.index_kind.currentIndex() == 1
+        if self.sender() is self.index_kind and not getattr(self, "_loading", False):
+            self.index_mnemonic.setText(index_mnemonic_for("time" if is_time else "depth",
+                                                           self.index_mnemonic.text()))
         self.time_source.setVisible(is_time)
         for w, shown in ((self.index_code, not is_time or self.time_source.currentData() != TimeSource.CLOCK),
                          (self.index_unit, not is_time)):

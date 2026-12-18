@@ -24,6 +24,8 @@ CASES = [
     ("log", lambda: o.log_xml("W1", "B1", "L2", "Tiempo", ("TIME", "s"), [("TIME", "s"), ("ROP", "m/h")],
                               [["2026-01-01T00:00:00Z", "2"]], index_type=o.TIME_INDEX)),
     ("log", lambda: o.log_xml("W1", "B1", "L3", "Solo encabezado", ("MD", "m"), [("MD", "m")], [])),
+    ("log", lambda: o.log_xml("W1", "B1", "L4", "Con nulos", ("MD", "m"), [("MD", "m"), ("ROP", "m/h")],
+                              [["1", ""], ["2", "3"]], null_value="-999.25")),
     ("trajectory", lambda: o.trajectory_xml("W1", "B1", "T1", "Tray",
                                             [o.TrajectoryStation("S1", 100.0, tvd=99.5, incl=1.2, azi=45.0)])),
     ("trajectory", lambda: o.trajectory_xml("W1", "B1", "T2", "Survey completo", [

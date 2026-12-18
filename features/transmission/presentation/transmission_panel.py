@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from features.channel_mapping.domain.catalog import describe_code
+from features.channel_mapping.domain.mapping import wits_value
 from features.channel_mapping.domain.routing import live_candidates, route_problems
 from features.transmission.domain.health import COLORS as HEALTH_COLORS
 from features.transmission.presentation.route_dialog import RouteDialog
@@ -619,8 +620,10 @@ class TransmissionPanel(QWidget):
         self._set_all(lambda code: False)
 
     def check_with_data(self) -> None:
-        frame = self.c.last_frame(self.selected())
-        self._set_all(lambda code: bool(frame.get(code, "").strip()))
+        """Canales con algún valor real en las últimas tramas; los que solo traen nulos (-999.25) no."""
+        name = self.selected()
+        frame = self.c.last_frame(name)
+        self._set_all(lambda code: wits_value(frame.get(code)) is not None or self.trend.has_values(name, code))
 
     def set_checked(self, mnemonic: str, on: bool) -> None:
         t = self.channel_table

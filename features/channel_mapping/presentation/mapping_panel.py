@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATALOG, describe_code, source_unit
 from features.channel_mapping.domain.conversion import relation, sources_for
 from features.channel_mapping.presentation.unit_dialog import UnitDialog
+from features.channel_mapping.domain.mapping import index_mnemonic_for
 from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, profile_from_service
 from features.channel_mapping.adapters.profile_files import ProfileFileError, read_profiles, write_profiles
 from features.channel_mapping.domain.profile_io import plan_import
@@ -616,6 +617,9 @@ class MappingPanel(QWidget):
 
     def _kind_changed(self) -> None:
         is_time = self.index_kind.currentIndex() == 1
+        if self.sender() is self.index_kind and not getattr(self, "_loading", False):
+            self.index_mnemonic.setText(index_mnemonic_for("time" if is_time else "depth",
+                                                           self.index_mnemonic.text()))
         source = self.time_source.currentData()
         self.form.setRowVisible(self.time_source, is_time)
         self.form.setRowVisible(self.index_code, not is_time or source != TimeSource.CLOCK)

@@ -151,3 +151,27 @@ def test_panel_keeps_units_and_full_offset_precision(env):
     assert not panel.is_dirty
     ch = panel._read_form().channels[0]
     assert (ch.source_unit, ch.unit, ch.offset) == ("kPa", "psi", -17.77777777777778)
+
+
+def test_switching_to_time_renames_the_default_index(env):
+    _, _, _, ctrl, _, _ = env
+    w = MappingWizard(ctrl, None)
+    w.src_template.setChecked(True)
+    w.template_combo.setCurrentText("Depth_RN")
+    w.name_edit.setText("Lodos")
+    w.next_btn.click()
+    w.index_kind.setCurrentText("Tiempo")
+    assert w.index_mnemonic.text() == "TIME"
+    w.index_kind.setCurrentText("Profundidad")
+    assert w.index_mnemonic.text() == "DMEA"
+    w.index_mnemonic.setText("PROF")      # un nombre elegido por el operador se respeta
+    w.index_kind.setCurrentText("Tiempo")
+    assert w.index_mnemonic.text() == "PROF"
+
+
+def test_mapping_panel_renames_the_default_index_too(env):
+    _, _, _, ctrl, _, _ = env
+    panel = MappingPanel(ctrl)
+    panel.show_profile("Depth_RN")
+    panel.index_kind.setCurrentIndex(1)
+    assert panel.index_mnemonic.text() == "TIME"

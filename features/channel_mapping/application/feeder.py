@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict
 
-from features.channel_mapping.domain.mapping import MappingProfile, RowBatcher, _fmt, build_row
+from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, MappingProfile, RowBatcher, _fmt, build_row
 from features.witsml_transmission.application.errors import WmlsError
 from features.witsml_transmission.application.growing_service import GrowingService
 from features.witsml_transmission.domain import objects as o
@@ -95,7 +95,7 @@ class LogFeeder:
             xml = o.log_xml(t.well_uid, t.wellbore_uid, t.log_uid, t.log_name or t.log_uid,
                             (p.index_mnemonic, p.index_unit), curves, [],
                             index_type=o.TIME_INDEX if p.is_time else o.DEPTH_INDEX,
-                            name_well=t.name_well, name_wellbore=t.name_wellbore)
+                            name_well=t.name_well, name_wellbore=t.name_wellbore, null_value=WITS_NULL_TEXT)
             self._growing.create(ObjectType.LOG, t.well_uid, t.wellbore_uid, xml, t.log_uid)
             return "created"  # se conservan las filas que llegaron mientras se preparaba
         r = self._port.get_from_store(ObjectType.LOG, o.query_xml(ObjectType.LOG, t.well_uid, t.wellbore_uid, t.log_uid),

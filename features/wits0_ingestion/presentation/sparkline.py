@@ -3,6 +3,8 @@ from collections import defaultdict, deque
 from typing import Deque, Dict, List
 
 from PySide6.QtCore import QPointF, Qt
+
+from features.channel_mapping.domain.mapping import wits_value
 from PySide6.QtGui import QPainter, QPalette, QPen
 from PySide6.QtWidgets import QStyledItemDelegate
 
@@ -10,11 +12,8 @@ MAX_POINTS = 60
 
 
 def _number(text):
-    try:
-        value = float(str(text).strip().replace(",", "."))
-    except ValueError:
-        return None
-    return value if value == value and abs(value) != float("inf") else None
+    # Los nulos WITS (-999.25) no se grafican: son huecos, no valores.
+    return wits_value(str(text).strip().replace(",", ".")) if text is not None else None
 
 
 class TrendHistory:
@@ -33,6 +32,9 @@ class TrendHistory:
 
     def values(self, source: str, code: str) -> List[float]:
         return list(self._data.get(source, {}).get(code, ()))
+
+    def has_values(self, source: str, code: str) -> bool:
+        return bool(self._data.get(source, {}).get(code))
 
     def summary(self, source: str, code: str) -> str:
         values = self.values(source, code)

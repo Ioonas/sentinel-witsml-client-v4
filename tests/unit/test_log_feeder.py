@@ -29,6 +29,9 @@ def test_prepare_creates_missing_log_with_profile_curves(port):
     assert feeder.prepare() == "created"
     assert "L" in port.objects[ObjectType.LOG]
     assert "<indexCurve>DMEA</indexCurve>" in created[0] and "<mnemonic>ROPA</mnemonic>" in created[0]
+    # El nulo WITS se declara en el log y en cada curva (Store API 1.4.1.1, logData).
+    assert "<indexCurve>DMEA</indexCurve><nullValue>-999.25</nullValue>" in created[0]
+    assert "<unit>m/h</unit><nullValue>-999.25</nullValue>" in created[0]
 
 
 def test_prepare_refuses_invalid_profile(port):

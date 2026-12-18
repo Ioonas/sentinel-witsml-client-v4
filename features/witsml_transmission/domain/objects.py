@@ -114,6 +114,7 @@ def log_xml(
     direction: str = "",
     name_well: str = "",
     name_wellbore: str = "",
+    null_value: str = "",
 ) -> str:
     """
     Log con curva índice declarada. El DataStore exige <indexCurve> al crear
@@ -122,6 +123,8 @@ def log_xml(
     index_curve: (mnemónico, unidad) de la curva índice; debe ser la primera de `curves`.
     rows: filas en el mismo orden que `curves`. Puede ir vacío (solo encabezado).
     index_type: DEPTH_INDEX o TIME_INDEX.
+    null_value: si se da, se declara en el log y en cada curva (<nullValue>); un valor igual a él, o una
+    celda vacía, es nulo para el servidor.
     """
     curve_list = [c if isinstance(c, Curve) else Curve(c[0], c[1]) for c in curves]
     if not curve_list or curve_list[0].mnemonic != index_curve[0]:
@@ -129,11 +132,7 @@ def log_xml(
     is_time = index_type == TIME_INDEX
     if is_time:
         curve_list[0] = Curve(curve_list[0].mnemonic, curve_list[0].unit, "date time")
-    curve_info = "".join(
-        f"<logCurveInfo uid={quoteattr(curve_uid(c.mnemonic))}>{_el('mnemonic', c.mnemonic)}"
-        f"{_el('unit', c.unit)}{_el('typeLogData', c.type_log_data)}</logCurveInfo>"
-        for c in curve_list
-    )
+    curve_info = _curve_info(curve_list, null_value)
     range_xml = ""
     if rows:
         start, end = rows[0][0], rows[-1][0]
@@ -148,6 +147,7 @@ def log_xml(
         + range_xml
         + _el("direction", direction)
         + _el("indexCurve", index_curve[0])
+        + _el("nullValue", null_value)
         + curve_info
         + (log_data_xml([c.mnemonic for c in curve_list], [c.unit for c in curve_list], rows)
            if rows else "")
@@ -155,11 +155,18 @@ def log_xml(
     return _wrap(ObjectType.LOG, f"<log{_attrs(well_uid, wellbore_uid, uid)}>{body}</log>")
 
 
-def log_add_curves_xml(well_uid: str, wellbore_uid: str, uid: str, curves: Sequence[Curve]) -> str:
-    """UpdateInStore que agrega curvas a un log existente (solo su logCurveInfo)."""
-    info = "".join(
+def _curve_info(curves: Sequence[Curve], null_value: str = "") -> str:
+    # Orden del esquema de logCurveInfo: mnemonic, ..., unit, mnemAlias, nullValue, ..., typeLogData.
+    return "".join(
         f"<logCurveInfo uid={quoteattr(curve_uid(c.mnemonic))}>{_el('mnemonic', c.mnemonic)}"
-        f"{_el('unit', c.unit)}{_el('typeLogData', c.type_log_data)}</logCurveInfo>" for c in curves)
+        f"{_el('unit', c.unit)}{_el('nullValue', null_value)}{_el('typeLogData', c.type_log_data)}</logCurveInfo>"
+        for c in curves)
+
+
+def log_add_curves_xml(well_uid: str, wellbore_uid: str, uid: str, curves: Sequence[Curve],
+                       null_value: str = "") -> str:
+    """UpdateInStore que agrega curvas a un log existente (solo su logCurveInfo)."""
+    info = _curve_info(curves, null_value)
     return _wrap(ObjectType.LOG, f"<log{_attrs(well_uid, wellbore_uid, uid)}>{info}</log>")
 
 

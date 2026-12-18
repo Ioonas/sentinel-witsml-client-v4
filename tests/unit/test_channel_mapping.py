@@ -225,3 +225,35 @@ def test_migration_needs_an_exact_match_so_nothing_sent_changes():
 
 def test_arriving_in_the_sent_unit_is_stored_as_no_conversion():
     assert ChannelMapping("0113", "ROPA", "m/h", source_unit="m/h") == ChannelMapping("0113", "ROPA", "m/h")
+
+
+
+# ---- nulos WITS ----------------------------------------------------------------------
+
+from features.channel_mapping.domain.mapping import WITS_NULL, wits_value  # noqa: E402
+
+
+@pytest.mark.parametrize("text", ["-999.25", "-999.250", " -999.25 ", "", "nan", "NaN", "inf", "-inf", "abc", None])
+def test_wits_nulls_and_garbage_are_not_values(text):
+    assert wits_value(text) is None
+
+
+def test_wits_value_parses_numbers():
+    assert wits_value("12.5") == 12.5 and wits_value("-999.24") == -999.24 and WITS_NULL == -999.25
+
+
+def test_nulls_are_never_converted_nor_offset_and_go_as_empty_cells():
+    p = depth_profile(channels=[ChannelMapping("0121", "SPPA", "Pa", source_unit="kPa"),
+                                ChannelMapping("0126", "TVA", "m3", offset=2.5),
+                                ChannelMapping("0124", "SPM2", "1/min")])
+    row = build_row(p, {"0110": "1", "0121": "-999.25", "0126": "-999.25", "0124": "-999.25"}, NOW)
+    assert row == ["1", "", "", ""]
+
+
+def test_null_index_means_no_row():
+    assert build_row(depth_profile(), {"0110": "-999.25", "0113": "5"}, NOW) is None
+
+
+def test_time_profile_named_like_a_depth_curve_is_warned():
+    p = MappingProfile("T", "time", "", "DMEA", "", [ChannelMapping("0113", "ROPA", "m/h")])
+    assert any("tiempo" in w.lower() and "DMEA" in w for w in p.warnings())

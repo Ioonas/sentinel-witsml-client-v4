@@ -8,6 +8,7 @@ de la curva y después se suma el offset (calibración, en la unidad que se env�
 `RowBatcher` acumula filas en orden y las entrega en lotes que respetan los
 límites del servidor.
 """
+import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -162,6 +163,9 @@ class MappingProfile:
         """Store API §8.2: el diccionario solo se recomienda para la unidad de curva."""
         out = [f"Canal {c.mnemonic}: la unidad «{c.unit}» no está en el diccionario WITSML; se enviará tal cual."
                for c in self.active() if c.unit and not units.is_valid(c.unit)]
+        if self.is_time and self.index_mnemonic.strip().upper() in _DEPTH_INDEX_NAMES:
+            out.append(f"El índice es de tiempo pero se llama {self.index_mnemonic}, como una curva de "
+                       f"profundidad; el log tendría fechas en {self.index_mnemonic}. Usa TIME u otro nombre.")
         out += [f"Canal {c.mnemonic}: factor heredado ×{c.factor:g}; la calibración ahora solo usa offset. "
                 "Revísalo en «Unidad y offset…»." for c in self.active() if c.factor != 1.0]
         if gate.allows(Module.ADVANCED_ROUTING):
@@ -180,11 +184,49 @@ def _is_code(code: str) -> bool:
 
 # ---- trama → fila -------------------------------------------------------------
 
-def _number(text: str) -> Optional[float]:
+# Valor nulo de WITS (el mismo que declaran los logs WITSML de ejemplo: <nullValue>-999.25</nullValue>).
+WITS_NULL = -999.25
+WITS_NULL_TEXT = "-999.25"
+
+
+def wits_value(text: Optional[str]) -> Optional[float]:
+    """
+    Número de una línea WITS0, o None si es nulo. Nulo es -999.25, vacío, NaN, infinito o texto que no
+    es número. Un nulo nunca se convierte ni se le suma offset: se envía como celda vacía, que el Store API
+    1.4.1.1 trata como nulo en cualquier log (con o sin <nullValue> declarado).
+    """
     try:
-        return float(text)
+        value = float(text)
     except (TypeError, ValueError):
         return None
+    if math.isnan(value) or math.isinf(value) or abs(value - WITS_NULL) < 1e-9:
+        return None
+    return value
+
+
+_number = wits_value
+
+
+# Nombres por omisión de la curva índice; al cambiar el tipo de índice se cambia uno por otro,
+# pero un nombre que escribió el operador se respeta.
+DEFAULT_INDEX_MNEMONIC = {"depth": "DMEA", "time": "TIME"}
+_DEPTH_INDEX_NAMES = {"DMEA", "DBTM", "DVER", "DBTV", "DEPTH", "MD"}
+
+
+def index_mnemonic_for(kind: str, current: str) -> str:
+    """Mnemónico del índice al cambiar de tipo: el de omisión si el actual era otro de omisión o vacío."""
+    current = current.strip()
+    if not current or current.upper() in {m.upper() for m in DEFAULT_INDEX_MNEMONIC.values()}:
+        return DEFAULT_INDEX_MNEMONIC[kind]
+    return current
+
+
+def is_wits_null(text: Optional[str]) -> bool:
+    """El valor nulo de WITS (-999.25), escrito como sea."""
+    try:
+        return abs(float(text) - WITS_NULL) < 1e-9
+    except (TypeError, ValueError):
+        return False
 
 
 def _fmt(value: float) -> str:

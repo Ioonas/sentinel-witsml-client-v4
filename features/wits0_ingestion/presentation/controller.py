@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from features.channel_mapping.domain.routing import ChannelRoute, clean_routes, route_problems, routed
 from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
 from features.channel_mapping.domain.mapping import MappingProfile
+from features.channel_mapping.domain.mapping import WITS_NULL_TEXT
 from features.wits0_ingestion.adapters import serial_tools
 from features.wits0_ingestion.adapters.transports import make_transport
 from features.wits0_ingestion.domain.frames import FrameAssembler
@@ -511,7 +512,7 @@ class Wits0Controller(QObject):
                       *[o.Curve(c.mnemonic, c.unit) for c in profile.active()]]
             xml = o.log_xml(well, wellbore, uid, name or uid, (profile.index_mnemonic, profile.index_unit), curves, [],
                             index_type=o.TIME_INDEX if profile.is_time else o.DEPTH_INDEX,
-                            name_well=name_well, name_wellbore=name_wellbore)
+                            name_well=name_well, name_wellbore=name_wellbore, null_value=WITS_NULL_TEXT)
             StoreClient(self._browse_port(server)).add(ObjectType.LOG, xml)
             return True
         self._background(work, self._announce(server, ("group", "log", well, wellbore), done))

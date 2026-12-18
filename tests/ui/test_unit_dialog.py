@@ -52,3 +52,8 @@ def test_legacy_factor_can_be_removed(app):
     d.legacy.setChecked(True)
     assert d.result.text() == "3 m/h"
     assert d.channel().factor == 1.0
+
+
+def test_null_sample_is_not_converted(app):
+    d = UnitDialog(None, ChannelMapping("0121", "SPPA", "psi", source_unit="kPa", offset=1), live="-999.25")
+    assert d.result.text() == "nulo: se envía vacío, sin convertir ni sumar offset"
