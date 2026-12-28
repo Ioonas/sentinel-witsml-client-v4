@@ -31,6 +31,7 @@ from ui.styles.tokens import DARK
 from ui import layout_memory
 from ui.icons import apply_icons, header_tips
 from ui.tables import in_bulk
+from ui.empty_state import EmptyState
 
 COLUMNS = ["Hora", "Operación", "Objeto", "UID", "Pozo / wellbore", "Detalle", "Resultado", "Mensaje", "ms",
            "Correlación"]
@@ -131,12 +132,7 @@ class AuditPanel(QWidget):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         root.addWidget(self.table, 1)
-        self.empty_hint = QLabel("Aún no hay operaciones registradas. Aparecerán aquí al crear, actualizar o "
-                                 "borrar objetos, o al enviar datos desde una fuente WITS0.")
-        self.empty_hint.setObjectName("Muted")
-        self.empty_hint.setObjectName("EmptyState")
-        self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_hint.setWordWrap(True)
+        self.empty_hint = EmptyState("Aún no hay operaciones registradas.", "clipboard-list")
         root.addWidget(self.empty_hint, 1)  # ocupa el lugar de la tabla: el encabezado queda arriba
         self.count = QLabel()
         self.count.setObjectName("Muted")

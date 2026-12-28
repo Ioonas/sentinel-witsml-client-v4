@@ -19,6 +19,7 @@ from features.wits0_recording.adapters.recording_store import RecordingStore
 from features.transmission_queue.domain.volume import describe
 from features.audit.adapters.auditing_port import AuditingWmlsPort
 from features.audit.presentation.audit_panel import AuditPanel
+from features.channel_mapping.adapters.profile_files import ProfileFileError, read_profiles
 from features.channel_mapping.presentation.mapping_panel import MappingPanel
 from features.settings.presentation.settings_panel import SettingsPanel
 from features.error_fixes.application.fix_service import FixService
@@ -32,6 +33,7 @@ from shared.app_metadata import APP_APPLICATION_ID, APP_NAME, APP_VERSION
 from shared.config_store import ConfigStore
 from shared.secret_store import default_secret_store
 from ui import layout_memory
+from ui.drop_routes import PROFILES, SURVEY, ACCEPTED_TEXT, candidates
 from ui.main_window import MainWindow
 from ui.global_status import Snapshot, backpressure, frames_per_second, last_text, wits0_state, wmls_state
 from ui.styles.theme import stylesheet
@@ -182,10 +184,40 @@ def build_window(step=lambda text: None) -> MainWindow:
     window.queued_rows = lambda: sum(wits0.queued(s.name) for s in wits0.sources)
     _wire_status(window, controller, wits0)
     _wire_indicators(window, controller, wits0)
+    _wire_empty_actions(window)
     _wire_shortcuts(window)
+    window.drop_handler = lambda paths: handle_drop(window, paths)
     window._controller = controller  # mantiene vivos los controladores
     window._wits0 = wits0
     return window
+
+
+def handle_drop(window: MainWindow, paths: list) -> str:
+    """Arrastrar archivos a la ventana: perfiles a Mapeo, encuestas al Explorador. Devuelve el mensaje de barra."""
+    for path in paths:
+        routes = candidates(path)
+        if not routes:
+            return f"No se importó «{Path(path).name}». {ACCEPTED_TEXT}"
+        if PROFILES in routes:
+            try:
+                read_profiles(path)
+            except ProfileFileError:
+                routes = tuple(r for r in routes if r != PROFILES)  # no es de perfiles: probar como encuesta
+            else:
+                window.go_to("Mapeo de canales")
+                window.page("Mapeo de canales").import_path(path)
+                continue
+        if SURVEY in routes:
+            window.go_to("Servidor WMLS")
+            return window.page("Servidor WMLS").import_survey(path)
+    return ""
+
+
+def _wire_empty_actions(window: MainWindow) -> None:
+    """Estados vacíos que apuntan a otra sección: el botón lleva a donde se resuelve."""
+    window.page("Auditoría").empty_hint.setAction(
+        "Ir a Transmisión", lambda: window.go_to("Transmisión"),
+        "Pasa a Transmisión para enviar datos a un servidor")
 
 
 def plural(n: int, one: str, many: str) -> str:
@@ -198,12 +230,12 @@ def _wire_status(window: MainWindow, controller: WitsmlController, wits0: Wits0C
 
     def refresh(*_) -> None:
         sending, running = wits0.sending_names(), wits0.running_names()
-        parts = [state["server"]]
+        parts = []  # la conexión al servidor la muestra el semáforo WMLS de la barra
         if sending:
             parts.append(plural(len(sending), "fuente enviando", "fuentes enviando"))
         if len(running) > len(sending):
             parts.append(plural(len(running) - len(sending), "fuente monitoreando", "fuentes monitoreando"))
-        window.set_status("  ·  ".join(parts))
+        window.set_status("  ·  ".join(parts) or "Listo")
 
     def connected(info) -> None:
         state["server"] = f"● Conectado a {urlparse(info.url).hostname or info.url}"

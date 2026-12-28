@@ -50,6 +50,7 @@ from ui import layout_memory
 from ui.models import Cell, LiveTableModel
 from ui.tables import in_bulk
 from ui.password import add_reveal
+from ui.empty_state import EmptyState
 
 _KINDS = list(TRANSPORT_LABELS)
 _STATE_TEXT = {
@@ -625,11 +626,9 @@ class SourcesPanel(QWidget):
         cv.addWidget(self.console, 1)
         tabs.addTab(console_box, "Consola")
         rv.addWidget(tabs, 1)
-        self.empty_state = QLabel("Aún no hay fuentes.\nUsa «Nueva fuente» para conectarte al equipo por TCP, UDP o "
-                                  "puerto serie. Después, en Transmisión, elige el perfil y los servidores de destino.")
-        self.empty_state.setObjectName("EmptyState")
-        self.empty_state.setWordWrap(True)
-        self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_state = EmptyState("No hay fuentes configuradas.", "radio-tower")
+        self.empty_state.setAction("Nueva fuente", lambda: self.new_btn.click(),
+                                   "Agrega una fuente WITS0 (serie, TCP o UDP)")
         holder = QWidget()
         hv = QVBoxLayout(holder)
         hv.setContentsMargins(0, 0, 0, 0)

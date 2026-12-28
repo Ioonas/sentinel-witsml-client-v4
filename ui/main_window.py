@@ -82,7 +82,9 @@ class MainWindow(QMainWindow):
         self.queue_label = QLabel()  # uso de la cola en disco; color según el nivel de alerta
         self.queue_label.hide()
         self.statusBar().addPermanentWidget(self.queue_label)
-        self.set_status("Sin conexión al servidor")
+        self.set_status("Listo")
+        self.setAcceptDrops(True)  # arrastrar archivos a la ventana los importa
+        self.drop_handler = None  # lo reemplaza la composición raíz: recibe rutas y devuelve un mensaje
         self.running_sources = lambda: []  # lo reemplaza la composición raíz
         self.queued_rows = lambda: 0
 
@@ -120,6 +122,28 @@ class MainWindow(QMainWindow):
         self._palette.show()
         self._palette.activateWindow()
         self._palette.search.setFocus()
+
+    def go_to(self, title: str) -> None:
+        """Abre una sección por su título en la barra lateral."""
+        for i in range(self.nav.count()):
+            if self.nav.item(i).text() == title:
+                self.nav.setCurrentRow(i)
+                return
+        raise KeyError(title)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - API de Qt
+        if self.drop_handler and event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - API de Qt
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        event.acceptProposedAction()
+        if self.drop_handler and paths:
+            message = self.drop_handler(paths)
+            if message:
+                self.set_status(message)
 
     def page(self, title: str):
         """Sección por su título en la barra lateral."""

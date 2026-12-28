@@ -59,6 +59,7 @@ from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from shared.timefmt import local_offset
 from ui.tables import in_bulk
 from ui.password import add_reveal, hide as hide_password
+from ui.empty_state import EmptyState
 
 DEFAULT_URL = "https://www.witsml.sentinel.com.mx/witsml"
 _CONTENT_COLUMNS = ["Nombre", "Tipo", "Rango"]
@@ -358,10 +359,9 @@ class WitsmlPanel(QWidget):
         self.folder_status = QLabel()
         self.folder_status.setObjectName("Muted")
         mv.addWidget(self.folder_status)
-        self.contents_empty = QLabel()
-        self.contents_empty.setObjectName("EmptyState")
-        self.contents_empty.setWordWrap(True)
-        self.contents_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.contents_empty = EmptyState("", "server")
+        self.contents_empty.setAction("Conectar", lambda: self.connect_btn.click(),
+                                      "Conecta al servidor WMLS para explorar sus carpetas")
         self.contents = QTableWidget(0, len(_CONTENT_COLUMNS))
         self.contents.setHorizontalHeaderLabels(_CONTENT_COLUMNS)
         self.contents.verticalHeader().hide()
@@ -390,6 +390,8 @@ class WitsmlPanel(QWidget):
         self.xml.setReadOnly(True)
         self.xml.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.viewer = ObjectViewer()
+        self.viewer.empty.setAction("Ver carpetas", lambda: self.contents.setFocus(),
+                                    "Lleva el foco a la lista de carpetas y objetos")
         self._view_item: Optional[ObjectId] = None
         self._view_curves: list = []
         self.tabs.addTab(self.viewer, icon("eye"), "Vista")
@@ -405,10 +407,7 @@ class WitsmlPanel(QWidget):
         self._view_timer.setInterval(250)
         self._follow_timer = QTimer(self)
         self._follow_timer.setInterval(10_000)
-        self.detail_empty = QLabel()
-        self.detail_empty.setObjectName("EmptyState")
-        self.detail_empty.setWordWrap(True)
-        self.detail_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.detail_empty = EmptyState("", "file-text")
         right = QWidget()
         self._detail_stack = QStackedLayout(right)
         self._detail_stack.addWidget(self.detail_empty)
@@ -638,12 +637,17 @@ class WitsmlPanel(QWidget):
     def _update_empty_states(self) -> None:
         connected = self.c.is_connected
         if not connected:
-            self.contents_empty.setText("Conéctate al servidor para explorar sus carpetas: pozos, wellbores, "
-                                        "logs, trayectorias y mudLogs.")
+            self.contents_empty.setText("No hay conexión al servidor.")
             self._contents_stack.setCurrentWidget(self.contents_empty)
         if self._selected is None:
-            self.detail_empty.setText("Selecciona un objeto de la carpeta para ver su vista, su resumen y su XML."
-                                      if connected else "Sin datos: conéctate al servidor.")
+            if connected:
+                self.detail_empty.setText("No hay objeto seleccionado.")
+                self.detail_empty.setAction("Ver carpetas", lambda: self.contents.setFocus(),
+                                            "Lleva el foco a la lista de carpetas y objetos")
+            else:
+                self.detail_empty.setText("No hay conexión al servidor.")
+                self.detail_empty.setAction("Conectar", lambda: self.connect_btn.click(),
+                                            "Conecta al servidor WMLS para explorar sus carpetas")
             self._detail_stack.setCurrentWidget(self.detail_empty)
         else:
             self._detail_stack.setCurrentWidget(self.tabs)
@@ -760,6 +764,25 @@ class WitsmlPanel(QWidget):
                                dls_per_30m=self._dls_threshold())
         if dlg.exec():
             self.c.create_growing(ObjectType.TRAJECTORY, wb.uid_well, wb.uid, dlg.form(), *self._parent_names(wb))
+
+    def import_survey(self, path: str) -> str:
+        """Importa una encuesta (arrastre o diálogo) como trayectoria del wellbore seleccionado.
+
+        Devuelve el texto de la barra: el motivo si no se puede importar, o un aviso al terminar.
+        """
+        from pathlib import Path as _Path
+        if not self.c.is_connected:
+            return "Para importar la encuesta, conéctate al servidor WMLS."
+        wb = self._context
+        if not wb:
+            return "Para importar la encuesta, selecciona un wellbore en el Explorador."
+        dlg = TrajectoryDialog(self, self.c.limits("WMLS_AddToStore", ObjectType.TRAJECTORY),
+                               dls_per_30m=self._dls_threshold())
+        dlg.import_file(path)
+        if dlg.exec():
+            self.c.create_growing(ObjectType.TRAJECTORY, wb.uid_well, wb.uid, dlg.form(), *self._parent_names(wb))
+            return f"Encuesta «{_Path(path).name}» enviada como trayectoria."
+        return ""
 
     def _new_mudlog(self) -> None:
         wb = self._context

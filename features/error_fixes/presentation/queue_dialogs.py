@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from features.error_fixes.application.fix_service import FixService, code_of
 from features.error_fixes.domain.diagnose import diagnose_rows, fix_rows
 from features.error_fixes.presentation.diagnosis_view import DiagnosisView
+from ui.empty_state import EmptyState
 
 
 class RejectedBatchDialog(QDialog):
@@ -103,9 +104,7 @@ class QuarantineDialog(QDialog):
         right.addStretch(1)
         body.addLayout(right, 1)
         root.addLayout(body, 1)
-        self.empty = QLabel("No hay lotes en cuarentena.")
-        self.empty.setObjectName("EmptyState")
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty = EmptyState("No hay lotes en cuarentena.", "shield-alert")
         root.addWidget(self.empty)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.button(QDialogButtonBox.StandardButton.Close).setText("Cerrar")

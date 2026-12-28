@@ -99,12 +99,12 @@ def test_password_label_and_empty_states(app):
     port = FakeWmls()
     c, panel = connected_panel(app, port)
     assert panel.password.placeholderText() == "Contraseña"
-    assert "Conéctate" in panel.contents_empty.text()
+    assert "No hay conexión" in panel.contents_empty.text() and panel.contents_empty.button.text() == "Conectar"
     assert not panel.detail_empty.isHidden()
     port.objects[ObjectType.WELL]["W1"] = ("", "")
     panel.connect_btn.click()
     settle(app, c)
-    assert panel._contents_stack.currentWidget() is panel.contents and "Selecciona" in panel.detail_empty.text()
+    assert panel._contents_stack.currentWidget() is panel.contents and "No hay objeto" in panel.detail_empty.text()
     panel.contents.selectRow(0)
     settle(app, c)
     assert panel.detail_empty.isHidden()
@@ -123,10 +123,10 @@ def test_audit_empty_state_keeps_header_on_top(app, tmp_path):
 def test_sources_and_mapping_empty_states(env):  # noqa: F811
     app, port, wmls, ctrl, transports, store = env
     sources = SourcesPanel(ctrl)
-    assert not sources.empty_state.isHidden() and "Nueva fuente" in sources.empty_state.text()
+    assert not sources.empty_state.isHidden() and sources.empty_state.button.text() == "Nueva fuente"
     assert sources.badge.isHidden()
     mapping = MappingPanel(ctrl)
-    assert not mapping.empty_state.isHidden() and "plantilla" in mapping.empty_state.text()
+    assert not mapping.empty_state.isHidden() and "No hay perfiles" in mapping.empty_state.text()
     mapping.create_blank("P")
     assert mapping.empty_state.isHidden() and mapping.index_unit.currentText() == "m"
     ctrl.save_source(SourceConfig("S", TransportKind.UDP))
@@ -151,8 +151,8 @@ def test_status_bar_summarizes_connection_and_sources(app, tmp_path, monkeypatch
     import main
     monkeypatch.setattr(main, "config_path", lambda: tmp_path / "c.json")
     window = main.build_window()
-    text = window.statusBar().currentMessage() or window.status_label.text()
-    assert "Sin conexión" in text and "UTC" in text
+    assert window.indicators.wmls.text() == "● WMLS Sin conexión"
+    assert "UTC" in window.status_label.text()
 
 
 def test_shortcuts(app, tmp_path, monkeypatch):

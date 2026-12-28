@@ -192,7 +192,7 @@ def test_follow_disabled_for_objects_that_do_not_grow(setup):
 def test_disconnected_explorer_guides_and_disables_navigation(setup):
     app, port, controller, panel = setup
     assert not panel.back_btn.isEnabled() and not panel.up_btn.isEnabled() and not panel.filter.isEnabled()
-    assert "Conéctate" in panel.contents_empty.text()
+    assert "No hay conexión al servidor" in panel.contents_empty.text()
 
 
 # ---- flujo de la Vista ------------------------------------------------------------------

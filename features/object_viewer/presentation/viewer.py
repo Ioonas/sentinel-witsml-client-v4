@@ -16,6 +16,7 @@ from features.object_viewer.domain.view_data import Interval, LogView
 from features.object_viewer.presentation.views import LogTracksView, MudLogColumnView, _fmt_index, _pal
 from features.witsml_transmission.presentation.growing_dialogs import SurveyPreview
 from ui.icons import icon, icon_button
+from ui.empty_state import EmptyState
 
 
 def _rows_text(n: int) -> str:
@@ -66,10 +67,7 @@ class ObjectViewer(QWidget):
         self.empty_page = QWidget()
         ev = QVBoxLayout(self.empty_page)
         ev.addStretch(1)
-        self.empty = QLabel("Elige un log, trayectoria o mudLog para verlo.")
-        self.empty.setObjectName("EmptyState")
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty.setWordWrap(True)
+        self.empty = EmptyState("Elige un log, trayectoria o mudLog para verlo.", "layers")
         ev.addWidget(self.empty)
         self.retry_btn = QPushButton("Reintentar")
         self.retry_btn.setIcon(icon("rotate-ccw"))

@@ -42,6 +42,7 @@ from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.witsml_transmission.domain import units
 from features.witsml_transmission.presentation.growing_dialogs import UnitDelegate
 from ui import layout_memory
+from ui.empty_state import EmptyState
 from ui.icons import apply_icons, header_tips, icon
 from ui.tables import in_bulk
 
@@ -298,11 +299,9 @@ class MappingPanel(QWidget):
         self.warnings.setWordWrap(True)
         rv.addWidget(self.errors)
         rv.addWidget(self.warnings)
-        self.empty_state = QLabel("Aún no hay perfiles de mapeo.\nUsa el «Asistente…» para armar uno desde una plantilla, "
-                                  "lo que llega en vivo de una fuente o el catálogo WITS0.")
-        self.empty_state.setObjectName("EmptyState")
-        self.empty_state.setWordWrap(True)
-        self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_state = EmptyState("No hay perfiles de mapeo.", "sliders-horizontal")
+        self.empty_state.setAction("Asistente…", lambda: self.wizard_btn.click(),
+                                   "Crea un perfil de mapeo paso a paso")
         holder = QWidget()
         hv = QVBoxLayout(holder)
         hv.setContentsMargins(0, 0, 0, 0)
@@ -462,17 +461,21 @@ class MappingPanel(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self, "Importar perfiles", "",
             "Perfiles y cliente anterior (*.json *.csv *.db);;Base del cliente anterior (sentinel_store.db)")
-        if not path:
-            return
+        if path:
+            self.import_path(path)
+
+    def import_path(self, path: str) -> bool:
+        """Importa perfiles de un archivo (diálogo o arrastre). False si el archivo no es de perfiles."""
         try:
             result = read_profiles(path)
         except ProfileFileError as exc:
             QMessageBox.warning(self, "No se pudo importar", str(exc))
-            return
+            return False
         plan = plan_import(result, [p.name for p in self.c.profiles], [s.name for s in self.c.sources])
         dlg = ImportDialog(self, plan, existing_profiles=[p.name for p in self.c.profiles])
         if dlg.exec():
             self.apply_import(*dlg.selection())
+        return True
 
     def apply_import(self, profiles, sources) -> None:
         self.c.import_items(list(profiles), list(sources))
