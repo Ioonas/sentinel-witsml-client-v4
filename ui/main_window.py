@@ -2,6 +2,7 @@
 from typing import List, Tuple
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from ui.icons import icon
 from PySide6.QtWidgets import (
     QMessageBox,
@@ -81,6 +82,41 @@ class MainWindow(QMainWindow):
         self.set_status("Sin conexión al servidor")
         self.running_sources = lambda: []  # lo reemplaza la composición raíz
         self.queued_rows = lambda: 0
+
+    def section_commands(self):
+        """Un comando por sección de la barra lateral: Ctrl+1 a Ctrl+9, en el orden de la barra."""
+        from ui.commands import Command
+        out = []
+        for i in range(self.nav.count()):
+            name = self.nav.item(i).text()
+            shortcut = f"Ctrl+{i + 1}" if i < 9 else ""
+            out.append(Command(f"Ir a {name}", "Vista", shortcut, lambda i=i: self.nav.setCurrentRow(i)))
+        return out
+
+    def install_commands(self, commands) -> None:
+        """Reemplaza la barra de menús con estos comandos y los deja disponibles en la paleta (Ctrl+K)."""
+        from ui.commands import ordered_groups
+        self._commands = list(commands)
+        bar = self.menuBar()
+        bar.clear()
+        for group in ordered_groups(self._commands):
+            menu = bar.addMenu(group)
+            for command in (c for c in self._commands if c.group == group):
+                action = QAction(command.title, self)
+                if command.shortcut:
+                    action.setShortcut(QKeySequence(command.shortcut))
+                action.triggered.connect(lambda _checked=False, c=command: c.run())
+                menu.addAction(action)
+        if not hasattr(self, "_palette_key"):
+            self._palette_key = QShortcut(QKeySequence("Ctrl+K"), self)
+            self._palette_key.activated.connect(self.open_palette)
+
+    def open_palette(self) -> None:
+        from ui.command_palette import CommandPalette
+        self._palette = CommandPalette(getattr(self, "_commands", []), self)
+        self._palette.show()
+        self._palette.activateWindow()
+        self._palette.search.setFocus()
 
     def page(self, title: str):
         """Sección por su título en la barra lateral."""

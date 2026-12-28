@@ -50,6 +50,42 @@ def apply_theme(theme: str) -> None:
         app.setStyleSheet(stylesheet(LIGHT if theme == "light" else DARK, base_pt=base))
 
 
+def _commands(window: MainWindow, wits0) -> list:
+    """Menús y paleta Ctrl+K: lo que el operador hace sin buscar el botón."""
+    from ui.commands import Command
+    from ui.flow_guide import FlowGuide
+
+    def start_all() -> None:
+        for source in list(wits0.sources):
+            wits0.start(source.name)  # si una fuente está incompleta, el controlador explica qué falta
+
+    def stop_all_by_hand() -> None:
+        for name in wits0.running_names():
+            wits0.stop(name, manual=True)  # detenida a mano: no se reanuda al abrir la app
+
+    def reconnect() -> None:
+        for name in wits0.running_names():
+            wits0.stop(name, manual=False)
+            wits0.start(name)
+
+    def preferences() -> None:
+        names = [window.nav.item(i).text() for i in range(window.nav.count())]
+        window.nav.setCurrentRow(names.index("Configuración"))
+
+    def guide() -> None:
+        FlowGuide(window, first_time=False).exec()
+
+    return [
+        Command("Salir de la aplicación", "Archivo", "Ctrl+Q", window.close),
+        Command("Iniciar todas las fuentes", "Conexión", "Ctrl+Shift+I", start_all),
+        Command("Detener todas las fuentes", "Conexión", "Ctrl+Shift+D", stop_all_by_hand),
+        Command("Reconectar las fuentes activas", "Conexión", "Ctrl+Shift+R", reconnect),
+        Command("Preferencias…", "Herramientas", "Ctrl+,", preferences),
+        Command("Guía de primeros pasos", "Ayuda", "F1", guide),
+        *window.section_commands(),
+    ]
+
+
 def build_window(step=lambda text: None) -> MainWindow:
     step("Abriendo la auditoría…")
     layout_memory.use(config_path().parent / "layout.json")  # antes de crear los paneles: restauran sus divisores
@@ -89,6 +125,7 @@ def build_window(step=lambda text: None) -> MainWindow:
     ]
     window = MainWindow(sections)
     layout_memory.remember_window("ventana", window)
+    window.install_commands(_commands(window, wits0))
 
     def open_profile(name: str) -> None:  # «Editar en Mapeo» desde Transmisión
         window.nav.setCurrentRow([t for t, _ in sections].index("Mapeo de canales"))

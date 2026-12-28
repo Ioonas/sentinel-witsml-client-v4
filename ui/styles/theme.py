@@ -62,6 +62,9 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
     QMenu::item:selected {{ background: {p.accent_primary}; color: {p.on_accent}; }}
     QMenu::item:disabled {{ color: {p.text_disabled}; }}
     QMenu::separator {{ height: 1px; background: {p.border_default}; margin: 4px 8px; }}
+    QListWidget#Palette {{ background: {p.bg_surface}; border: 1px solid {p.border_default}; border-radius: 6px; }}
+    QListWidget#Palette::item {{ padding: 8px 10px; }}
+    QListWidget#Palette::item:selected {{ background: {p.accent_primary}; color: {p.on_accent}; }}
     QPushButton:hover {{ border-color: {p.focus}; }}
     QPushButton:focus {{ border: 1px solid {p.focus}; }}
     QPushButton:disabled {{ color: {p.text_disabled}; }}
