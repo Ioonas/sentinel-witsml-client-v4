@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from shared.app_metadata import APP_NAME, APP_VERSION
 from ui import layout_memory
+from ui.global_status import StatusIndicators
 from shared.timefmt import local_offset
 
 
@@ -76,6 +77,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.status_label = QLabel()
         self.statusBar().addWidget(self.status_label, 1)
+        self.indicators = StatusIndicators()  # semáforos, tramas/s, último dato y backpressure
+        self.statusBar().addPermanentWidget(self.indicators)
         self.queue_label = QLabel()  # uso de la cola en disco; color según el nivel de alerta
         self.queue_label.hide()
         self.statusBar().addPermanentWidget(self.queue_label)

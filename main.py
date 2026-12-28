@@ -1,4 +1,5 @@
 """Punto de entrada y composición raíz de Sentinel WITSML Client v4."""
+import time
 import logging
 import sys
 from datetime import datetime
@@ -32,6 +33,7 @@ from shared.config_store import ConfigStore
 from shared.secret_store import default_secret_store
 from ui import layout_memory
 from ui.main_window import MainWindow
+from ui.global_status import Snapshot, backpressure, frames_per_second, last_text, wits0_state, wmls_state
 from ui.styles.theme import stylesheet
 from ui.styles.tokens import DARK, LIGHT
 
@@ -179,6 +181,7 @@ def build_window(step=lambda text: None) -> MainWindow:
     window.running_sources = lambda: wits0.running_names()
     window.queued_rows = lambda: sum(wits0.queued(s.name) for s in wits0.sources)
     _wire_status(window, controller, wits0)
+    _wire_indicators(window, controller, wits0)
     _wire_shortcuts(window)
     window._controller = controller  # mantiene vivos los controladores
     window._wits0 = wits0
@@ -218,6 +221,64 @@ def _wire_status(window: MainWindow, controller: WitsmlController, wits0: Wits0C
     wits0.volume.connect(volume)
     wits0.running_changed.connect(refresh)
     refresh()
+
+
+def _wire_indicators(window: MainWindow, controller: WitsmlController, wits0: Wits0Controller) -> None:
+    """Barra inferior: semáforos WITS0 y WMLS, tramas/s, último dato y backpressure. Se refresca cada segundo."""
+    seen = {"metrics": {}, "states": {}, "error_at": None, "connected": False, "server_error": False}
+    history: list = []  # (instante, filas en cola) de los últimos segundos
+
+    def on_metrics(name, snap) -> None:
+        seen["metrics"][name] = (snap, time.monotonic())
+
+    def on_send_state(name, state) -> None:
+        seen["states"][name] = [d.get("state", "") for d in state.get("destinations", [])]
+
+    def on_wits0_error(_name, _message) -> None:
+        seen["error_at"] = time.monotonic()
+
+    def on_connected(_info) -> None:
+        seen["connected"], seen["server_error"] = True, False
+
+    def on_disconnected() -> None:
+        seen["connected"], seen["server_error"] = False, False
+
+    def on_server_error(_message) -> None:
+        seen["server_error"] = True
+
+    def tick() -> None:
+        now = time.monotonic()
+        running = list(window.running_sources())
+        ages, metrics = [], []
+        for name in running:
+            if name in seen["metrics"]:
+                snap, at = seen["metrics"][name]
+                metrics.append(snap)
+                if snap.get("last_age_s") is not None:
+                    ages.append(snap["last_age_s"] + (now - at))  # la edad se cuenta desde que se emitió
+        age = min(ages) if ages else None
+        history.append((now, window.queued_rows()))
+        history[:] = [h for h in history if h[0] >= now - 30]
+        states = [s for name in running for s in seen["states"].get(name, [])]
+        recent_error = seen["error_at"] is not None and now - seen["error_at"] < 10
+        theme = QApplication.instance().property("theme_name") or "dark"
+        window.indicators.show_state(Snapshot(
+            wits0=wits0_state(len(running), age, recent_error),
+            wmls=wmls_state(seen["connected"], seen["server_error"]),
+            rate=f"{frames_per_second(metrics):g}".replace(".", ","),
+            last=last_text(age),
+            pressure=backpressure(states, history, now)), theme)
+
+    wits0.metrics.connect(on_metrics)
+    wits0.send_state.connect(on_send_state)
+    wits0.error.connect(on_wits0_error)
+    controller.connected.connect(on_connected)
+    controller.disconnected.connect(on_disconnected)
+    controller.error.connect(on_server_error)
+    window._status_timer = QTimer(window)
+    window._status_timer.timeout.connect(tick)
+    window._status_timer.start(1000)
+    tick()
 
 
 def _wire_shortcuts(window: MainWindow) -> None:
