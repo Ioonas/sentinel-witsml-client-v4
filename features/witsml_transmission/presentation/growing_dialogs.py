@@ -386,7 +386,7 @@ class SurveyPreview(QWidget):
         self.points: List[Tuple[float, float, float, float]] = []  # (ns, ew, tvd, vsec)
         self.md: List[Optional[float]] = []
         self.flagged: set = set()  # índices con dogleg sospechoso: se dibujan resaltados
-        self.warn_color = QColor("#E6C07B")
+        self.warn_color = QColor(palette_named("dark").warning_text)  # el tema lo cambia al mostrarse
         self.unit = "m"
         self.setMinimumHeight(240)
         self.setMouseTracking(True)

@@ -30,6 +30,7 @@ from features.witsml_transmission.presentation.witsml_panel import WitsmlPanel
 from shared.app_metadata import APP_APPLICATION_ID, APP_NAME, APP_VERSION
 from shared.config_store import ConfigStore
 from shared.secret_store import default_secret_store
+from ui import layout_memory
 from ui.main_window import MainWindow
 from ui.styles.theme import stylesheet
 from ui.styles.tokens import DARK, LIGHT
@@ -51,6 +52,7 @@ def apply_theme(theme: str) -> None:
 
 def build_window(step=lambda text: None) -> MainWindow:
     step("Abriendo la auditoría…")
+    layout_memory.use(config_path().parent / "layout.json")  # antes de crear los paneles: restauran sus divisores
     audit = AuditLog(config_path().parent / "audit.jsonl")
     audit_xml = AuditXmlStore(config_path().parent / "audit-xml.jsonl")  # solo el XML de los errores
     store = ConfigStore(config_path())
@@ -86,6 +88,7 @@ def build_window(step=lambda text: None) -> MainWindow:
         ("Configuración", SettingsPanel(wits0, data_dir=config_path().parent, on_theme=apply_theme)),
     ]
     window = MainWindow(sections)
+    layout_memory.remember_window("ventana", window)
 
     def open_profile(name: str) -> None:  # «Editar en Mapeo» desde Transmisión
         window.nav.setCurrentRow([t for t, _ in sections].index("Mapeo de canales"))

@@ -320,8 +320,10 @@ def test_rows_not_sent_are_visible_and_audited_on_stop(world):
     feed(w, 100, 101, 99, 98)                                   # repaso: 99 y 98 no avanzan
     w["transports"][-1].on_bytes(b"&&\r\n0113 5\r\n!!")         # sin índice
     run(w)
-    cell = p.dest_table.item(0, 2)
-    assert cell.text() == "2 · 3 sin enviar"
+    from features.transmission.presentation.transmission_panel import DEST_COLUMNS
+    assert p.dest_table.item(0, DEST_COLUMNS.index("Enviadas")).text() == "2"
+    assert p.dest_table.item(0, DEST_COLUMNS.index("Sin enviar")).text() == "3"
+    cell = p.dest_table.item(0, DEST_COLUMNS.index("Sin enviar"))
     assert "2 por repaso" in cell.toolTip() and "1 sin índice" in cell.toolTip()
     w["ctrl"].stop("Equipo")
     w["ctrl"].wait()
@@ -346,6 +348,6 @@ def test_out_of_order_rows_go_to_the_review_log(world):
     feed(w, 99)                                                 # repaso
     run(w)
     assert "L-repaso" in w["panel_port"].objects[ObjectType.LOG]
-    cell = p.dest_table.item(0, 2)
-    assert cell.text() == "2 · 1 al repaso"
-    assert "log de repaso L-repaso" in cell.toolTip()
+    assert p.dest_table.item(0, 2).text() == "2"
+    assert p.dest_table.item(0, 3).text() == "1"
+    assert "log de repaso L-repaso" in p.dest_table.item(0, 3).toolTip()

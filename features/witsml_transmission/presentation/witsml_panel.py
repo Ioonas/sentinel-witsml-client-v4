@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from features.object_viewer.presentation.viewer import ObjectViewer
+from ui import layout_memory
 from ui.icons import icon, icon_button
 from features.witsml_transmission.domain.explorer import History, breadcrumb, short_time
 from features.witsml_transmission.domain.models import ObjectType
@@ -414,6 +415,7 @@ class WitsmlPanel(QWidget):
         split.addWidget(right)
         self._detail_pane = right
         split.setSizes([500, 760])  # la gráfica necesita más ancho que la lista
+        layout_memory.remember_splitter("servidor.principal", split)
         root.addWidget(split, 1)
 
     def _wire(self) -> None:

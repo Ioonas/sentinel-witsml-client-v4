@@ -9,7 +9,9 @@ sola vez al final, sin redibujar a medias.
 from contextlib import contextmanager
 from typing import Iterator
 
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidgetItem
 
 _FIT = QHeaderView.ResizeMode.ResizeToContents
 
@@ -54,3 +56,17 @@ def in_bulk(attr: str):
                 return method(self, *(args if varargs else args[:limit]), **kwargs)
         return run
     return wrap
+
+
+_MONO_FAMILIES = ["JetBrains Mono", "Cascadia Mono", "Consolas"]
+
+
+def numeric_item(text: str = "") -> QTableWidgetItem:
+    """Celda con una cifra: alineada a la derecha y con ancho fijo, para que no baile al actualizarse."""
+    item = QTableWidgetItem(text)
+    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    font = QFont()
+    font.setStyleHint(QFont.StyleHint.Monospace)
+    font.setFamilies(_MONO_FAMILIES)
+    item.setFont(font)
+    return item

@@ -250,7 +250,7 @@ class LogTracksView(QWidget):
         pal = _pal()
         text, muted, grid = QColor(pal.text_primary), QColor(pal.text_secondary), QColor(pal.border_default)
         colors = [QColor(c) for c in (pal.focus, pal.warning_text, pal.success_text, pal.danger_text,
-                                      "#C3A6E0", "#7FD3D6")]
+                                      pal.series_violet, pal.series_cyan)]
         plot = self._plot()
         if not self.view or not self.view.index or not self.view.tracks:
             p.end()

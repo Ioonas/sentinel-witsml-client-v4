@@ -44,14 +44,18 @@ from features.wits0_ingestion.domain.destinations import effective_channels
 from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.wits0_ingestion.presentation.sources_panel import _DEST_STATE, _queue_text
 from features.wits0_ingestion.presentation.sparkline import SparklineDelegate, TrendHistory
+from ui import layout_memory
 from ui.icons import apply_icons, header_tips
-from ui.tables import bulk_update
+from ui.tables import bulk_update, numeric_item
 
 CHANNEL_COLUMNS = ["Enviar", "Código", "Llega en", "Mnemónico", "Unidad", "Último valor", "Tendencia"]
 COL_SEND, COL_CODE, COL_PHYS, COL_MNEM, COL_UNIT, COL_VALUE, COL_TREND = range(7)
 # Lo que se vigila primero (estado y cola) a la izquierda; la ubicación al final, recortada al centro si no cabe.
-DEST_COLUMNS = ["Destino", "Estado", "Enviadas", "En cola", "Canales", "Servidor", "Ubicación"]
-_STATE_COL = 1
+DEST_COLUMNS = ["Destino", "Estado", "Enviadas", "Al repaso", "Sin enviar", "En cola", "Canales", "Servidor", "Ubicación"]
+COL_DEST_NAME, COL_DEST_STATE, COL_DEST_SENT, COL_DEST_REVIEW, COL_DEST_SKIPPED = 0, 1, 2, 3, 4
+COL_DEST_QUEUE, COL_DEST_CHANNELS, COL_DEST_SERVER, COL_DEST_WHERE = 5, 6, 7, 8
+_DEST_NUMERIC = (COL_DEST_SENT, COL_DEST_REVIEW, COL_DEST_SKIPPED, COL_DEST_QUEUE, COL_DEST_CHANNELS)
+_STATE_COL = COL_DEST_STATE
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -402,7 +406,9 @@ class TransmissionPanel(QWidget):
         self.dest_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         dh = self.dest_table.horizontalHeader()
         dh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        dh.setSectionResizeMode(len(DEST_COLUMNS) - 1, QHeaderView.ResizeMode.Stretch)  # ubicación: el resto
+        # Ubicación no se recorta con letra grande: cada columna cabe en su contenido y la tabla se desplaza.
+        dh.setStretchLastSection(False)
+        dh.setSectionResizeMode(len(DEST_COLUMNS) - 1, QHeaderView.ResizeMode.ResizeToContents)
         dh.setMinimumSectionSize(60)
         self.dest_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         dv.addWidget(self.dest_table, 1)
@@ -416,6 +422,7 @@ class TransmissionPanel(QWidget):
         split.addWidget(right)
         split.setStretchFactor(1, 1)
         split.setSizes([260, 900])
+        layout_memory.remember_splitter("transmision.principal", split)
         root.addWidget(split, 1)
 
         # señales
@@ -746,7 +753,7 @@ class TransmissionPanel(QWidget):
             t.setItem(r, COL_SEND, check)
             for c, v in ((COL_CODE, code), (COL_MNEM, mnemonic), (COL_UNIT, unit),
                          (COL_VALUE, frame.get(physical, "—"))):
-                item = QTableWidgetItem(v)
+                item = numeric_item(v) if c == COL_VALUE else QTableWidgetItem(v)
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 t.setItem(r, c, item)
             t.item(r, COL_CODE).setToolTip(describe_code(code))
@@ -978,27 +985,26 @@ class TransmissionPanel(QWidget):
             health = self.c.health_of(key) if hasattr(self.c, "health_of") else None
             server = "● " + (d.server or d.server_label() if not d.use_panel_connection else "Panel Servidor WMLS")
             skipped = not_sent(s)
-            sent_text = "—" if s.get("sent_rows") is None else str(s["sent_rows"])
-            if review_count(s):
-                sent_text += f" · {review_count(s)} al repaso"
-            if skipped:
-                sent_text += f" · {skipped} sin enviar"
-            cells = [d.name, text, sent_text, queued,
+            sent = "—" if s.get("sent_rows") is None else str(s["sent_rows"])
+            review = str(review_count(s)) if s else "—"
+            skipped_text = str(skipped) if s else "—"
+            cells = [d.name, text, sent, review, skipped_text, queued,
                      f"{len(channels)}/{total}" + (" · propios" if d.channels else ""), server, where]
-            tips = {6: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
-                    1: s.get("message") or (" ".join(missing) if missing else text),
-                    2: f"Último índice enviado: {s.get('last_index') or '—'}"
-                       + (f"\n{'Repaso' if s.get('review_log') else 'No enviadas'}: {not_sent_text(s)}"
-                          if not_sent_text(s) else "")
-                       + (f"\nLog de repaso: {s['review_error']}" if s.get("review_error") else ""),
-                    3: full + (f" · {s['quarantined']} filas en cuarentena" if s.get("quarantined") else ""),
-                    5: (f"{health.label()}" + (f" · {health.message}" if health.message else "")
-                        + (f" · comprobado a las {health.checked_at}" if health.checked_at else ""))
+            tips = {COL_DEST_WHERE: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
+                    COL_DEST_STATE: s.get("message") or (" ".join(missing) if missing else text),
+                    COL_DEST_SENT: f"Último índice enviado: {s.get('last_index') or '—'}"
+                                   + (f"\nLog de repaso: {s['review_error']}" if s.get("review_error") else ""),
+                    COL_DEST_REVIEW: not_sent_text(s) or "Sin filas al repaso",
+                    COL_DEST_SKIPPED: (f"{'Repaso' if s.get('review_log') else 'No enviadas'}: {not_sent_text(s)}"
+                                       if not_sent_text(s) else "Todas las filas llegaron a su destino"),
+                    COL_DEST_QUEUE: full + (f" · {s['quarantined']} filas en cuarentena" if s.get("quarantined") else ""),
+                    COL_DEST_SERVER: (f"{health.label()}" + (f" · {health.message}" if health.message else "")
+                                      + (f" · comprobado a las {health.checked_at}" if health.checked_at else ""))
                     if health else ""}
             for c, v in enumerate(cells):
-                item = QTableWidgetItem(v)
+                item = numeric_item(v) if c in _DEST_NUMERIC else QTableWidgetItem(v)
                 item.setToolTip(tips.get(c, v))
-                if c == 5 and health is not None:
+                if c == COL_DEST_SERVER and health is not None:
                     item.setForeground(QColor(getattr(self._palette(), HEALTH_COLORS[health.state])))
                 if c == _STATE_COL:
                     item.setData(Qt.ItemDataRole.UserRole, state)

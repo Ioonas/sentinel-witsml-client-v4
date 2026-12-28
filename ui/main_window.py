@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from shared.app_metadata import APP_NAME, APP_VERSION
+from ui import layout_memory
 from shared.timefmt import local_offset
 
 
@@ -131,6 +132,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 (API de Qt)
         if self.confirm_close():
+            layout_memory.save_all()
             event.accept()
         else:
             event.ignore()

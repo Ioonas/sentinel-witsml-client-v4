@@ -22,6 +22,9 @@ class Palette:
     warning_text: str = "#E6C07B"
     success_text: str = "#7FCFA0"
     on_accent: str = "#FFFFFF"
+    # Series de las gráficas del visor (las cuatro primeras van con focus y los estados).
+    series_violet: str = "#C3A6E0"
+    series_cyan: str = "#7FD3D6"
 
 
 FONT_UI = '"Roboto Flex", "Segoe UI", sans-serif'
@@ -56,6 +59,8 @@ LIGHT = Palette(
     danger_text="#A8413B",
     warning_text="#7A5414",
     success_text="#246347",
+    series_violet="#6B4B9A",
+    series_cyan="#1F6F75",
 )
 
 
