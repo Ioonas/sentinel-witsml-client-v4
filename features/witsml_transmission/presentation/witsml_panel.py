@@ -373,6 +373,7 @@ class WitsmlPanel(QWidget):
         ch.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         ch.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)  # el nombre manda; se ajusta al cargar
         ch.setStretchLastSection(True)
+        layout_memory.remember_header("servidor.contenidos", ch)  # ancho y orden de las columnas
         self.contents.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self._contents_stack.addWidget(self.contents_empty)
         self._contents_stack.addWidget(self.contents)

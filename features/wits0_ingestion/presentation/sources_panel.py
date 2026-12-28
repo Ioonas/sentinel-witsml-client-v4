@@ -27,8 +27,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QSplitter,
-    QTableWidget,
-    QTableWidgetItem,
+    QTableView,
+    QAbstractItemView,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -46,6 +46,8 @@ from features.wits0_ingestion.presentation.destination_dialog import Destination
 from features.wits0_ingestion.presentation.sparkline import MAX_POINTS, SparklineDelegate, TrendHistory
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.icons import apply_icons, header_tips
+from ui import layout_memory
+from ui.models import Cell, LiveTableModel
 from ui.tables import in_bulk
 from ui.password import add_reveal
 
@@ -586,16 +588,19 @@ class SourcesPanel(QWidget):
         rv.addLayout(tx)
 
         tabs = QTabWidget()
-        self.frame_table = QTableWidget(0, 4)
-        self.frame_table.setHorizontalHeaderLabels(["Código", "Mnemónico", "Valor", "Tendencia"])
+        self.frame_model = LiveTableModel(["Código", "Mnemónico", "Valor", "Tendencia"],
+                                          muted=self.palette().placeholderText().color())
+        self.frame_table = QTableView()
+        self.frame_table.setModel(self.frame_model)
         for col in (0, 1, 2):
             self.frame_table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.frame_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.frame_table.horizontalHeaderItem(3).setToolTip(f"Últimos {MAX_POINTS} valores de cada código.")
+        self.frame_table.horizontalHeader().setToolTip(f"Últimos {MAX_POINTS} valores de cada código.")
+        layout_memory.remember_header("fuentes.tramas", self.frame_table.horizontalHeader())  # ancho y orden
         self.trend = TrendHistory()
         self.frame_table.setItemDelegateForColumn(3, SparklineDelegate(self.frame_table))
         self.frame_table.verticalHeader().hide()
-        self.frame_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.frame_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         tabs.addTab(self.frame_table, "Última trama")
         console_box = QWidget()
         cv = QVBoxLayout(console_box)
@@ -691,7 +696,7 @@ class SourcesPanel(QWidget):
         self.detail.setVisible(has_sources)
         self.badge.setVisible(bool(name))
         self.source_title.setText(name or "Selecciona o crea una fuente")
-        self.frame_table.setRowCount(0)
+        self.frame_model.set_rows([])
         self.message.hide()
         self.clock_hint.hide()
         self._set_badge(self._states.get(name, "stopped") if self.c.is_running(name) else "stopped")
@@ -805,19 +810,13 @@ class SourcesPanel(QWidget):
             names = {c.code: c.mnemonic for c in profile.active()}
             names[profile.index_code] = profile.index_mnemonic
         self._show_clock(profile, frame)
-        self.frame_table.setRowCount(len(frame))
-        for r, code in enumerate(sorted(frame)):
+        rows = []
+        for code in sorted(frame):
             mapped = names.get(code)
-            cells = [code, mapped or "(sin mapear)", frame[code]]
-            for c, v in enumerate(cells):
-                item = QTableWidgetItem(v)
-                if not mapped and c == 1:
-                    item.setForeground(self.palette().placeholderText())
-                self.frame_table.setItem(r, c, item)
-            trend = QTableWidgetItem()
-            trend.setData(Qt.ItemDataRole.UserRole, self.trend.values(name, code))
-            trend.setToolTip(self.trend.summary(name, code))
-            self.frame_table.setItem(r, 3, trend)
+            rows.append([Cell(code), Cell(mapped or "(sin mapear)", muted=not mapped),
+                         Cell(frame[code], align_right=True, mono=True),
+                         Cell("", tooltip=self.trend.summary(name, code), user=self.trend.values(name, code))])
+        self.frame_model.set_rows(rows)
 
     def _show_clock(self, profile, frame: dict) -> None:
         check = clock_check(profile, frame, datetime.now(timezone.utc)) if profile else None

@@ -28,6 +28,7 @@ from features.audit.presentation.detail_dialog import AuditDetailDialog
 from features.audit.presentation.labels import OPERATIONS, SOURCE_EVENTS, WARNINGS, result, when
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import DARK
+from ui import layout_memory
 from ui.icons import apply_icons, header_tips
 from ui.tables import in_bulk
 
@@ -125,6 +126,7 @@ class AuditPanel(QWidget):
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(4, 220)
         header.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
+        layout_memory.remember_header("auditoria.tabla", header)  # ancho y orden de las columnas
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)

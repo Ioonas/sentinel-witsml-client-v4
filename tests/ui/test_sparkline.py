@@ -47,8 +47,9 @@ def test_frame_table_shows_trend_column(env):
     panel.sources.setCurrentRow(0)
     for i in range(5):
         panel._on_frame("Mon", {"0110": str(100 + i), "0113": "5"})
-    headers = [panel.frame_table.horizontalHeaderItem(c).text() for c in range(panel.frame_table.columnCount())]
+    model = panel.frame_model
+    headers = [model.headerData(c, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole) for c in range(model.columnCount())]
     assert headers == ["Código", "Mnemónico", "Valor", "Tendencia"]
-    trend = panel.frame_table.item(0, 3)
+    trend = model.index(0, 3)
     assert trend.data(Qt.ItemDataRole.UserRole) == [100.0, 101.0, 102.0, 103.0, 104.0]
-    assert "Mín 100" in trend.toolTip()
+    assert "Mín 100" in trend.data(Qt.ItemDataRole.ToolTipRole)

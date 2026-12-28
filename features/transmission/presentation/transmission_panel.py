@@ -357,6 +357,7 @@ class TransmissionPanel(QWidget):
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(COL_TREND, QHeaderView.ResizeMode.Stretch)
         self.channel_table.setItemDelegateForColumn(COL_TREND, SparklineDelegate(self.channel_table))
+        layout_memory.remember_header("transmision.canales", hh)  # ancho y orden de las columnas
         cv.addWidget(self.channel_table, 1)
         self.tabs.addTab(ch, "Canales")
         # Destinos
@@ -410,6 +411,7 @@ class TransmissionPanel(QWidget):
         dh.setStretchLastSection(False)
         dh.setSectionResizeMode(len(DEST_COLUMNS) - 1, QHeaderView.ResizeMode.ResizeToContents)
         dh.setMinimumSectionSize(60)
+        layout_memory.remember_header("transmision.destinos", dh)  # ancho y orden de las columnas
         self.dest_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         dv.addWidget(self.dest_table, 1)
         self.tabs.addTab(de, "Destinos")

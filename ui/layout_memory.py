@@ -10,7 +10,7 @@ from typing import Dict, Optional
 
 from PySide6.QtCore import QByteArray, QPoint
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QSplitter, QWidget
+from PySide6.QtWidgets import QHeaderView, QSplitter, QWidget
 
 _path: Optional[Path] = None
 _tracked: Dict[str, QWidget] = {}
@@ -65,6 +65,17 @@ def remember_splitter(key: str, splitter: QSplitter) -> None:
         splitter.setSizes(sizes)
 
 
+def remember_header(key: str, header: QHeaderView) -> None:
+    """Ancho y orden de las columnas. Si hay un ancho guardado, esas columnas dejan de ajustarse solas
+    al contenido: lo que el operador ajustó se respeta. Sin guardado, la tabla se ajusta como antes."""
+    _tracked[key] = header
+    raw = _load().get(key)
+    if isinstance(raw, str) and raw and header.restoreState(QByteArray.fromBase64(raw.encode("ascii"))):
+        for column in range(header.count()):
+            if header.sectionResizeMode(column) == QHeaderView.ResizeMode.ResizeToContents:
+                header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+
+
 def save_all() -> None:
     """Escribe el diseño de los widgets recordados. Los que ya se destruyeron se omiten."""
     if _path is None:
@@ -76,6 +87,8 @@ def save_all() -> None:
                 sizes = widget.sizes()
                 if sizes:
                     data[key] = sizes
+            elif isinstance(widget, QHeaderView):
+                data[key] = bytes(widget.saveState().toBase64()).decode("ascii")
             else:
                 data[key] = bytes(widget.saveGeometry().toBase64()).decode("ascii")
         except RuntimeError:  # el widget ya no existe en C++

@@ -41,6 +41,7 @@ from features.channel_mapping.presentation.mapping_wizard import MappingWizard
 from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.witsml_transmission.domain import units
 from features.witsml_transmission.presentation.growing_dialogs import UnitDelegate
+from ui import layout_memory
 from ui.icons import apply_icons, header_tips, icon
 from ui.tables import in_bulk
 
@@ -270,6 +271,7 @@ class MappingPanel(QWidget):
         header = self.channels.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(COL_DESC, QHeaderView.ResizeMode.Stretch)
+        layout_memory.remember_header("mapeo.canales", header)  # ancho y orden de las columnas
         self.channels.verticalHeader().hide()
         self._units = UnitDelegate(self.channels)
         self.channels.setItemDelegateForColumn(COL_SENDS, self._units)

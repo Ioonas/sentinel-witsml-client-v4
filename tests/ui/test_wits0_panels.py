@@ -106,9 +106,9 @@ def test_monitor_only_without_server_connection(env):
     transports[-1].on_bytes(b"&&\r\n0110 100\r\n0113 5\r\n0999 7\r\n!!")
     spin(app, ctrl, wmls)
     assert "0110 100" in panel.console.toPlainText()
-    assert panel.frame_table.rowCount() == 3
-    labels = {panel.frame_table.item(r, 0).text(): panel.frame_table.item(r, 1).text()
-              for r in range(panel.frame_table.rowCount())}
+    model = panel.frame_model
+    assert model.rowCount() == 3
+    labels = {model.index(r, 0).data(): model.index(r, 1).data() for r in range(model.rowCount())}
     assert labels["0110"] == "DMEA" and labels["0999"] == "(sin mapear)"
     assert "solo monitoreo" in panel.send_status.text().lower()
 
