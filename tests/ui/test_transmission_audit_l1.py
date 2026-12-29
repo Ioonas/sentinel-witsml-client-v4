@@ -174,3 +174,22 @@ def test_detail_is_not_clipped_at_the_real_content_width(world, base_pt):
         assert p.detail.width() <= p.detail_scroll.viewport().width()
     finally:
         w["app"].setStyleSheet("")
+
+
+@pytest.mark.parametrize("base_pt", [10, 12])
+def test_detail_stays_inside_the_viewport_when_the_splitter_narrows_it(world, base_pt):
+    # Al mover el divisor el panel no cambia de tamaño, así que las tarjetas no se reflowaban:
+    # el detalle seguía con cuatro columnas y quedaba recortado (la barra horizontal está apagada).
+    from PySide6.QtWidgets import QSplitter
+    w = world
+    w["app"].setStyleSheet(stylesheet(DARK, base_pt=base_pt))
+    try:
+        p = shown(w, 1280, 720)
+        split = p.findChildren(QSplitter)[0]
+        total = split.width()
+        split.setSizes([500, total - 500])  # panel derecho estrecho
+        w["app"].processEvents()
+        w["app"].processEvents()
+        assert p.detail.width() <= p.detail_scroll.viewport().width()
+    finally:
+        w["app"].setStyleSheet("")

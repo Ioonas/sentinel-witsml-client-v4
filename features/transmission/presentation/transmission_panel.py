@@ -9,7 +9,7 @@ fuente recibiendo aplican al reiniciarla.
 import re
 from typing import Dict, List, Optional
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -469,6 +469,8 @@ class TransmissionPanel(QWidget):
         split.setSizes([260, 900])
         layout_memory.remember_splitter("transmision.principal", split)
         root.addWidget(split, 1)
+        # El divisor cambia el ancho del detalle sin cambiar el del panel: el reflujo también corre con el viewport.
+        self.detail_scroll.viewport().installEventFilter(self)
 
         # señales
         self.sources.currentItemChanged.connect(lambda *_: self._show())
@@ -1290,6 +1292,11 @@ class TransmissionPanel(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._reflow_cards()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if obj is self.detail_scroll.viewport() and event.type() == QEvent.Type.Resize:
+            self._reflow_cards()
+        return super().eventFilter(obj, event)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
