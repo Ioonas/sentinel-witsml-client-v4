@@ -29,7 +29,7 @@ from features.audit.presentation.labels import OPERATIONS, SOURCE_EVENTS, WARNIN
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import DARK
 from ui import layout_memory
-from ui.icons import apply_icons, header_tips
+from ui.icons import apply_icons
 from ui.tables import in_bulk, numeric_item
 from ui.empty_state import EmptyState
 
@@ -103,9 +103,8 @@ class AuditPanel(QWidget):
         self.operation.addItem("Todas las operaciones", "")
         for key, label in _OPERATIONS.items():
             self.operation.addItem(label, label)
-        # Las etiquetas largas no ensanchan la página (con letra grande no cabría en 1280×720).
-        self.operation.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.operation.setMinimumContentsLength(12)
+        # Se ajusta a la etiqueta más ancha: «Todas las operaciones». Un mínimo en caracteres la cortaba.
+        self.operation.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.search.setMinimumWidth(120)
         self.only_errors = QCheckBox("Solo errores")
         self.include_archive = QCheckBox("Con historial")
