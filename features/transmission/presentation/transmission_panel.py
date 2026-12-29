@@ -427,6 +427,36 @@ class TransmissionPanel(QWidget):
         layout_memory.remember_header("transmision.destinos", dh)  # ancho y orden de las columnas
         self.dest_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         dv.addWidget(self.dest_table, 1)
+        # Íconos antes de que la pestaña Destinos se mida: los botones de solo ícono pierden su texto, y si
+        # se aplica después, la página oculta conserva el ancho mínimo con texto y el detalle sale recortado.
+        apply_icons(self, (
+            ("new_source_btn", "plus", "Nueva fuente · crea una fuente WITS0 y su transmisión", False),
+            ("start_btn", "play", "Iniciar · empieza a recibir y a grabar; si ya tiene perfil y destino, también "
+                                  "transmite", False),
+            ("transmit_btn", "send", "Transmitir · empieza a enviar sin cortar la recepción, desde ahora o desde lo "
+                                     "grabado", False),
+            ("stop_sending_btn", "", "Dejar de transmitir · deja de enviar y sigue recibiendo y grabando", False),
+            ("guide_btn", "circle-help", "Cómo funciona · los dos caminos para llegar a transmitir", True),
+            ("stop_btn", "square", "Detener · deja de recibir; lo pendiente queda en la cola", False),
+            ("duplicate_btn", "copy-plus", "Duplicar · copia esta transmisión con otro nombre (los destinos quedan sin log)", True),
+            ("all_btn", "", "Todos · marca todos los canales del perfil", False),
+            ("none_btn", "", "Ninguno · desmarca todo; la curva índice se transmite siempre", False),
+            ("with_data_btn", "", "Solo con datos · marca los canales que llegaron en la última trama", False),
+            ("add_dest_btn", "plus", "Agregar destino · envía esta fuente a otro servidor o log", False),
+            ("edit_dest_btn", "pencil", "Editar destino · cambia el servidor, la ubicación o los canales", True),
+            ("remove_dest_btn", "", "Quitar destino · deja de enviar ahí; pide confirmación si hay datos en cola", False),
+            ("retry_btn", "rotate-ccw", "Reintentar · vuelve a enviar ya lo pendiente del destino elegido", True),
+            ("password_btn", "key-round", "Contraseña · guarda la contraseña del servidor de este destino", True),
+            ("quarantine_btn", "shield-alert", "Cuarentena · lotes apartados por error: revísalos, corrígelos o reenvíalos", False),
+            ("route_btn", "arrow-left-right",
+             "Re-enrutar · lee los canales seleccionados de otro código de la trama, sin cambiar el perfil", False),
+            ("unroute_btn", "undo-2", "Quitar re-enrutamiento · los canales seleccionados vuelven a su código del perfil",
+             False),
+            ("check_btn", "activity", "Comprobar servidores · prueba ahora la conexión a cada servidor (GetVersion)", True),
+            ("set_aside_btn", "", "Apartar y continuar · mueve el lote rechazado a cuarentena y sigue enviando", False),
+            ("discard_btn", "", "Descartar lote · borra el lote rechazado; no se puede deshacer", False),
+            ("fix_btn", "wrench", "Cómo corregirlo · muestra el diagnóstico y las correcciones posibles", False),
+        ))
         self.tabs.addTab(de, "Destinos")
         detail.addWidget(self.rejection_bar)  # sobre las pestañas: un rechazo se ve desde cualquier pestaña
         self.tabs.setMinimumHeight(240)
@@ -499,34 +529,6 @@ class TransmissionPanel(QWidget):
 
     # ---- lista -----------------------------------------------------------------------
 
-        apply_icons(self, (
-            ("new_source_btn", "plus", "Nueva fuente · crea una fuente WITS0 y su transmisión", False),
-            ("start_btn", "play", "Iniciar · empieza a recibir y a grabar; si ya tiene perfil y destino, también "
-                                  "transmite", False),
-            ("transmit_btn", "send", "Transmitir · empieza a enviar sin cortar la recepción, desde ahora o desde lo "
-                                     "grabado", False),
-            ("stop_sending_btn", "", "Dejar de transmitir · deja de enviar y sigue recibiendo y grabando", False),
-            ("guide_btn", "circle-help", "Cómo funciona · los dos caminos para llegar a transmitir", True),
-            ("stop_btn", "square", "Detener · deja de recibir; lo pendiente queda en la cola", False),
-            ("duplicate_btn", "copy-plus", "Duplicar · copia esta transmisión con otro nombre (los destinos quedan sin log)", True),
-            ("all_btn", "", "Todos · marca todos los canales del perfil", False),
-            ("none_btn", "", "Ninguno · desmarca todo; la curva índice se transmite siempre", False),
-            ("with_data_btn", "", "Solo con datos · marca los canales que llegaron en la última trama", False),
-            ("add_dest_btn", "plus", "Agregar destino · envía esta fuente a otro servidor o log", False),
-            ("edit_dest_btn", "pencil", "Editar destino · cambia el servidor, la ubicación o los canales", True),
-            ("remove_dest_btn", "", "Quitar destino · deja de enviar ahí; pide confirmación si hay datos en cola", False),
-            ("retry_btn", "rotate-ccw", "Reintentar · vuelve a enviar ya lo pendiente del destino elegido", True),
-            ("password_btn", "key-round", "Contraseña · guarda la contraseña del servidor de este destino", True),
-            ("quarantine_btn", "shield-alert", "Cuarentena · lotes apartados por error: revísalos, corrígelos o reenvíalos", False),
-            ("route_btn", "arrow-left-right",
-             "Re-enrutar · lee los canales seleccionados de otro código de la trama, sin cambiar el perfil", False),
-            ("unroute_btn", "undo-2", "Quitar re-enrutamiento · los canales seleccionados vuelven a su código del perfil",
-             False),
-            ("check_btn", "activity", "Comprobar servidores · prueba ahora la conexión a cada servidor (GetVersion)", True),
-            ("set_aside_btn", "", "Apartar y continuar · mueve el lote rechazado a cuarentena y sigue enviando", False),
-            ("discard_btn", "", "Descartar lote · borra el lote rechazado; no se puede deshacer", False),
-            ("fix_btn", "wrench", "Cómo corregirlo · muestra el diagnóstico y las correcciones posibles", False),
-        ))
     def selected(self) -> str:
         item = self.sources.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else ""
@@ -1270,7 +1272,9 @@ class TransmissionPanel(QWidget):
         host = self.cards["fuente"].parentWidget()
         if host is None or host.width() <= 0:
             return
-        cols = 4 if host.width() >= 4 * self._card_need() + 3 * self.card_grid.spacing() else 2
+        # El ancho que se ve, no el del contenido: el contenido ya ensanchado pediría cuatro columnas y no encogería.
+        width = self.detail_scroll.viewport().width()
+        cols = 4 if width >= 4 * self._card_need() + 3 * self.card_grid.spacing() else 2
         if cols == self._card_cols:
             return
         self._card_cols = cols

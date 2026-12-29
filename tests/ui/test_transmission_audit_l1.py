@@ -161,3 +161,16 @@ def test_without_profile_the_channels_tab_comes_forward_and_the_tab_bar_stays_us
     combo.setCurrentIndex(combo.findData("Depth_RN"))
     w["app"].processEvents()
     assert p.channel_table.isVisible() and not p.no_profile.isVisible() and p.add_dest_btn.isEnabled()
+
+
+@pytest.mark.parametrize("base_pt", [10, 12])
+def test_detail_is_not_clipped_at_the_real_content_width(world, base_pt):
+    w = world
+    w["app"].setStyleSheet(stylesheet(DARK, base_pt=base_pt))  # con el tema, como en la app
+    try:
+        p = shown(w, 1046, 720)  # 1280 menos la barra lateral
+        w["app"].processEvents()
+        assert p.width() == 1046
+        assert p.detail.width() <= p.detail_scroll.viewport().width()
+    finally:
+        w["app"].setStyleSheet("")
