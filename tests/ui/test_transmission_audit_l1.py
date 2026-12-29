@@ -10,10 +10,15 @@ from features.transmission.presentation.transmission_panel import (  # noqa: E40
     COL_SEND, COL_TREND, COL_VALUE, TransmissionPanel,
 )
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind  # noqa: E402
+from features.wits0_ingestion.presentation.sources_panel import SourcesPanel  # noqa: E402
 from tests.ui.test_destinations_ui import PRINCIPAL, source, world  # noqa: E402,F401
 from tests.ui.test_large_tables import CODES, N, big, timed  # noqa: E402
 from tests.ui.test_wits0_panels import app  # noqa: E402,F401
 from ui import layout_memory  # noqa: E402
+from ui.styles.theme import stylesheet  # noqa: E402
+from ui.styles.tokens import DARK  # noqa: E402
+
+LONG_NAME = "Equipo de respaldo con nombre largo de prueba"
 
 
 def shown(w, width=1280, height=720):
@@ -83,3 +88,28 @@ def test_each_action_with_200_channels_takes_under_100_ms(world):
 
     print(f"\ncambiar fuente {switch:.1f} ms · alternar canal {toggle:.1f} ms · trama {live:.1f} ms")
     assert switch < 100 and toggle < 100 and live < 100
+
+
+@pytest.mark.parametrize("panel_class,second_line", [(SourcesPanel, "TCP (conectarse al equipo)"),
+                                                     (TransmissionPanel, "Depth_RN → 1 destino")])
+def test_long_source_name_is_in_the_tooltip_and_hides_nothing(world, panel_class, second_line):
+    w = world
+    w["app"].setStyleSheet(stylesheet(DARK, base_pt=10))  # con el tema, como en la app
+    try:
+        w["ctrl"].save_source(SourceConfig(LONG_NAME, TransportKind.TCP_CLIENT, host="equipo", port=1153,
+                                           profile_name="Depth_RN", destinations=[PRINCIPAL]))
+        p = panel_class(w["ctrl"])
+        p.resize(1046, 720)  # ancho real del contenido: 1280 menos la barra lateral
+        p.show()
+        w["app"].processEvents()
+        item = p.sources.item(0)
+        tip = item.toolTip().split("\n")
+        assert tip[0] == LONG_NAME and "TCP (conectarse al equipo)" in tip
+        assert item.text().split("\n")[1].strip().startswith(second_line)
+        rect = p.sources.visualItemRect(item)
+        needed = p.sources.fontMetrics().boundingRect(
+            0, 0, rect.width() - 12, 10_000, Qt.TextFlag.TextWordWrap, item.text()).height()  # 6 px de relleno por lado
+        assert needed <= rect.height()  # el nombre partido no empuja la segunda línea fuera del elemento
+        assert w["ctrl"].sources[0].name == LONG_NAME
+    finally:
+        w["app"].setStyleSheet("")

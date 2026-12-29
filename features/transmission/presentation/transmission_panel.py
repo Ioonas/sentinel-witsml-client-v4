@@ -547,6 +547,7 @@ class TransmissionPanel(QWidget):
                 detail = "Sin transmisión (solo monitoreo)"
             item = QListWidgetItem(f"{running}{s.name}\n   {detail}")
             item.setData(Qt.ItemDataRole.UserRole, s.name)
+            item.setToolTip(f"{s.name}\n{TRANSPORT_LABELS[s.kind]}")  # un nombre largo se parte en la lista
             self.sources.addItem(item)
         names = [s.name for s in self.c.sources]
         if names:  # sin señal: si no, la fila elegida dispara otro _show() completo
