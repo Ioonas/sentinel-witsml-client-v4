@@ -17,7 +17,7 @@ from tests.ui.test_wits0_panels import app  # noqa: E402,F401
 from ui import layout_memory  # noqa: E402
 from ui.empty_state import EmptyState  # noqa: E402
 from ui.styles.theme import stylesheet  # noqa: E402
-from ui.styles.tokens import DARK  # noqa: E402
+from ui.styles.tokens import DARK, LIGHT  # noqa: E402
 
 LONG_NAME = "Equipo de respaldo con nombre largo de prueba"
 
@@ -27,6 +27,7 @@ def shown(w, width=1280, height=720):
     p = TransmissionPanel(w["ctrl"])
     p.resize(width, height)
     p.show()
+    assert (p.width(), p.height()) == (width, height)
     p.select("Equipo")
     w["app"].processEvents()
     return p
@@ -79,8 +80,12 @@ def test_each_action_with_200_channels_takes_under_100_ms(world):
     names = [p.sources.item(r).data(Qt.ItemDataRole.UserRole) for r in range(p.sources.count())]
     rows = [names.index("Segundo"), names.index("Equipo")]
 
-    switch = median_ms(w, lambda i: p.sources.setCurrentRow(rows[i % 2]))
-    assert p.selected() == "Segundo" and p.channel_table.rowCount() == N
+    def switch_to(i):
+        p.sources.setCurrentRow(rows[i % 2])
+        expected = "Segundo" if i % 2 == 0 else "Equipo"
+        assert p.selected() == expected and p.channel_table.rowCount() == N
+
+    switch = median_ms(w, switch_to)
     states = (Qt.CheckState.Unchecked, Qt.CheckState.Checked)
     toggle = median_ms(w, lambda i: p.channel_table.item(5, COL_SEND).setCheckState(states[i % 2]))
     assert p.channel_table.item(5, COL_SEND).checkState() == Qt.CheckState.Unchecked
@@ -91,11 +96,12 @@ def test_each_action_with_200_channels_takes_under_100_ms(world):
     assert switch < 100 and toggle < 100 and live < 100 and check_all < 100
 
 
+@pytest.mark.parametrize("palette", [DARK, LIGHT], ids=["oscuro", "claro"])
 @pytest.mark.parametrize("panel_class,second_line", [(SourcesPanel, "TCP (conectarse al equipo)"),
                                                      (TransmissionPanel, "Depth_RN → 1 destino")])
-def test_long_source_name_is_in_the_tooltip_and_hides_nothing(world, panel_class, second_line):
+def test_long_source_name_is_in_the_tooltip_and_hides_nothing(world, panel_class, second_line, palette):
     w = world
-    w["app"].setStyleSheet(stylesheet(DARK, base_pt=10))  # con el tema, como en la app
+    w["app"].setStyleSheet(stylesheet(palette, base_pt=10))  # con el tema, como en la app
     try:
         w["ctrl"].save_source(SourceConfig(LONG_NAME, TransportKind.TCP_CLIENT, host="equipo", port=1153,
                                            profile_name="Depth_RN", destinations=[PRINCIPAL]))
