@@ -163,14 +163,16 @@ class MappingProfile:
             if c.valid_min is not None and c.valid_max is not None and c.valid_min > c.valid_max:
                 errors.append(f"Canal {c.mnemonic}: el rango válido va de {c.valid_min:g} a {c.valid_max:g}; "
                               "el mínimo debe ser menor que el máximo.")
-            if c.converts:
+            if c.source_unit and not c.unit:
+                errors.append(f"Canal {c.mnemonic}: «Llega en» requiere «Se envía en»; sin ella el canal no se convierte.")
+            elif c.converts:
                 if not can_convert(c.source_unit, c.unit):
                     errors.append(f"Canal {c.mnemonic}: no se puede convertir {c.source_unit} a {c.unit}.")
                 elif not gate.allows(Module.UOM_CONVERSION):
                     errors.append(f"Canal {c.mnemonic}: convertir {c.source_unit} a {c.unit} requiere el "
                                   "módulo de conversión de unidades.")
             if c.mnemonic.upper() in seen_mnemonics:
-                errors.append(f"Canal {c.code}: el mnemónico «{c.mnemonic}» está repetido.")
+                errors.append(f"Canal {c.mnemonic}: el mnemónico «{c.mnemonic}» está repetido.")
             seen_mnemonics.add(c.mnemonic.upper())
         return errors
 

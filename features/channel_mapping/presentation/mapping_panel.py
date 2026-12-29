@@ -604,6 +604,7 @@ class MappingPanel(QWidget):
         self.channels.scrollToBottom()
         self._validate()
 
+    @in_bulk("channels")
     def _remove_rows(self) -> None:
         for r in sorted({i.row() for i in self.channels.selectedIndexes()}, reverse=True):
             self.channels.removeRow(r)

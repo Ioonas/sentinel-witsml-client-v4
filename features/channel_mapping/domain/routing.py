@@ -62,9 +62,16 @@ def route_problems(profile: MappingProfile, routes: Sequence[ChannelRoute],
                    previous: Sequence[ChannelRoute] = (), gate: LicenseGate = AllowAllGate(),
                    frame: Optional[Dict[str, str]] = None) -> Tuple[List[str], List[str]]:
     """(errores, avisos). Los errores impiden guardar; los avisos piden confirmar que es intencional."""
-    routes = clean_routes(routes)
     errors: List[str] = []
     warnings: List[str] = []
+    variants: Dict[str, set] = defaultdict(set)  # clean_routes descarta en silencio; aquí se avisa
+    for r in routes:
+        if r.code.strip() and r.physical.strip() != r.code.strip():
+            variants[r.code.strip()].add((r.physical.strip(), r.from_unit.strip()))
+    for code, found in variants.items():
+        if len(found) > 1:
+            errors.append(f"{_label(profile, code)}: el código {code} tiene varias rutas distintas; deja solo una.")
+    routes = clean_routes(routes)
     profile_codes = {c.code for c in profile.channels}
     if profile.index_code:
         profile_codes.add(profile.index_code)
