@@ -119,12 +119,13 @@ def build_window(step=lambda text: None) -> MainWindow:
     fixer = FixService(wits0)  # módulo de corrección de errores (Auditoría y Transmisión)
     transmission = TransmissionPanel(wits0, fixer=fixer)
     sources = SourcesPanel(wits0)
+    # Orden del dato: entra por la fuente, se mapea, se transmite y se audita.
     sections = [
-        ("Servidor WMLS", WitsmlPanel(controller, defaults=wits0, gate=wits0.gate)),
-        ("Transmisión", transmission),
         ("Fuentes WITS0", sources),
         ("Mapeo de canales", mapping),
+        ("Transmisión", transmission),
         ("Auditoría", AuditPanel(audit, gate=wits0.gate, xml_store=audit_xml, fixer=fixer)),
+        ("Servidor WMLS", WitsmlPanel(controller, defaults=wits0, gate=wits0.gate)),
         ("Configuración", SettingsPanel(wits0, data_dir=config_path().parent, on_theme=apply_theme)),
     ]
     window = MainWindow(sections)

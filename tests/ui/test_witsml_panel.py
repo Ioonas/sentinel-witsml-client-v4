@@ -115,4 +115,4 @@ def test_selection_shows_details_and_enables_actions(setup):
 def test_main_window_builds(app):
     import main
     window = main.build_window()
-    assert window.nav.count() == 6 and window.nav.item(0).text() == "Servidor WMLS"
+    assert window.nav.count() == 6 and window.nav.item(0).text() == "Fuentes WITS0"
