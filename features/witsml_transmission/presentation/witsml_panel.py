@@ -60,6 +60,7 @@ from shared.timefmt import local_offset
 from ui.tables import in_bulk
 from ui.password import add_reveal, hide as hide_password
 from ui.empty_state import EmptyState
+from ui.fit import keep_placeholder_visible, refit_placeholder
 
 DEFAULT_URL = "https://www.witsml.sentinel.com.mx/witsml"
 _CONTENT_COLUMNS = ["Nombre", "Tipo", "Rango"]
@@ -221,9 +222,8 @@ class WitsmlPanel(QWidget):
         self.password.setPlaceholderText("Contraseña")
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         add_reveal(self.password)
-        fm = self.password.fontMetrics()
-        for w, text in ((self.user, "Cuenta de servicio"), (self.password, "Contraseña")):
-            w.setMinimumWidth(fm.horizontalAdvance(text) + 28)  # el texto de ayuda no se corta con letra grande
+        for w in (self.user, self.password):  # el texto de ayuda no se corta, con letra grande ni con el tema
+            keep_placeholder_visible(w)
         self.connect_btn = QPushButton("Conectar")
         self.connect_btn.setToolTip("Conectar · valida la cuenta con GetVersion y lee las capacidades (GetCap)")
         self.connect_btn.setObjectName("Primary")
@@ -408,6 +408,8 @@ class WitsmlPanel(QWidget):
         self._follow_timer = QTimer(self)
         self._follow_timer.setInterval(10_000)
         self.detail_empty = EmptyState("", "file-text")
+        self.contents_empty.pin_top()  # ambos estados empiezan a la misma altura
+        self.detail_empty.pin_top()
         right = QWidget()
         self._detail_stack = QStackedLayout(right)
         self._detail_stack.addWidget(self.detail_empty)
@@ -546,6 +548,7 @@ class WitsmlPanel(QWidget):
                                      "(usa su contraseña guardada) u «Otro servidor» para escribir la URL y la cuenta")
         saved = bool(self._saved_password())
         self.password.setPlaceholderText("Guardada (o escribe otra)" if saved else "Contraseña")
+        refit_placeholder(self.password)
         self.password.setToolTip("Se usa la contraseña guardada en Configuración › Servidores de destino."
                                  if saved else "")
         if catalog and saved:

@@ -4,8 +4,9 @@ desplazamiento y los errores y botones quedan siempre a la vista abajo.
 """
 from typing import Tuple
 
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QDialog, QFrame, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QObject
+from PySide6.QtGui import QFontMetrics, QGuiApplication
+from PySide6.QtWidgets import QDialog, QFrame, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
 SCREEN_MARGIN = 48  # barra de título de la ventana y algo de aire
 
@@ -44,3 +45,37 @@ def fit_to_screen(dialog: QDialog) -> None:
     height = min(want.height() + footer + m.top() + m.bottom(), available)
     width = max(dialog.minimumWidth(), want.width() + m.left() + m.right() + scrollbar)
     dialog.resize(width, height)
+
+
+def refit_placeholder(field: QLineEdit) -> None:
+    """Vuelve a medir el campo después de cambiar su texto de ayuda."""
+    fit = getattr(field, "_placeholder_fit", None)
+    if fit is not None:
+        fit.apply()
+
+
+class _PlaceholderFit(QObject):
+    """Recalcula el ancho mínimo cuando cambian la fuente o el tema: el tema llega después de crear la ventana."""
+
+    def __init__(self, field: QLineEdit, extra: int) -> None:
+        super().__init__(field)
+        self.field, self.extra = field, extra
+
+    def apply(self) -> None:
+        text = self.field.placeholderText()
+        icons = 24 * len(self.field.actions())  # el ojo o la lupa que ocupan el borde del campo
+        width = QFontMetrics(self.field.font()).horizontalAdvance(text) + 28 + self.extra + icons  # relleno y borde
+        self.field.setMinimumWidth(width)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - API de Qt
+        if event.type() in (QEvent.Type.StyleChange, QEvent.Type.FontChange, QEvent.Type.Polish):
+            self.apply()
+        return False
+
+
+def keep_placeholder_visible(field: QLineEdit, extra: int = 12) -> None:
+    """El campo nunca es más angosto que su texto de ayuda, con un margen para que no se recorte."""
+    fit = _PlaceholderFit(field, extra)
+    field._placeholder_fit = fit  # se conserva junto al campo
+    field.installEventFilter(fit)
+    fit.apply()

@@ -48,6 +48,7 @@ from features.wits0_ingestion.presentation.controller import Wits0Controller
 from features.wits0_ingestion.presentation.destination_dialog import DestinationDialog
 from features.wits0_ingestion.presentation.sparkline import MAX_POINTS, SparklineDelegate, TrendHistory
 from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
+from ui.styles.lists import style_source_list
 from ui.icons import apply_icons, header_tips
 from ui import layout_memory
 from ui.models import Cell, LiveTableModel
@@ -530,6 +531,7 @@ class SourcesPanel(QWidget):
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         self.sources = QListWidget()
+        style_source_list(self.sources)
         self.sources.setWordWrap(True)
         self.sources.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.sources.setTextElideMode(Qt.TextElideMode.ElideMiddle)

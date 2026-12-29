@@ -45,6 +45,7 @@ from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConf
 from features.wits0_ingestion.presentation.sources_panel import _DEST_STATE, _queue_text
 from features.wits0_ingestion.presentation.sparkline import SparklineDelegate, TrendHistory
 from ui import layout_memory
+from ui.styles.lists import style_source_list
 from ui.icons import apply_icons, header_tips
 from ui.tables import bulk_update, numeric_item
 
@@ -213,6 +214,7 @@ class TransmissionPanel(QWidget):
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         self.sources = QListWidget()
+        style_source_list(self.sources)
         self.sources.setWordWrap(True)
         self.sources.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         lv.addWidget(self.sources, 1)

@@ -152,6 +152,8 @@ class DestinationDialog(QDialog):
             w.toggled.connect(self._validate)
         self.channel_list.itemChanged.connect(self._validate)
         self.depth_offset.valueChanged.connect(self._validate)
+        for form in self.findChildren(QFormLayout):  # etiqueta y campo no se pegan
+            form.setHorizontalSpacing(12)
         self._validate()
 
     def save_button(self):

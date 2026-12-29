@@ -1,5 +1,6 @@
 """Hoja de estilo Qt generada a partir de los tokens Industrial Slate."""
 from ui.styles.tokens import DARK, FONT_MONO, FONT_UI, Palette
+from ui.styles.arrows import arrow_chevron
 
 
 def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
@@ -29,9 +30,11 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
     QGroupBox {{ border: 1px solid {p.border_default}; border-radius: 6px; margin-top: 14px; padding: 10px 8px 8px 8px; }}
     QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {p.text_secondary}; }}
     QLabel#Mono, QPlainTextEdit {{ font-family: {FONT_MONO}; font-size: {pt(0.9)}; }}
-    QLineEdit, QComboBox, QSpinBox {{ background: {p.bg_surface}; border: 1px solid {p.border_default};
+    QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {p.bg_surface}; border: 1px solid {p.border_default};
         border-radius: 4px; padding: 5px 8px; selection-background-color: {p.accent_primary}; }}
     QLineEdit:focus, QComboBox:focus {{ border: 1px solid {p.focus}; }}
+    QComboBox::drop-down {{ border: none; background: transparent; width: 22px; }}  /* sin el marco del estilo Fusion */
+    QComboBox::down-arrow {{ image: url({arrow_chevron(p.text_secondary)}); width: 12px; height: 12px; }}  /* la flecha del tema, no la de Fusion */
     QPushButton {{ background: {p.bg_elevated}; border: 1px solid {p.border_default}; border-radius: 4px;
         padding: 6px 14px; }}
     QToolButton {{ background: {p.bg_elevated}; border: 1px solid {p.border_default}; border-radius: 4px;
@@ -63,6 +66,7 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
     QMenu::item:disabled {{ color: {p.text_disabled}; }}
     QMenu::separator {{ height: 1px; background: {p.border_default}; margin: 4px 8px; }}
     QListWidget#Palette {{ background: {p.bg_surface}; border: 1px solid {p.border_default}; border-radius: 6px; }}
+    QListWidget#SourceList::item {{ padding: 5px 6px; }}
     QListWidget#Palette::item {{ padding: 8px 10px; }}
     QListWidget#Palette::item:selected {{ background: {p.accent_primary}; color: {p.on_accent}; }}
     QPushButton:hover {{ border-color: {p.focus}; }}

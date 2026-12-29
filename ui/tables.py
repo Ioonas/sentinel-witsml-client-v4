@@ -80,3 +80,13 @@ def numeric_item(text: str = "") -> QTableWidgetItem:
     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     item.setFont(_figure())
     return item
+
+
+def align_headers(table, right=frozenset()) -> None:
+    """Encabezados alineados como sus celdas: cifras (columnas en `right`) a la derecha, texto a la izquierda."""
+    for c in range(table.columnCount()):
+        item = table.horizontalHeaderItem(c)
+        if item is None:
+            continue
+        side = Qt.AlignmentFlag.AlignRight if c in right else Qt.AlignmentFlag.AlignLeft
+        item.setTextAlignment(side | Qt.AlignmentFlag.AlignVCenter)

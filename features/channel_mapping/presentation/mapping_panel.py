@@ -47,7 +47,7 @@ from features.witsml_transmission.presentation.growing_dialogs import UnitDelega
 from ui import layout_memory
 from ui.empty_state import EmptyState
 from ui.icons import apply_icons, header_tips, icon
-from ui.tables import in_bulk, numeric_item
+from ui.tables import align_headers, in_bulk, numeric_item
 
 COLUMNS = ["Código", "Mnemónico", "Llega en", "Se envía en", "Offset", "Descripción"]
 COL_CODE, COL_MNEMONIC, COL_ARRIVES, COL_SENDS, COL_OFFSET, COL_DESC = range(6)
@@ -131,10 +131,10 @@ class MappingPanel(QWidget):
             ("wizard_btn", "sliders-horizontal", "Asistente · crea un perfil paso a paso con una fuente en vivo", False),
             ("from_template_btn", "", "Desde plantilla · crea un perfil con los canales WITS0 típicos", False),
             ("blank_btn", "", "En blanco · crea un perfil vacío para llenarlo a mano", False),
-            ("duplicate_btn", "copy-plus", "Duplicar · copia el perfil elegido con otro nombre", True),
+            ("duplicate_btn", "copy-plus", "Duplicar · copia el perfil elegido con otro nombre", False),
             ("delete_btn", "", "Eliminar · borra el perfil; pide confirmación", False),
             ("import_btn", "", "Importar · carga perfiles desde un archivo JSON", False),
-            ("export_btn", "download", "Exportar · guarda el perfil elegido en un archivo JSON", True),
+            ("export_btn", "download", "Exportar · guarda el perfil elegido en un archivo JSON", False),
             ("add_channel_btn", "plus", "Agregar canal · añade una fila al mapeo", False),
             ("remove_channel_btn", "", "Quitar seleccionados · elimina del perfil los canales seleccionados", False),
             ("save_btn", "save", "Guardar perfil · guarda los cambios del perfil", False),
@@ -259,6 +259,7 @@ class MappingPanel(QWidget):
         rv.addLayout(head)
         self.channels = QTableWidget(0, len(COLUMNS))
         self.channels.setHorizontalHeaderLabels(COLUMNS)
+        align_headers(self.channels, right={COL_OFFSET})
         for col, tip in _COLUMN_TIPS.items():
             self.channels.horizontalHeaderItem(col).setToolTip(tip)
         header = self.channels.horizontalHeader()

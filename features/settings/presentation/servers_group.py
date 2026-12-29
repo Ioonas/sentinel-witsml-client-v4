@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from features.wits0_ingestion.domain.destinations import ServerConfig
+from ui.tables import align_headers
 from ui.icons import apply_icons, header_tips
 from ui.password import add_reveal
 
@@ -96,6 +97,7 @@ class ServersGroup(QGroupBox):
         root.addWidget(hint)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
+        align_headers(self.table)
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)

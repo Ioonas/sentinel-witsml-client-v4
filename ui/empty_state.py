@@ -13,6 +13,7 @@ class EmptyState(QWidget):
         self._callback: Optional[Callable[[], None]] = None
         column = QVBoxLayout(self)
         column.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._column = column
         column.setSpacing(10)
         # Icono decorativo: deshabilitado para que tome el color atenuado del tema.
         self.glyph = QToolButton()
@@ -34,6 +35,11 @@ class EmptyState(QWidget):
         self.button.clicked.connect(self._fire)
         self.button.hide()
         column.addWidget(self.button, 0, Qt.AlignmentFlag.AlignHCenter)
+
+    def pin_top(self, margin: int = 28) -> None:
+        """Ancla el contenido arriba, con el mismo margen en todas las vistas: estados contiguos quedan alineados."""
+        self._column.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        self._column.setContentsMargins(0, margin, 0, 0)
 
     def text(self) -> str:
         return self._label.text()

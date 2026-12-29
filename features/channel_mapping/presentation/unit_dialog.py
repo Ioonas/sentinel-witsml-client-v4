@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from features.channel_mapping.domain.conversion import can_convert, relation, sources_for
 from features.channel_mapping.domain.mapping import ChannelMapping, is_wits_null
 from features.witsml_transmission.domain import units
+from ui.fit import keep_placeholder_visible
 
 
 def _number(text: str) -> Optional[float]:
@@ -96,6 +97,7 @@ class UnitDialog(QDialog):
         test = QFormLayout()
         self.sample = QLineEdit(live or "")
         self.sample.setPlaceholderText("Escribe un valor para probar")
+        keep_placeholder_visible(self.sample)  # el texto de ayuda no se corta
         self.sample.setToolTip(f"Valor actual de {live_source}" if live_source and live else
                                "Valor de prueba en la unidad que llega")
         self.result = QLabel()
