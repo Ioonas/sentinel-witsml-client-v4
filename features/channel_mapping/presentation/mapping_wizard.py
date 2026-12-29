@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES, describe_code
 from features.channel_mapping.domain.conversion import targets
 from features.channel_mapping.domain.mapping import index_mnemonic_for, parse_offset
-from features.channel_mapping.domain.mapping import MappingProfile, TimeSource
+from features.channel_mapping.domain.mapping import TIME_SOURCE_CHOICES, MappingProfile, TimeSource, index_visibility
 from features.channel_mapping.domain.wizard import (
     ERROR, INDEX, OFF, OK, WARN, Candidate, apply, from_catalog, from_live, from_template, mark_mapped, preview,
     status, suggest_index,
@@ -33,11 +33,6 @@ COLUMNS = ["", "Código", "Mnemónico", "Llega en", "Se envía en", "Offset", "E
 COL_SEL, COL_CODE, COL_MNEMONIC, COL_SOURCE, COL_UNIT, COL_CAL, COL_LIVE, COL_SEND, COL_STATUS = range(9)
 _STATUS_TEXT = {INDEX: "Índice", OFF: "—", OK: "✓ Correcto", WARN: "⚠ Revisar", ERROR: "✗ Error"}
 _STEPS = ["1  Origen", "2  Canales", "3  Revisión"]
-_TIME_SOURCES = [
-    (TimeSource.CLOCK, "Hora de recepción en este equipo"),
-    (TimeSource.EPOCH_CODE, "Código WITS0 con segundos desde 1970 (UTC)"),
-    (TimeSource.DATE_TIME_CODES, "Códigos de fecha (AAMMDD) y hora (HHMMSS)"),
-]
 
 
 class _TargetUnitDelegate(QStyledItemDelegate):
@@ -186,11 +181,14 @@ class MappingWizard(QDialog):
         self.index_kind = QComboBox()
         self.index_kind.addItems(["Profundidad", "Tiempo"])
         self.time_source = QComboBox()
-        for value, label in _TIME_SOURCES:
+        for value, label in TIME_SOURCE_CHOICES:
             self.time_source.addItem(label, value)
         self.index_code = QLineEdit()
         self.index_code.setPlaceholderText("Código")
         self.index_code.setMaximumWidth(80)
+        self.date_code_edit = QLineEdit()  # solo con códigos de fecha (AAMMDD o 4 dígitos según WITS0)
+        self.date_code_edit.setPlaceholderText("Fecha, p. ej. 0105")
+        self.date_code_edit.setMaximumWidth(100)
         self.index_mnemonic = QLineEdit()
         self.index_mnemonic.setPlaceholderText("Mnemónico")
         self.index_mnemonic.setMaximumWidth(120)
@@ -199,6 +197,7 @@ class MappingWizard(QDialog):
         self.index_unit.addItems(units.length_units())
         self.index_labels = []
         for label, w in (("Tipo", self.index_kind), (None, self.time_source), ("Código", self.index_code),
+                         ("Código de fecha", self.date_code_edit),
                          ("Mnemónico", self.index_mnemonic), ("Unidad", self.index_unit)):
             if label:
                 lab = QLabel(label)
@@ -241,6 +240,9 @@ class MappingWizard(QDialog):
         self.table.setItemDelegateForColumn(COL_UNIT, _TargetUnitDelegate(self))
         v.addWidget(self.table, 1)
         v.addWidget(self.counter)
+        self.problems = QLabel()  # cuenta en vivo; el detalle está en el paso de revisión
+        self.problems.setObjectName("Muted")
+        v.addWidget(self.problems)
         self.table.itemChanged.connect(self._item_changed)
         self.search.textChanged.connect(self._filter)
         self.hide_mapped.toggled.connect(self._filter)
@@ -310,6 +312,7 @@ class MappingWizard(QDialog):
         if not self.name_edit.text().strip() and kind != "catalog":
             self.name_edit.setText(name)
         self._filling = True
+        self._lock_index(merging)  # al agregar canales, el índice es el del perfil abierto y no se edita
         if merging:
             mark_mapped(self.cands, self.current)
             self._set_index(self.current)
@@ -328,13 +331,19 @@ class MappingWizard(QDialog):
         self._fill_table()
         self._kind_changed()
 
+    def _lock_index(self, locked: bool) -> None:
+        for w in (self.index_kind, self.time_source, self.index_code, self.date_code_edit,
+                  self.index_mnemonic, self.index_unit):
+            w.setEnabled(not locked)
+
     def _set_index(self, p: MappingProfile) -> None:
         self.index_kind.setCurrentIndex(1 if p.is_time else 0)
-        self.time_source.setCurrentIndex([v for v, _ in _TIME_SOURCES].index(p.time_source))
+        self.time_source.setCurrentIndex([v for v, _ in TIME_SOURCE_CHOICES].index(p.time_source))
         self.index_code.setText(p.index_code)
         self.index_mnemonic.setText(p.index_mnemonic)
         self.index_unit.setCurrentText(p.index_unit)
-        self._date_code, self._date_utc = p.date_code, p.date_time_utc
+        self.date_code_edit.setText(p.date_code)
+        self._date_utc = p.date_time_utc
 
     def _kind_changed(self) -> None:
         is_time = self.index_kind.currentIndex() == 1
@@ -342,8 +351,9 @@ class MappingWizard(QDialog):
             self.index_mnemonic.setText(index_mnemonic_for("time" if is_time else "depth",
                                                            self.index_mnemonic.text()))
         self.time_source.setVisible(is_time)
-        for w, shown in ((self.index_code, not is_time or self.time_source.currentData() != TimeSource.CLOCK),
-                         (self.index_unit, not is_time)):
+        vis = index_visibility(is_time, self.time_source.currentData())
+        for w, shown in ((self.index_code, vis["index_code"]), (self.date_code_edit, vis["date_code"]),
+                         (self.index_unit, vis["unit"])):
             w.setVisible(shown)
             w.property("label").setVisible(shown)
         self._refresh_status()
@@ -427,7 +437,7 @@ class MappingWizard(QDialog):
             index_mnemonic=self.index_mnemonic.text().strip(),
             index_unit="" if is_time else self.index_unit.currentText().strip(),
             time_source=self.time_source.currentData() if is_time else TimeSource.CLOCK,
-            date_code=getattr(self, "_date_code", ""), date_time_utc=getattr(self, "_date_utc", True))
+            date_code=self.date_code_edit.text().strip(), date_time_utc=getattr(self, "_date_utc", True))
 
     @in_bulk("table")
     def _refresh_status(self) -> None:
@@ -459,6 +469,10 @@ class MappingWizard(QDialog):
         self._filling = False
         chosen = sum(1 for c in self.cands if c.selected and c.code != index.index_code)
         self.counter.setText(f"{chosen} de {len(self.cands)} canales seleccionados")
+        _, rows = self._issues()
+        n = len(rows)
+        self.problems.setText("Sin problemas por ahora." if n == 0 else
+                              f"{n} problema{'s' if n != 1 else ''} por resolver; se revisan en el paso siguiente.")
 
     # ---- revisión -------------------------------------------------------------
 

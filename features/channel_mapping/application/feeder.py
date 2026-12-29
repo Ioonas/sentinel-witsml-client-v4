@@ -115,7 +115,7 @@ class LogFeeder:
             raise ValueError(f"El log {t.log_uid} no tiene las curvas {', '.join(missing)} del perfil. "
                              "Usa otro log o ajusta el perfil.")
         other = [(m, u, existing[m]) for m, u in zip(p.mnemonics(), p.units())
-                 if existing.get(m) and u and existing[m] != u and m != p.index_mnemonic]
+                 if existing.get(m) and u and existing[m] != u and (m != p.index_mnemonic or not p.is_time)]
         if other:  # antes de enviar: el DataStore rechazaría con -452 y otro servidor mezclaría unidades
             raise ValueError(mismatch_message(t.log_uid, other))
         end = log_range(r.xml_out).end

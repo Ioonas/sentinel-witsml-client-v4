@@ -224,6 +224,26 @@ def wits_value(text: Optional[str]) -> Optional[float]:
 _number = wits_value
 
 
+# Fuentes de tiempo con su texto para el operador; lo usan el panel y el asistente.
+TIME_SOURCE_CHOICES: List[Tuple["TimeSource", str]] = [
+    (TimeSource.CLOCK, "Hora de recepción en este equipo"),
+    (TimeSource.EPOCH_CODE, "Código WITS0 con segundos desde 1970 (UTC)"),
+    (TimeSource.DATE_TIME_CODES, "Códigos de fecha (AAMMDD) y hora (HHMMSS)"),
+]
+
+
+def index_visibility(is_time: bool, source: "TimeSource") -> Dict[str, bool]:
+    """Qué campos del índice se muestran según su tipo y su fuente de tiempo (regla única para ambas vistas)."""
+    dates = is_time and source == TimeSource.DATE_TIME_CODES
+    return {
+        "time_source": is_time,
+        "index_code": not is_time or source != TimeSource.CLOCK,
+        "date_code": dates,
+        "date_time_zone": dates,
+        "unit": not is_time,
+    }
+
+
 def parse_offset(text: str) -> Optional[float]:
     """Offset escrito por el operador: acepta coma decimal; vacío es 0; None si no es un número finito."""
     t = (text or "").strip().replace(",", ".")

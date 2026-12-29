@@ -34,7 +34,9 @@ from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATA
 from features.channel_mapping.domain.conversion import relation, sources_for
 from features.channel_mapping.presentation.unit_dialog import UnitDialog
 from features.channel_mapping.domain.mapping import index_mnemonic_for
-from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, parse_offset, profile_from_service
+from features.channel_mapping.domain.mapping import (
+    TIME_SOURCE_CHOICES, ChannelMapping, MappingProfile, TimeSource, index_visibility, parse_offset, profile_from_service,
+)
 from features.channel_mapping.adapters.profile_files import ProfileFileError, read_profiles, write_profiles
 from features.channel_mapping.domain.profile_io import plan_import
 from features.channel_mapping.presentation.import_dialog import ImportDialog
@@ -76,11 +78,6 @@ class _ArrivesDelegate(QStyledItemDelegate):
 
     def setModelData(self, editor, model, index):  # noqa: N802
         model.setData(index, editor.currentText().strip())
-_TIME_SOURCES = [
-    (TimeSource.CLOCK, "Hora de recepción en este equipo"),
-    (TimeSource.EPOCH_CODE, "Código WITS0 con segundos desde 1970 (UTC)"),
-    (TimeSource.DATE_TIME_CODES, "Códigos de fecha (AAMMDD) y hora (HHMMSS)"),
-]
 
 
 def _num_text(value: float) -> str:
@@ -222,7 +219,7 @@ class MappingPanel(QWidget):
         self.index_kind = QComboBox()
         self.index_kind.addItems(["Profundidad", "Tiempo"])
         self.time_source = QComboBox()
-        for value, label in _TIME_SOURCES:
+        for value, label in TIME_SOURCE_CHOICES:
             self.time_source.addItem(label, value)
         self.index_code = QLineEdit()
         self.index_code.setPlaceholderText("4 dígitos, p. ej. 0110")
@@ -557,7 +554,7 @@ class MappingPanel(QWidget):
         self._loading = True
         self.name.setText(profile.name)
         self.index_kind.setCurrentIndex(1 if profile.is_time else 0)
-        self.time_source.setCurrentIndex([v for v, _ in _TIME_SOURCES].index(profile.time_source))
+        self.time_source.setCurrentIndex([v for v, _ in TIME_SOURCE_CHOICES].index(profile.time_source))
         self.index_code.setText(profile.index_code)
         self.date_code.setText(profile.date_code)
         self.date_time_zone.setCurrentIndex(0 if profile.date_time_utc else 1)
@@ -630,7 +627,11 @@ class MappingPanel(QWidget):
                 for col, value in ((COL_MNEMONIC, known[0]), (COL_SENDS, known[1]), (COL_DESC, known[2]),
                                    (COL_ARRIVES, arrives if arrives != known[1] else "")):
                     if not self._cell(item.row(), col):
-                        self.channels.setItem(item.row(), col, QTableWidgetItem(value))
+                        cell = self.channels.item(item.row(), col)
+                        if cell is None:
+                            self.channels.setItem(item.row(), col, QTableWidgetItem(value))
+                        else:  # setItem tiraría los datos ocultos de la celda (el factor heredado)
+                            cell.setText(value)
                 self._loading = False
         if item.column() in (COL_ARRIVES, COL_SENDS):
             self._loading = True
@@ -643,12 +644,12 @@ class MappingPanel(QWidget):
         if self.sender() is self.index_kind and not getattr(self, "_loading", False):
             self.index_mnemonic.setText(index_mnemonic_for("time" if is_time else "depth",
                                                            self.index_mnemonic.text()))
-        source = self.time_source.currentData()
-        self.form.setRowVisible(self.time_source, is_time)
-        self.form.setRowVisible(self.index_code, not is_time or source != TimeSource.CLOCK)
-        self.form.setRowVisible(self.date_code, is_time and source == TimeSource.DATE_TIME_CODES)
-        self.form.setRowVisible(self.date_time_zone, is_time and source == TimeSource.DATE_TIME_CODES)
-        self.form.setRowVisible(self.index_unit, not is_time)
+        vis = index_visibility(is_time, self.time_source.currentData())
+        self.form.setRowVisible(self.time_source, vis["time_source"])
+        self.form.setRowVisible(self.index_code, vis["index_code"])
+        self.form.setRowVisible(self.date_code, vis["date_code"])
+        self.form.setRowVisible(self.date_time_zone, vis["date_time_zone"])
+        self.form.setRowVisible(self.index_unit, vis["unit"])
         self._validate()
 
     def _read_form(self) -> MappingProfile:

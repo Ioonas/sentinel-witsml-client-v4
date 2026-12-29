@@ -128,7 +128,7 @@ def test_review_polish_details(env):
     w.table.item(r, COL_UNIT).setText("psi")
     assert w.table.item(r, COL_SEND).text() == "362.59436"
     assert "1 kPa = 0.145038 psi" in w.table.item(r, COL_STATUS).text()
-    assert [l.text() for l in w.index_labels] == ["Tipo", "Código", "Mnemónico", "Unidad"]
+    assert [l.text() for l in w.index_labels] == ["Tipo", "Código", "Código de fecha", "Mnemónico", "Unidad"]
 
 
 def test_review_lists_each_problem_once(env):
