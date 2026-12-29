@@ -15,6 +15,7 @@ from tests.ui.test_destinations_ui import PRINCIPAL, source, world  # noqa: E402
 from tests.ui.test_large_tables import CODES, N, big, timed  # noqa: E402
 from tests.ui.test_wits0_panels import app  # noqa: E402,F401
 from ui import layout_memory  # noqa: E402
+from ui.empty_state import EmptyState  # noqa: E402
 from ui.styles.theme import stylesheet  # noqa: E402
 from ui.styles.tokens import DARK  # noqa: E402
 
@@ -113,3 +114,22 @@ def test_long_source_name_is_in_the_tooltip_and_hides_nothing(world, panel_class
         assert w["ctrl"].sources[0].name == LONG_NAME
     finally:
         w["app"].setStyleSheet("")
+
+
+def test_source_without_profile_shows_next_step_instead_of_empty_channel_table(world):
+    w = world
+    w["ctrl"].save_source(SourceConfig("Sin mapeo", TransportKind.UDP, port=1155))
+    p = shown(w)
+
+    def next_step_states():
+        return [e for e in p.tabs.widget(0).findChildren(EmptyState)
+                if e.isVisible() and "Elige un perfil en Mapeo de canales" in e.text()]
+
+    assert p.channel_table.isVisible() and not next_step_states()  # con perfil: la tabla
+    p.select("Sin mapeo")
+    w["app"].processEvents()
+    assert not p.channel_table.isVisible()
+    assert len(next_step_states()) == 1
+    p.select("Equipo")
+    w["app"].processEvents()
+    assert p.channel_table.isVisible() and not next_step_states()

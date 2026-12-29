@@ -45,6 +45,7 @@ from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConf
 from features.wits0_ingestion.presentation.sources_panel import _DEST_STATE, _queue_text
 from features.wits0_ingestion.presentation.sparkline import SparklineDelegate, TrendHistory
 from ui import layout_memory
+from ui.empty_state import EmptyState
 from ui.styles.lists import style_source_list
 from ui.icons import apply_icons, header_tips
 from ui.tables import bulk_update, numeric_item
@@ -366,6 +367,10 @@ class TransmissionPanel(QWidget):
             hh.setSectionResizeMode(COL_TREND, QHeaderView.ResizeMode.Interactive)
             hh.resizeSection(COL_TREND, TREND_WIDTH)
         cv.addWidget(self.channel_table, 1)
+        self.no_profile = EmptyState("Esta fuente no tiene perfil de mapeo. Elige un perfil en Mapeo de canales.",
+                                     "sliders-horizontal")  # en lugar de una tabla de canales vacía
+        self.no_profile.hide()
+        cv.addWidget(self.no_profile, 1)
         self.tabs.addTab(ch, "Canales")
         # Destinos
         de = QWidget()
@@ -733,6 +738,8 @@ class TransmissionPanel(QWidget):
     # ---- canales ----------------------------------------------------------------------
 
     def _fill_channels(self, cfg: SourceConfig, profile) -> None:
+        self.channel_table.setVisible(profile is not None)
+        self.no_profile.setVisible(profile is None)
         if self._own_channel_change:  # el cambio salió de esta tabla: ya muestra lo que se guardó
             self._update_channel_summary(cfg, profile)
             return
