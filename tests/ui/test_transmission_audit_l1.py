@@ -133,3 +133,31 @@ def test_source_without_profile_shows_next_step_instead_of_empty_channel_table(w
     p.select("Equipo")
     w["app"].processEvents()
     assert p.channel_table.isVisible() and not next_step_states()
+
+
+def test_without_profile_the_channels_tab_comes_forward_and_the_tab_bar_stays_usable(world):
+    w = world
+    w["ctrl"].save_source(SourceConfig("Sin mapeo", TransportKind.UDP, port=1155))
+    p = shown(w)
+
+    def step_visible():
+        w["app"].processEvents()
+        return p.tabs.currentIndex() == 0 and p.no_profile.isVisible()
+
+    p.tabs.setCurrentIndex(1)
+    p.select("Sin mapeo")
+    assert step_visible()
+    assert p.tabs.tabBar().isEnabled() and p.tabs.isTabEnabled(1)
+    p.tabs.setCurrentIndex(1)
+    p._show()  # un refresco de la misma fuente no le quita al usuario la pestaña que eligió
+    assert p.tabs.currentIndex() == 1
+    assert not p.add_dest_btn.isEnabled()  # sin perfil los destinos siguen bloqueados
+
+    p.select("Equipo")  # perfil quitado y puesto sobre la fuente ya elegida
+    p.tabs.setCurrentIndex(1)
+    combo = p.cards["mapeo"].combo
+    combo.setCurrentIndex(combo.findData(""))
+    assert step_visible()
+    combo.setCurrentIndex(combo.findData("Depth_RN"))
+    w["app"].processEvents()
+    assert p.channel_table.isVisible() and not p.no_profile.isVisible() and p.add_dest_btn.isEnabled()

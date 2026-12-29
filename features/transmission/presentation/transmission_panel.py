@@ -202,6 +202,7 @@ class TransmissionPanel(QWidget):
         self._live: Dict[str, List[dict]] = {}
         self._rejected = None  # destino cuyo lote rechazado muestra la barra
         self._loading = False
+        self._without_profile = ""  # fuente sin perfil que ya se trajo a la pestaña Canales
         self._own_channel_change = False  # guardar canales desde la tabla no la vuelve a llenar
         root = QVBoxLayout(self)
         title = QLabel("Transmisión")
@@ -576,6 +577,7 @@ class TransmissionPanel(QWidget):
             card.setVisible(cfg is not None)
         self.empty.setVisible(cfg is None)
         if cfg is None:
+            self._without_profile = ""
             return
         self._loading = True
         running = self.c.is_running(cfg.name)
@@ -634,7 +636,12 @@ class TransmissionPanel(QWidget):
         self._fill_destinations(cfg)
         for key in ("canales", "destinos"):
             self.cards[key].setEnabled(profile is not None)
-        self.tabs.setEnabled(profile is not None)
+        for i in range(self.tabs.count()):  # se bloquea el contenido; la barra de pestañas sigue usable
+            self.tabs.widget(i).setEnabled(profile is not None)
+        without = "" if profile else cfg.name
+        if without and without != self._without_profile:  # solo al llegar: un refresco no cambia la pestaña
+            self.tabs.setCurrentIndex(0)  # ahí está el paso siguiente
+        self._without_profile = without
         self._loading = False
 
     # ---- grabación y transmitir ---------------------------------------------------------
@@ -1223,7 +1230,8 @@ class TransmissionPanel(QWidget):
             QMessageBox.warning(self, "Duplicar transmisión", str(exc))
             return
         self.select(copy.name)
-        self.tabs.setCurrentIndex(1)
+        if copy.profile_name:  # sin perfil se queda en Canales, con el paso siguiente
+            self.tabs.setCurrentIndex(1)
         steps = ["Elige un log nuevo para cada destino (Editar… › Elegir en el servidor…)"] if copy.destinations else []
         steps.append("revisa la conexión si los dos equipos no deben usar la misma dirección o puerto")
         self.next_step.setText(f"«{copy.name}» se creó como copia de «{cfg.name}». " + "; ".join(steps) + ".")
