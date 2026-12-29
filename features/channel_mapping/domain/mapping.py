@@ -107,6 +107,11 @@ class MappingProfile:
     def active(self) -> List[ChannelMapping]:
         return [c for c in self.channels if c.enabled]
 
+    def only(self, mnemonics: Sequence[str]) -> "MappingProfile":
+        """Perfil con exactamente esos canales, todos habilitados. Lista vacía: sin canales (no «todos»)."""
+        wanted = set(mnemonics)
+        return replace(self, channels=[replace(c, enabled=True) for c in self.channels if c.mnemonic in wanted])
+
     def subset(self, mnemonics: Sequence[str]) -> "MappingProfile":
         """Perfil con solo esos canales (vacío: el perfil completo)."""
         if not mnemonics:

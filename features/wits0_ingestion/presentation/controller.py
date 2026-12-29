@@ -13,6 +13,7 @@ import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+from types import SimpleNamespace
 
 from features.channel_mapping.domain.routing import ChannelRoute, clean_routes, route_problems, routed
 from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
@@ -109,6 +110,8 @@ class _Job(QRunnable):
     def run(self) -> None:
         self._fn()
 
+
+_NO_SOURCE = SimpleNamespace(channels=[], routes=[])  # sin configuración de fuente: selección por defecto
 
 class Wits0Controller(QObject):
     profiles_changed = Signal()
@@ -555,7 +558,7 @@ class Wits0Controller(QObject):
             if profile is None:
                 raise ValueError("Elige un perfil de mapeo antes de crear el log.")
             curves = [o.Curve(profile.index_mnemonic, profile.index_unit, "date time" if profile.is_time else "double"),
-                      *[o.Curve(c.mnemonic, c.unit) for c in profile.active()]]
+                      *[o.Curve(c.mnemonic, c.unit) for c in profile.channels]]
             xml = o.log_xml(well, wellbore, uid, name or uid, (profile.index_mnemonic, profile.index_unit), curves, [],
                             index_type=o.TIME_INDEX if profile.is_time else o.DEPTH_INDEX,
                             name_well=name_well, name_wellbore=name_wellbore, null_value=WITS_NULL_TEXT)
@@ -729,11 +732,11 @@ class Wits0Controller(QObject):
             buffer = SpoolBuffer(self.spool, self.queue_key(source, dest), time_index=profile.is_time)
             buffer.accepting = self._accepting
         cfg = self.source(source)
-        channels = effective_channels(cfg, dest, profile) if cfg else dest.channels
-        effective = routed(profile.subset(channels), cfg.routes) if cfg else profile.subset(channels)
+        channels = effective_channels(cfg or _NO_SOURCE, dest, profile)
+        effective = routed(profile.only(channels), cfg.routes if cfg else [])
         effective = for_destination(effective, dest.units)  # unidades propias del destino
         feeder = LogFeeder(port, effective, target, DataObjectCap(),
-                           index_offset=dest.depth_offset, buffer=buffer)
+                           index_offset=dest.depth_offset, buffer=buffer, definition=profile)
         review = None
         rp = review_profile(effective, dest.depth_offset) if dest.review_log else None
         if rp is not None:

@@ -3,7 +3,9 @@ import pytest
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from features.channel_mapping.presentation.mapping_panel import MappingPanel  # noqa: E402
+from features.channel_mapping.presentation.mapping_panel import (  # noqa: E402
+    COL_ARRIVES, COL_CODE, COL_MNEMONIC, COL_SENDS, MappingPanel,
+)
 from features.wits0_ingestion.domain.sources import SourceConfig, TransportKind  # noqa: E402
 from features.wits0_ingestion.presentation.controller import Wits0Controller  # noqa: E402
 from features.wits0_ingestion.presentation.sources_panel import SourceDialog, SourcesPanel  # noqa: E402
@@ -61,7 +63,7 @@ def test_duplicate_mnemonic_blocks_save(env):
     app, port, wmls, ctrl, transports, store = env
     panel = MappingPanel(ctrl)
     panel.create_from_service("Depth_RN", "0110")
-    panel.channels.item(0, 2).setText("DMEA")
+    panel.channels.item(0, COL_MNEMONIC).setText("DMEA")
     assert not panel.save_btn.isEnabled() and "repetido" in panel.errors.text()
 
 
@@ -71,9 +73,9 @@ def test_typing_a_code_autofills_from_catalog(env):
     panel.create_blank("Vacío")
     panel.add_channel_btn.click()
     row = panel.channels.rowCount() - 1
-    panel.channels.item(row, 1).setText("0113")
-    assert panel.channels.item(row, 2).text() == "ROPA" and panel.channels.item(row, 4).text() == "m/h"
-    assert panel.channels.item(row, 3).text() == ""  # llega en la misma unidad: sin conversión
+    panel.channels.item(row, COL_CODE).setText("0113")
+    assert panel.channels.item(row, COL_MNEMONIC).text() == "ROPA" and panel.channels.item(row, COL_SENDS).text() == "m/h"
+    assert panel.channels.item(row, COL_ARRIVES).text() == ""  # llega en la misma unidad: sin conversión
 
 
 # ---- fuentes -------------------------------------------------------------------

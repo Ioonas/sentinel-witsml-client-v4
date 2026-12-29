@@ -53,11 +53,13 @@ class FeederStats:
 class LogFeeder:
     def __init__(self, port: WmlsPort, profile: MappingProfile, target: FeederTarget,
                  limits: DataObjectCap, *, index_offset: float = 0.0, max_pending: int = MAX_PENDING_ROWS,
-                 buffer=None) -> None:
+                 buffer=None, definition: Optional[MappingProfile] = None) -> None:
         self._port = port
         self.index_offset, self.max_pending = index_offset, max_pending
         self._growing = GrowingService(port)
         self.profile, self.target, self.limits = profile, target, limits
+        # Definición completa del perfil: el log se crea con todas sus curvas, no solo las seleccionadas.
+        self.definition = definition if definition is not None else profile
         self.stats = FeederStats()
         self._batcher = buffer if buffer is not None else RowBatcher(profile.is_time)
         if buffer is not None:  # cola en disco: crece según haga falta; las alertas cuidan el volumen
@@ -94,11 +96,12 @@ class LogFeeder:
             raise ValueError("El perfil de mapeo tiene errores: " + " ".join(problems))
         t, p = self.target, self.profile
         if not self._exists():
-            curves = [o.Curve(p.index_mnemonic, p.index_unit, "date time" if p.is_time else "double"),
-                      *[o.Curve(c.mnemonic, c.unit) for c in p.active()]]
+            d = self.definition
+            curves = [o.Curve(d.index_mnemonic, d.index_unit, "date time" if d.is_time else "double"),
+                      *[o.Curve(c.mnemonic, c.unit) for c in d.channels]]
             xml = o.log_xml(t.well_uid, t.wellbore_uid, t.log_uid, t.log_name or t.log_uid,
-                            (p.index_mnemonic, p.index_unit), curves, [],
-                            index_type=o.TIME_INDEX if p.is_time else o.DEPTH_INDEX,
+                            (d.index_mnemonic, d.index_unit), curves, [],
+                            index_type=o.TIME_INDEX if d.is_time else o.DEPTH_INDEX,
                             name_well=t.name_well, name_wellbore=t.name_wellbore, null_value=WITS_NULL_TEXT)
             self._growing.create(ObjectType.LOG, t.well_uid, t.wellbore_uid, xml, t.log_uid)
             return "created"  # se conservan las filas que llegaron mientras se preparaba

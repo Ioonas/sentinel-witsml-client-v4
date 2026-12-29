@@ -113,7 +113,7 @@ class DestinationDialog(QDialog):
         cv.addLayout(row)
         self.channel_list = QListWidget()
         self.channel_list.setMaximumHeight(150)
-        for c in profile.active() if profile else []:
+        for c in profile.channels if profile else []:
             item = QListWidgetItem(f"{c.mnemonic}  ({c.code}{', ' + c.unit if c.unit else ''})")
             item.setData(Qt.ItemDataRole.UserRole, c.mnemonic)
             item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)

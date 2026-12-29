@@ -140,7 +140,7 @@ class DestinationEditor(QDialog):
         self.channel_list = QListWidget()
         self.channel_list.setMinimumHeight(130)
         self.channel_list.setMaximumHeight(180)
-        for ch in (self.profile.active() if self.profile else []):
+        for ch in (self.profile.channels if self.profile else []):
             item = QListWidgetItem(f"{ch.mnemonic}  ({ch.unit})  ·  {ch.code}")
             item.setData(Qt.ItemDataRole.UserRole, ch.mnemonic)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)

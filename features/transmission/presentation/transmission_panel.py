@@ -614,7 +614,7 @@ class TransmissionPanel(QWidget):
         profile = self.c.profile(cfg.profile_name)
         m.value.hide()  # el combo ya muestra el perfil
         m.detail.setText(f"Índice {profile.index_mnemonic} ({profile.index_unit or 'tiempo'}) · "
-                         f"{_plural(len(profile.active()), 'curva', 'curvas')}" if profile else
+                         f"{_plural(len(profile.channels), 'curva', 'curvas')}" if profile else
                          "Elige un perfil para transmitir; sin perfil la fuente solo se monitorea.")
         m.button.setEnabled(profile is not None)
         self._fill_channels(cfg, profile)
@@ -739,8 +739,9 @@ class TransmissionPanel(QWidget):
         if profile:
             rows.append((profile.index_code, profile.index_mnemonic, profile.index_unit or "", True))
             chosen = set(cfg.channels) if cfg.channels else None
-            for ch in profile.active():
-                rows.append((ch.code, ch.mnemonic, ch.unit, chosen is None or ch.mnemonic in chosen))
+            for ch in profile.channels:  # todos, también los que el perfil trae deshabilitados
+                on = (ch.enabled if chosen is None else ch.mnemonic in chosen)
+                rows.append((ch.code, ch.mnemonic, ch.unit, on))
         t.setRowCount(len(rows))
         frame = self.c.last_frame(cfg.name)
         routes = {r.code: r for r in cfg.routes}
@@ -789,7 +790,7 @@ class TransmissionPanel(QWidget):
             card.detail.setText("Sin perfil")
             self.channel_warning.hide()
             return
-        total, on = len(profile.active()), len(self._checked())
+        total, on = len(profile.channels), len(self._checked())
         card.value.setText(f"{on} de {total} canales")
         card.detail.setText(f"Más la curva índice {profile.index_mnemonic}.")
         selected = set(self._checked())
@@ -810,7 +811,8 @@ class TransmissionPanel(QWidget):
             self.channel_warning.setText("Marca al menos un canal: la transmisión no puede enviar solo el índice.")
             self.channel_warning.show()
             return
-        channels = [] if len(checked) == len(profile.active()) else checked
+        default = {ch.mnemonic for ch in profile.channels if ch.enabled}  # D6: lo que marca el perfil por defecto
+        channels = [] if set(checked) == default else checked
         self._own_channel_change = True
         try:
             self._note(self.c.set_channels(cfg.name, channels))
@@ -962,7 +964,7 @@ class TransmissionPanel(QWidget):
     def _fill_destinations(self, cfg: SourceConfig) -> None:
         live = {d["name"]: d for d in self._live.get(cfg.name, [])}
         profile = self.c.profile(cfg.profile_name)
-        total = len(profile.active()) if profile else 0
+        total = len(profile.channels) if profile else 0
         with bulk_update(self.dest_table):
             self._fill_destination_rows(cfg, live, profile, total)
 

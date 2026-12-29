@@ -46,8 +46,9 @@ from ui.empty_state import EmptyState
 from ui.icons import apply_icons, header_tips, icon
 from ui.tables import in_bulk, numeric_item
 
-COLUMNS = ["Activo", "Código", "Mnemónico", "Llega en", "Se envía en", "Offset", "Descripción"]
-COL_ACTIVE, COL_CODE, COL_MNEMONIC, COL_ARRIVES, COL_SENDS, COL_OFFSET, COL_DESC = range(7)
+COLUMNS = ["Código", "Mnemónico", "Llega en", "Se envía en", "Offset", "Descripción"]
+COL_CODE, COL_MNEMONIC, COL_ARRIVES, COL_SENDS, COL_OFFSET, COL_DESC = range(6)
+_ENABLED = Qt.ItemDataRole.UserRole + 8  # «enabled» del perfil, conservado al guardar (la columna se quitó)
 _COLUMN_TIPS = {COL_ARRIVES: "Unidad en la que el equipo manda el dato; vacío: la misma que se envía",
                 COL_SENDS: "Unidad de la curva en el servidor (diccionario WITSML)",
                 COL_OFFSET: "Calibración: se suma después de convertir, en la unidad «Se envía en»"}
@@ -568,13 +569,10 @@ class MappingPanel(QWidget):
     def _append_row(self, ch: ChannelMapping) -> None:
         r = self.channels.rowCount()
         self.channels.insertRow(r)
-        active = QTableWidgetItem()
-        active.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-        active.setCheckState(Qt.CheckState.Checked if ch.enabled else Qt.CheckState.Unchecked)
-        self.channels.setItem(r, 0, active)
         values = [ch.code, ch.mnemonic, ch.source_unit, ch.unit, _num_text(ch.offset), ch.description]
-        for c, v in enumerate(values, start=1):
+        for c, v in enumerate(values):
             self.channels.setItem(r, c, numeric_item(v) if c == COL_OFFSET else QTableWidgetItem(v))
+        self.channels.item(r, COL_CODE).setData(_ENABLED, ch.enabled)
         self.channels.item(r, COL_ARRIVES).setData(_FACTOR, ch.factor)
         self.channels.item(r, COL_OFFSET).setData(_RANGE, (ch.valid_min, ch.valid_max))
         if ch.code:
@@ -615,7 +613,7 @@ class MappingPanel(QWidget):
     def _item_changed(self, item: QTableWidgetItem) -> None:
         if self._loading:
             return
-        if item.column() == 1:
+        if item.column() == COL_CODE:
             # Al escribir un código conocido se completan mnemónico, unidad y descripción vacíos.
             self._loading = True
             item.setToolTip(describe_code(item.text().strip()) if item.text().strip() else "")
@@ -653,7 +651,6 @@ class MappingPanel(QWidget):
         is_time = self.index_kind.currentIndex() == 1
         channels: List[ChannelMapping] = []
         for r in range(self.channels.rowCount()):
-            active = self.channels.item(r, 0)
             unit, src = self._cell(r, COL_SENDS), self._cell(r, COL_ARRIVES)
             arrives = self.channels.item(r, COL_ARRIVES)
             offset_item = self.channels.item(r, COL_OFFSET)
@@ -662,7 +659,7 @@ class MappingPanel(QWidget):
                 code=self._cell(r, COL_CODE), mnemonic=self._cell(r, COL_MNEMONIC), unit=unit,
                 factor=float(arrives.data(_FACTOR) or 1.0) if arrives else 1.0,
                 offset=_num(self._cell(r, COL_OFFSET), 0.0),
-                enabled=bool(active) and active.checkState() == Qt.CheckState.Checked,
+                enabled=self.channels.item(r, COL_CODE).data(_ENABLED) is not False,
                 description=self._cell(r, COL_DESC), source_unit=src if src != unit else "",
                 valid_min=lo, valid_max=hi))
         return MappingProfile(
@@ -815,11 +812,3 @@ class MappingPanel(QWidget):
             b.setEnabled(not locked and self._current is not None)
         self.unit_btn.setEnabled(not locked and self._selected_row() is not None)
         self.save_btn.setEnabled(not locked and not getattr(self, "_has_errors", False))
-        flags = Qt.ItemFlag.ItemIsSelectable | (
-            Qt.ItemFlag.NoItemFlags if locked else Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-        loading, self._loading = self._loading, True  # cambiar banderas emite itemChanged
-        for r in range(self.channels.rowCount()):
-            active = self.channels.item(r, COL_ACTIVE)
-            if active is not None and active.flags() != flags:
-                active.setFlags(flags)
-        self._loading = loading

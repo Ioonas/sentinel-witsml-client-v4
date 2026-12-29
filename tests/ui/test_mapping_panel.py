@@ -9,7 +9,7 @@ def test_code_cell_tooltip_explains_the_wits_code(panel_env=None):
     app = QApplication.instance() or QApplication([])
     panel = MappingPanel.__new__(MappingPanel)  # solo la tabla
     from PySide6.QtWidgets import QTableWidget
-    panel.channels = QTableWidget(0, 7)
+    panel.channels = QTableWidget(0, 6)
     MappingPanel._append_row(panel, ChannelMapping("0115", "ROP", "m/h"))
-    tip = panel.channels.item(0, 1).toolTip()
+    tip = panel.channels.item(0, 0).toolTip()
     assert "HKLX" in tip and "redefine" in tip

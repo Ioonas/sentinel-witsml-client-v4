@@ -62,11 +62,11 @@ class Destination:
             if not value.strip():
                 errors.append(f"Indica el UID del {label} destino.")
         if profile is not None:
-            known = {c.mnemonic for c in profile.active()}
+            known = {c.mnemonic for c in profile.channels}
             missing = [m for m in self.channels if m not in known]
             if missing:
                 errors.append(f"El perfil «{profile.name}» no tiene los canales {', '.join(missing)}.")
-            sent = {c.mnemonic: c.unit for c in profile.active()}
+            sent = {c.mnemonic: c.unit for c in profile.channels}
             for mnem, unit in sorted(self.units.items()):
                 if mnem not in sent:
                     errors.append(f"Unidad propia de {mnem}: el perfil «{profile.name}» no tiene esa curva.")
@@ -106,10 +106,24 @@ class ServerConfig:
 
 
 def effective_channels(source, dest: Destination, profile: MappingProfile) -> List[str]:
-    """Canales que recibe el destino: los suyos; si no, los de la transmisión; si no, todos (sin el índice)."""
-    known = [c.mnemonic for c in profile.active()]
-    chosen = dest.channels or getattr(source, "channels", []) or known
-    return [m for m in known if m in set(chosen)]
+    """Canales que se envían a un destino (sin el índice), en el orden del perfil.
+
+    Selección de la fuente si la tiene; si no, la de los canales habilitados del perfil. Un destino con lista
+    propia la restringe: con fuente explícita, intersección; sin ella, la lista del destino define la selección.
+    Un destino nunca amplía la selección de la fuente. Una lista de fuente sin ningún canal del perfil da vacío.
+    """
+    all_mnemonics = [c.mnemonic for c in profile.channels]
+    src = set(getattr(source, "channels", []) or [])
+    dst = set(dest.channels or [])
+    if src and dst:
+        base = src & dst
+    elif src:
+        base = src
+    elif dst:
+        base = dst
+    else:
+        base = {c.mnemonic for c in profile.channels if c.enabled}
+    return [m for m in all_mnemonics if m in base]
 
 
 @dataclass(frozen=True)
