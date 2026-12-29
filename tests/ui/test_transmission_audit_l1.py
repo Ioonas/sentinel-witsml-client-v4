@@ -87,7 +87,8 @@ def test_each_action_with_200_channels_takes_under_100_ms(world):
     live = median_ms(w, lambda i: w["ctrl"].frame.emit("Segundo", frames[i]))
     assert p.channel_table.item(5, COL_VALUE).text() == "4"
 
-    assert switch < 100 and toggle < 100 and live < 100
+    check_all = median_ms(w, lambda i: p.check_all() if i % 2 == 0 else p.check_none())
+    assert switch < 100 and toggle < 100 and live < 100 and check_all < 100
 
 
 @pytest.mark.parametrize("panel_class,second_line", [(SourcesPanel, "TCP (conectarse al equipo)"),
@@ -110,6 +111,7 @@ def test_long_source_name_is_in_the_tooltip_and_hides_nothing(world, panel_class
         needed = p.sources.fontMetrics().boundingRect(
             0, 0, rect.width() - 12, 10_000, Qt.TextFlag.TextWordWrap, item.text()).height()  # 6 px de relleno por lado
         assert needed <= rect.height()  # el nombre partido no empuja la segunda línea fuera del elemento
+        assert p.sources.horizontalScrollBar().maximum() == 0  # ni desbordamiento horizontal
         assert w["ctrl"].sources[0].name == LONG_NAME
     finally:
         w["app"].setStyleSheet("")
@@ -189,6 +191,24 @@ def test_duplicate_without_profile_stays_on_canales_with_next_step(world, monkey
     assert p.selected() == "Sin mapeo copia"
     assert p.tabs.currentIndex() == 0  # sin perfil se queda en Canales, con el paso siguiente
     assert p.next_step.isVisibleTo(p)
+
+
+def test_operator_width_survives_restart_and_layout_file_is_written(world, tmp_path):
+    layout_memory.use(tmp_path / "layout.json")
+    layout_memory._tracked.clear()
+    try:
+        old = shown(world, 1920, 1080)
+        hh = old.channel_table.horizontalHeader()
+        hh.resizeSection(COL_TREND, 210)  # única columna de Canales que el operador puede ajustar
+        world["app"].processEvents()
+        layout_memory.save_all()
+        assert (tmp_path / "layout.json").exists()
+        layout_memory._tracked.clear()
+        new = shown(world, 1920, 1080)
+        assert new.channel_table.horizontalHeader().sectionSize(COL_TREND) == 210
+    finally:
+        layout_memory.use(None)
+        layout_memory._tracked.clear()
 
 
 @pytest.mark.parametrize("base_pt", [12, 14])
