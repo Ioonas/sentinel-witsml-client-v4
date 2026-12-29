@@ -87,7 +87,6 @@ def test_each_action_with_200_channels_takes_under_100_ms(world):
     live = median_ms(w, lambda i: w["ctrl"].frame.emit("Segundo", frames[i]))
     assert p.channel_table.item(5, COL_VALUE).text() == "4"
 
-    print(f"\ncambiar fuente {switch:.1f} ms · alternar canal {toggle:.1f} ms · trama {live:.1f} ms")
     assert switch < 100 and toggle < 100 and live < 100
 
 
@@ -174,6 +173,45 @@ def test_detail_is_not_clipped_at_the_real_content_width(world, base_pt):
         assert p.detail.width() <= p.detail_scroll.viewport().width()
     finally:
         w["app"].setStyleSheet("")
+
+
+def test_duplicate_without_profile_stays_on_canales_with_next_step(world, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    w = world
+    w["ctrl"].save_source(SourceConfig("Sin mapeo", TransportKind.UDP, port=1155))
+    p = TransmissionPanel(w["ctrl"])
+    p.resize(1280, 720)
+    p.show()
+    p.select("Sin mapeo")
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Sin mapeo copia", True))
+    p.duplicate()
+    w["app"].processEvents()
+    assert p.selected() == "Sin mapeo copia"
+    assert p.tabs.currentIndex() == 0  # sin perfil se queda en Canales, con el paso siguiente
+    assert p.next_step.isVisibleTo(p)
+
+
+@pytest.mark.parametrize("base_pt", [12, 14])
+def test_canales_toolbar_fits_when_the_splitter_narrows_it(world, base_pt):
+    from PySide6.QtWidgets import QSplitter
+    w = world
+    w["app"].setStyleSheet(stylesheet(DARK, base_pt=base_pt))
+    try:
+        p = shown(w, 1280, 720)
+        split = p.findChildren(QSplitter)[0]
+        split.setSizes([500, split.width() - 500])
+        w["app"].processEvents()
+        w["app"].processEvents()
+        page = p.tabs.widget(0)
+        assert page.minimumSizeHint().width() <= p.detail_scroll.viewport().width()
+    finally:
+        w["app"].setStyleSheet("")
+
+
+def test_trend_column_leaves_no_gap_to_the_right(world):
+    p = shown(world, 1920, 1080)
+    hh = p.channel_table.horizontalHeader()
+    assert hh.length() >= p.channel_table.viewport().width() - 2
 
 
 @pytest.mark.parametrize("base_pt", [10, 12])

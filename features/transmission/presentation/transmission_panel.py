@@ -47,7 +47,7 @@ from features.wits0_ingestion.presentation.sparkline import SparklineDelegate, T
 from ui import layout_memory
 from ui.empty_state import EmptyState
 from ui.styles.lists import style_source_list
-from ui.icons import apply_icons, header_tips
+from ui.icons import apply_icons
 from ui.tables import bulk_update, numeric_item
 
 CHANNEL_COLUMNS = ["Enviar", "Código", "Llega en", "Mnemónico", "Unidad", "Último valor", "Tendencia"]
@@ -334,13 +334,16 @@ class TransmissionPanel(QWidget):
         for b in (self.all_btn, self.none_btn, self.with_data_btn):
             cbar.addWidget(b)
         cbar.addStretch(1)
-        # Re-enrutamiento físico: de qué código de la trama se lee cada canal elegido.
+        cv.addLayout(cbar)
+        # Re-enrutamiento físico en su propio renglón: a 14 pt, todo en uno no cabe en el panel.
+        rbar = QHBoxLayout()
         self.route_btn = QPushButton("Re-enrutar…")
         self.unroute_btn = QPushButton("Quitar re-enrutamiento")
         for b in (self.route_btn, self.unroute_btn):
             b.setEnabled(False)
-            cbar.addWidget(b)
-        cv.addLayout(cbar)
+            rbar.addWidget(b)
+        rbar.addStretch(1)
+        cv.addLayout(rbar)
         self.route_note = QLabel()
         self.route_note.setObjectName("Muted")
         self.route_note.setWordWrap(True)
@@ -367,6 +370,8 @@ class TransmissionPanel(QWidget):
         if hh.sectionResizeMode(COL_TREND) != QHeaderView.ResizeMode.Interactive:
             hh.setSectionResizeMode(COL_TREND, QHeaderView.ResizeMode.Interactive)
             hh.resizeSection(COL_TREND, TREND_WIDTH)
+        # Tendencia es la última y tiene ancho fijo: sin esto quedaba un hueco gris a su derecha.
+        hh.setSectionResizeMode(COL_VALUE, QHeaderView.ResizeMode.Stretch)
         cv.addWidget(self.channel_table, 1)
         self.no_profile = EmptyState("Esta fuente no tiene perfil de mapeo. Elige un perfil en Mapeo de canales.",
                                      "sliders-horizontal")  # en lugar de una tabla de canales vacía
