@@ -31,8 +31,7 @@ class Settings:
     queue_critical_pct: int = 90
     queue_reserve_gb: float = 2.0   # espacio libre que nunca usa la cola
     audit_compress_days: int = 7    # la auditoría más vieja pasa a .gz mensuales
-    # Grabación WITS0 (docs/grabacion-wits0.md): todo lo que llega, sin mapear, para enviarlo después.
-    record_wits0: bool = True
+    # Grabación WITS0 (docs/grabacion-wits0.md): siempre activa; todo lo que llega, sin mapear.
     recording_days: int = 14
     recording_max_mb: int = 2048
     start_with_windows: bool = False  # abrir la app al iniciar sesión en Windows
@@ -110,6 +109,11 @@ def link_servers(config: AppConfig) -> int:
     return linked
 
 
+def _known_fields(values: dict) -> dict:
+    """Solo las claves que el modelo conoce: una configuración vieja con claves retiradas carga igual."""
+    return {k: v for k, v in values.items() if k in Settings.__dataclass_fields__}
+
+
 class ConfigStore:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -124,7 +128,7 @@ class ConfigStore:
                 profiles=[_profile(p) for p in data.get("profiles", [])],
                 server_url=data.get("server_url", ""),
                 server_user=data.get("server_user", ""),
-                settings=Settings(**data.get("settings", {})),
+                settings=Settings(**_known_fields(data.get("settings", {}))),
                 servers=[ServerConfig(**x) for x in data.get("servers", [])],
             )
             link_servers(config)

@@ -173,11 +173,11 @@ class UdpTransport(_Transport):
 
 
 class SerialTransport(_Transport):
-    """Puerto serie con pyserial (dependencia opcional)."""
+    """Puerto serie con pyserial (dependencia opcional). Si el puerto no abre o se desconecta, reintenta."""
 
-    def __init__(self, config: SourceConfig) -> None:
+    def __init__(self, config: SourceConfig, reconnect_seconds: float = 3.0) -> None:
         super().__init__()
-        self.config = config
+        self.config, self.reconnect = config, reconnect_seconds
         self._port = None
 
     def _run(self) -> None:
@@ -187,13 +187,28 @@ class SerialTransport(_Transport):
             self._on_status("error", "Falta el paquete pyserial para usar puertos serie.")
             return
         c = self.config
-        self._port = serial.Serial(c.serial_port, c.baudrate, bytesize=c.bytesize, parity=c.parity,
-                                   stopbits=c.stopbits, timeout=_POLL)
-        self._on_status("connected", f"{c.serial_port} {c.baudrate} {c.bytesize}{c.parity}{c.stopbits}")
+        label = f"{c.serial_port} {c.baudrate} {c.bytesize}{c.parity}{c.stopbits}"
         while not self._stop.is_set():
-            data = self._port.read(4096)
-            if data:
-                self._on_bytes(data)
+            self._on_status("connecting", c.serial_port)
+            try:
+                self._port = serial.Serial(c.serial_port, c.baudrate, bytesize=c.bytesize, parity=c.parity,
+                                           stopbits=c.stopbits, timeout=_POLL)
+            except OSError as exc:  # pyserial: SerialException es un OSError
+                self._on_status("reconnecting", str(exc))
+                self._stop.wait(self.reconnect)
+                continue
+            self._on_status("connected", label)
+            try:
+                while not self._stop.is_set():
+                    data = self._port.read(4096)
+                    if data:
+                        self._on_bytes(data)
+            except OSError as exc:
+                self._on_status("reconnecting", f"el puerto se cerró: {exc}")
+            finally:
+                self._close()
+            if not self._stop.is_set():
+                self._stop.wait(self.reconnect)
 
     def _close(self) -> None:
         if self._port:
@@ -211,4 +226,4 @@ def make_transport(config: SourceConfig, reconnect_seconds: float = 3.0) -> _Tra
         return TcpServerTransport(config.bind_host, config.port)
     if config.kind == TransportKind.UDP:
         return UdpTransport(config.bind_host, config.port)
-    return SerialTransport(config)
+    return SerialTransport(config, reconnect_seconds=reconnect_seconds)

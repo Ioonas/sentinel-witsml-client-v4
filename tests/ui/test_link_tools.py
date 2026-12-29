@@ -30,34 +30,6 @@ def wait_for(w, results, n=1):
     raise AssertionError("sin respuesta")
 
 
-def test_injected_frame_reaches_console_but_not_destinations(world):
-    w = world
-    w["wmls"].connect_to("https://panel", "u", "p")
-    spin(w["app"], w["ctrl"], w["wmls"])
-    raws, frames = [], []
-    w["ctrl"].raw.connect(lambda n, t: raws.append(t))
-    w["ctrl"].frame.connect(lambda n, f: frames.append(f))
-    w["ctrl"].save_source(source(PRINCIPAL))
-    w["ctrl"].start("Equipo")
-    spin(w["app"], w["ctrl"], w["wmls"])
-    w["ctrl"].inject_test_frame("Equipo")
-    run(w)
-    assert frames and "[prueba]" in raws[-1]
-    snap = w["ctrl"]._pipelines["Equipo"].senders[0].snapshot()
-    assert snap["pending"] == 0 and snap["sent_rows"] == 0  # el log se prepara, pero no recibe la trama de prueba
-    assert w["ctrl"]._pipelines["Equipo"].metrics.snapshot()["frames"] == 0
-
-
-def test_injection_without_running_source_still_feeds_the_console(world):
-    w = world
-    w["ctrl"].save_source(SourceConfig("Mon", TransportKind.UDP))
-    frames = []
-    w["ctrl"].frame.connect(lambda n, f: frames.append((n, f)))
-    w["ctrl"].inject_test_frame("Mon")
-    assert frames and frames[0][0] == "Mon" and "0110" in frames[0][1]
-    assert w["ctrl"].last_frame("Mon")
-
-
 def test_link_test_reports_frames(world):
     w = world
     w["ctrl"]._factory = lambda cfg: TalkingTransport([FRAME, FRAME])
@@ -137,7 +109,7 @@ def test_dialog_reports_missing_pyserial(app):
     assert "pyserial" in dlg.link_result.text()
 
 
-def test_panel_metrics_export_and_injection(world, tmp_path):
+def test_panel_metrics_and_export(world, tmp_path):
     w = world
     w["ctrl"].save_source(SourceConfig("Mon", TransportKind.UDP))
     panel = SourcesPanel(w["ctrl"])
@@ -146,9 +118,6 @@ def test_panel_metrics_export_and_injection(world, tmp_path):
     feed(w, 100, 101)
     w["ctrl"].pump_all()
     assert "2 tramas" in panel.metrics_label.text() and "KB/s" in panel.metrics_label.text()
-    assert "no se envía" in panel.inject_btn.toolTip().lower()
-    panel.inject_btn.click()
-    assert "[prueba]" in panel.console.toPlainText()
     out = tmp_path / "consola.txt"
     assert panel.export_console(out) > 0
     text = out.read_text(encoding="utf-8")

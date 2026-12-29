@@ -627,7 +627,7 @@ class TransmissionPanel(QWidget):
     # ---- grabación y transmitir ---------------------------------------------------------
 
     def _recording_on(self) -> bool:
-        return getattr(self.c, "recording", None) is not None and self.c.config.settings.record_wits0
+        return getattr(self.c, "recording", None) is not None
 
     def _summary(self, name: str):
         if getattr(self.c, "recording", None) is None:

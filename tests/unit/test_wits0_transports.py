@@ -99,3 +99,80 @@ def test_source_config_validation_and_factory():
     assert SourceConfig("", TransportKind.TCP_CLIENT, host="", port=0).errors()
     assert SourceConfig("S", TransportKind.SERIAL, serial_port="", baudrate=1234).errors()
     assert SourceConfig("S", TransportKind.SERIAL, serial_port="COM3", baudrate=9600).errors() == []
+
+
+class _FakeSerialPort:
+    """Puerto serie simulado: lee de un guion; una excepción OSError simula que se desconectó."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.closed = False
+
+    def read(self, n):
+        if not self.script:
+            time.sleep(0.01)
+            return b""
+        item = self.script.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def fake_serial(monkeypatch):
+    """Módulo `serial` falso: cada apertura toma el siguiente guion de `ports`."""
+    import sys
+    import types
+    ports = []
+    module = types.ModuleType("serial")
+
+    def Serial(port, baud, bytesize=8, parity="N", stopbits=1, timeout=None):
+        if not ports:
+            raise OSError("no hay más puertos simulados")
+        return ports.pop(0)
+
+    module.Serial = Serial
+    monkeypatch.setitem(sys.modules, "serial", module)
+    return ports
+
+
+def _serial_config():
+    return SourceConfig("Ser", TransportKind.SERIAL, serial_port="COM3", baudrate=9600, bytesize=8,
+                        parity="N", stopbits=1)
+
+
+def test_serial_receives_bytes(fake_serial):
+    fake_serial.append(_FakeSerialPort([FRAME]))
+    from features.wits0_ingestion.adapters.transports import SerialTransport
+    sink = Sink()
+    t = SerialTransport(_serial_config(), reconnect_seconds=0.05)
+    t.start(sink.on_bytes, sink.on_status)
+    assert wait_for(lambda: sink.data == FRAME)
+    assert "connected" in sink.statuses
+    t.stop()
+
+
+def test_serial_reconnects_after_the_port_is_unplugged(fake_serial):
+    fake_serial.append(_FakeSerialPort([FRAME, OSError("puerto desconectado")]))
+    fake_serial.append(_FakeSerialPort([FRAME]))
+    from features.wits0_ingestion.adapters.transports import SerialTransport
+    sink = Sink()
+    t = SerialTransport(_serial_config(), reconnect_seconds=0.05)
+    t.start(sink.on_bytes, sink.on_status)
+    assert wait_for(lambda: sink.data == FRAME + FRAME)
+    assert sink.statuses.count("connected") == 2 and "reconnecting" in sink.statuses
+    t.stop()
+
+
+def test_serial_keeps_trying_while_the_port_is_missing(fake_serial):
+    from features.wits0_ingestion.adapters.transports import SerialTransport
+    sink = Sink()
+    t = SerialTransport(_serial_config(), reconnect_seconds=0.05)
+    t.start(sink.on_bytes, sink.on_status)
+    assert wait_for(lambda: sink.statuses.count("reconnecting") >= 2)
+    fake_serial.append(_FakeSerialPort([FRAME]))
+    assert wait_for(lambda: sink.data == FRAME)
+    t.stop()

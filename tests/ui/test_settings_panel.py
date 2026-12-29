@@ -97,14 +97,13 @@ def test_recording_and_windows_start_are_saved(env):  # noqa: F811
     reg = FakeRegistry()
     panel = SettingsPanel(ctrl, data_dir=store.path.parent, on_theme=lambda t: None,
                           autostart=Autostart(reg, command="C:\\Sentinel.exe"))
-    assert panel.record.isChecked() and panel.recording_days.value() == 14
-    panel.record.setChecked(False)
+    assert panel.recording_days.value() == 14
     panel.recording_days.setValue(30)
     panel.recording_mb.setValue(4096)
     panel.start_with_windows.setChecked(True)
     panel.save_btn.click()
     st = store.load().settings
-    assert (st.record_wits0, st.recording_days, st.recording_max_mb, st.start_with_windows) == (False, 30, 4096, True)
+    assert (st.recording_days, st.recording_max_mb, st.start_with_windows) == (30, 4096, True)
     assert (RUN_KEY, VALUE_NAME) in reg.values
 
 

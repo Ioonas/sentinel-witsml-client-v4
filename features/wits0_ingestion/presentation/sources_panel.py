@@ -4,8 +4,9 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QAbstractSpinBox,
     QCheckBox,
@@ -37,6 +38,8 @@ from PySide6.QtWidgets import (
 from datetime import datetime, timezone
 
 from features.channel_mapping.domain.mapping import clock_check
+from features.wits0_ingestion.presentation.console_buffer import CONSOLE_BUFFER_LINES, ConsoleBuffer
+from features.wits0_ingestion.presentation.console_format import COLORS, segments, status_notice
 from features.wits0_ingestion.domain.sources import BAUD_RATES, TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.channel_mapping.domain.mapping import MappingProfile
 from features.wits0_ingestion.adapters.serial_tools import serial_ports
@@ -57,7 +60,7 @@ _STATE_TEXT = {
     "connecting": ("Conectando…", "busy"), "connected": ("Recibiendo", "ok"), "listening": ("Esperando datos", "busy"),
     "reconnecting": ("Reconectando…", "busy"), "error": ("Error", "error"), "stopped": ("Detenida", "idle"),
 }
-CONSOLE_LINES = 2000
+CONSOLE_LINES = CONSOLE_BUFFER_LINES + 1  # las líneas retenidas en pausa más el aviso de omitidas
 
 
 # Lo que se vigila primero (estado y cola) a la izquierda; servidor al final, recortado si no cabe.
@@ -485,6 +488,7 @@ class SourcesPanel(QWidget):
         self.c = controller
         self._states: Dict[str, str] = {}
         self._paused = False
+        self._buffer = ConsoleBuffer()  # líneas que llegan durante la pausa
         self._build()
         self._reload()
         c = self.c
@@ -507,8 +511,7 @@ class SourcesPanel(QWidget):
             ("open_tx_btn", "send", "Abrir en Transmisión · el mapeo, los canales y los destinos de esta fuente", False),
             ("pause_btn", "", "Pausar consola · congela la vista; la recepción sigue", False),
             ("clear_btn", "eraser", "Limpiar · vacía la consola; no afecta los datos", True),
-            ("export_btn", "download", "Exportar TXT · guarda la consola en un archivo de texto", True),
-            ("inject_btn", "", "Inyectar trama de prueba · simula una trama para probar el mapeo sin equipo", False),
+            ("export_btn", "download", "Exportar TXT · guarda todo lo recibido de la fuente, incluido lo pausado", True),
         ))
     def _build(self) -> None:
         root = QVBoxLayout(self)
@@ -614,13 +617,15 @@ class SourcesPanel(QWidget):
         self.pause_btn = QPushButton("Pausar consola")
         self.clear_btn = QPushButton("Limpiar")
         self.export_btn = QPushButton("Exportar TXT…")
-        self.export_btn.setToolTip("Guarda la consola en un archivo de texto (útil para soporte).")
-        self.inject_btn = QPushButton("Inyectar trama de prueba")
-        self.inject_btn.setToolTip("Muestra una trama de prueba en la consola y la tabla. No se envía al servidor.")
+        self.export_btn.setToolTip("Guarda todo lo recibido de esta fuente en un archivo de texto, incluido lo que "
+                                   "la consola no mostró durante una pausa.")
+        self.follow_chk = QCheckBox("Seguir datos nuevos")
+        self.follow_chk.setToolTip("Baja la consola al final con cada línea. Desactívalo para leer sin que la vista se mueva.")
+        layout_memory.remember_flag("consola.seguir_datos", self.follow_chk, default=True)
         cbar.addWidget(self.pause_btn)
         cbar.addWidget(self.clear_btn)
         cbar.addWidget(self.export_btn)
-        cbar.addWidget(self.inject_btn)
+        cbar.addWidget(self.follow_chk)
         cbar.addStretch(1)
         cv.addLayout(cbar)
         cv.addWidget(self.console, 1)
@@ -648,7 +653,6 @@ class SourcesPanel(QWidget):
         self.pause_btn.clicked.connect(self._toggle_pause)
         self.clear_btn.clicked.connect(self.console.clear)
         self.export_btn.clicked.connect(self._export_console)
-        self.inject_btn.clicked.connect(lambda: self._selected() and self.c.inject_test_frame(self._selected()))
 
     # ---- lista -------------------------------------------------------------
 
@@ -696,6 +700,7 @@ class SourcesPanel(QWidget):
         self.badge.setVisible(bool(name))
         self.source_title.setText(name or "Selecciona o crea una fuente")
         self.frame_model.set_rows([])
+        self._buffer.clear()  # lo retenido en pausa era de la fuente anterior
         self.message.hide()
         self.clock_hint.hide()
         self._set_badge(self._states.get(name, "stopped") if self.c.is_running(name) else "stopped")
@@ -790,12 +795,44 @@ class SourcesPanel(QWidget):
     def _toggle_pause(self) -> None:
         self._paused = not self._paused
         self.pause_btn.setText("Reanudar consola" if self._paused else "Pausar consola")
+        if not self._paused:
+            self._flush_buffer()
+
+    def _flush_buffer(self) -> None:
+        items, omitted = self._buffer.drain()
+        if omitted:
+            self._write_line("system", f"{omitted:,} líneas omitidas durante la pausa".replace(",", " "))
+        for kind, line in items:
+            self._write_line(kind, line)
+
+    def _emit(self, kind: str, line: str) -> None:
+        if self._paused:
+            self._buffer.add((kind, line))
+        else:
+            self._write_line(kind, line)
 
     # ---- eventos de la fuente ------------------------------------------------
 
     def _on_raw(self, name: str, text: str) -> None:
-        if name == self._selected() and not self._paused:
-            self.console.appendPlainText(text.replace("\r", "").rstrip("\n"))
+        if name == self._selected():
+            for line in text.replace("\r", "").rstrip("\n").split("\n"):
+                self._emit("data", line)
+
+    def _write_line(self, kind: str, line: str) -> None:
+        """Escribe una línea con el color de cada trozo (datos, delimitadores, canal, sistema)."""
+        theme = QApplication.instance().property("theme_name") or "dark"
+        colors = COLORS.get(theme, COLORS["dark"])
+        cur = self.console.textCursor()
+        cur.movePosition(QTextCursor.MoveOperation.End)
+        if self.console.document().characterCount() > 1:
+            cur.insertBlock()
+        for text, role in segments(kind, line):
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor(colors[role]))
+            cur.insertText(text, fmt)
+        if self.follow_chk.isChecked():
+            self.console.setTextCursor(cur)  # mover el cursor baja la vista al final
+            self.console.ensureCursorVisible()
 
     @in_bulk("frame_table")
     def _on_frame(self, name: str, frame: dict) -> None:
@@ -841,6 +878,9 @@ class SourcesPanel(QWidget):
         self._states[name] = state
         if name == self._selected():
             self._set_badge(state)
+            notice = status_notice(state, detail)
+            if notice:
+                self._emit(*notice)
             if state == "error":
                 self._on_error(name, detail)
 
@@ -867,6 +907,10 @@ class SourcesPanel(QWidget):
                   f"{TRANSPORT_LABELS[cfg.kind] if cfg else ''}\n"
                   f"Exportada: {now:%Y-%m-%d %H:%M:%S} UTC ({now.astimezone():%Y-%m-%d %H:%M:%S} hora local)\n"
                   + "-" * 60 + "\n")
+        name = self._selected()
+        if name and self.c.recording is not None:  # todo lo recibido, también lo que la pausa no mostró
+            self.c.export_session(name, path, header)
+            return Path(path).stat().st_size
         text = header + self.console.toPlainText() + "\n"
         Path(path).write_text(text, encoding="utf-8")
         return len(text)

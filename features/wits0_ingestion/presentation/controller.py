@@ -19,8 +19,8 @@ from features.channel_mapping.application.feeder import FeederTarget, LogFeeder
 from features.channel_mapping.domain.mapping import MappingProfile
 from features.channel_mapping.domain.mapping import WITS_NULL_TEXT, for_destination, review_profile
 from features.wits0_ingestion.adapters import serial_tools
+from features.wits0_ingestion.presentation.console_format import status_notice
 from features.wits0_ingestion.adapters.transports import make_transport
-from features.wits0_ingestion.domain.frames import FrameAssembler
 from features.wits0_ingestion.domain.link_check import LinkReport, link_report
 from features.transmission_queue.adapters.sqlite_spool import SpoolStore
 from features.transmission_queue.application.spool_buffer import SpoolBuffer
@@ -142,6 +142,7 @@ class Wits0Controller(QObject):
         self._not_sent_at: Optional[float] = None
         self._not_sent_seen: Dict[str, int] = {}  # «fuente › destino» → filas no enviadas ya auditadas
         self.spool = spool            # cola en disco; None: en memoria (pruebas y monitoreo)
+        self.status.connect(self._record_status)  # los mensajes del sistema quedan en la grabación
         self._disk_usage, self._clock = disk_usage, clock
         self._volume_level: Optional[str] = None
         self._volume_at: Optional[float] = None
@@ -696,19 +697,6 @@ class Wits0Controller(QObject):
 
         self._pool.start(_Job(work))
 
-    def inject_test_frame(self, name: str) -> None:
-        """Trama de prueba en la consola y la tabla de la fuente; nunca se envía al servidor."""
-        codes = self._last_frames.get(name) or {"0108": "1250.00", "0110": "1250.00", "0113": "15.4",
-                                                "0116": "8.5", "0121": "4200"}
-        data = ("&&\r\n" + "".join(f"{c}{v}\r\n" for c, v in sorted(codes.items())) + "!!\r\n").encode()
-        pipeline = self._pipelines.get(name)
-        if pipeline is not None:
-            pipeline.inject(data)
-            return
-        self.raw.emit(name, "[prueba] " + data.decode())
-        for frame in FrameAssembler().feed(data):
-            self.frame.emit(name, frame)
-
     # ---- arranque -------------------------------------------------------------
 
     def _start_problems(self, cfg: SourceConfig, profile: Optional[MappingProfile]) -> List[str]:
@@ -945,8 +933,7 @@ class Wits0Controller(QObject):
         if recorder is None:
             return lambda f, t, r: None
         def hook(frame, received, raw) -> None:
-            if self.config.settings.record_wits0:  # se lee en cada trama: Configuración puede cambiarlo
-                recorder.add(name, received, frame, raw)
+            recorder.add(name, received, frame, raw)  # la grabación es siempre activa
         return hook
 
     def flush_recording(self) -> int:
@@ -1006,6 +993,16 @@ class Wits0Controller(QObject):
             return 0
         self.flush_recording()
         return self.recording.count(name, since, datetime.now(timezone.utc))
+
+    def _record_status(self, name: str, state: str, detail: str) -> None:
+        notice = status_notice(state, detail)
+        if notice and self.recording is not None:
+            self.recording.add_event(name, datetime.now(timezone.utc), notice[0], notice[1])
+
+    def export_session(self, name: str, path, header: str = "") -> int:
+        """Todo lo recibido de la fuente, incluido lo que no se mostró en la consola durante una pausa."""
+        self.flush_recording()
+        return self.recording.export_full(name, Path(path), header) if self.recording is not None else 0
 
     def export_recording(self, name: str, path) -> int:
         self.flush_recording()

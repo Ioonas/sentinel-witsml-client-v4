@@ -47,13 +47,6 @@ def test_received_frames_go_to_recorder_hook_even_when_only_monitoring():
     assert "0110 100" in raw
 
 
-def test_test_frames_are_not_recorded():
-    got, hook = received_log()
-    p = Pipeline(FakeTransport(), on_received=hook)
-    p.inject(b"&&\r\n0110 100\r\n!!")
-    assert got == []
-
-
 def test_assembler_returns_raw_body():
     pairs = FrameAssembler().feed_with_raw(b"basura&&\r\n0110 1\r\n!!")
     assert pairs[0][0] == {"0110": "1"} and pairs[0][1].strip() == "0110 1"

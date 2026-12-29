@@ -10,10 +10,11 @@ from typing import Dict, Optional
 
 from PySide6.QtCore import QByteArray, QPoint
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QHeaderView, QSplitter, QWidget
+from PySide6.QtWidgets import QAbstractButton, QHeaderView, QSplitter, QWidget
 
 _path: Optional[Path] = None
 _tracked: Dict[str, QWidget] = {}
+_flags: Dict[str, QAbstractButton] = {}
 DEFAULT_WINDOW = (1280, 720)
 
 
@@ -76,6 +77,13 @@ def remember_header(key: str, header: QHeaderView) -> None:
                 header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
 
 
+def remember_flag(key: str, button: QAbstractButton, default: bool) -> None:
+    """Estado de una casilla (marcada o no) entre sesiones. Sin guardado, usa `default`."""
+    _flags[key] = button
+    saved = _load().get(key)
+    button.setChecked(saved if isinstance(saved, bool) else default)
+
+
 def save_all() -> None:
     """Escribe el diseño de los widgets recordados. Los que ya se destruyeron se omiten."""
     if _path is None:
@@ -92,6 +100,11 @@ def save_all() -> None:
             else:
                 data[key] = bytes(widget.saveGeometry().toBase64()).decode("ascii")
         except RuntimeError:  # el widget ya no existe en C++
+            continue
+    for key, button in list(_flags.items()):
+        try:
+            data[key] = bool(button.isChecked())
+        except RuntimeError:
             continue
     try:
         _path.parent.mkdir(parents=True, exist_ok=True)

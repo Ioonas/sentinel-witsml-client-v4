@@ -204,13 +204,12 @@ def test_transmit_on_a_stopped_source_starts_it(world):
     assert indexes(w) == ["100", "101"]
 
 
-def test_recording_disabled_in_settings(world):
+def test_recording_is_always_on_without_any_setting(world):
     w = world
-    w["ctrl"].config.settings.record_wits0 = False
     monitor_only(w)
     feed(w, 100)
     run(w, 2)
-    assert w["ctrl"].recording_summary("Equipo").frames == 0
+    assert w["ctrl"].recording_summary("Equipo").frames == 1
 
 
 def test_recording_failure_is_audited_once_and_reception_continues(world):

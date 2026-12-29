@@ -129,14 +129,6 @@ class Pipeline:
                 self.backfill_total += 1
         return n
 
-    def inject(self, data: bytes) -> int:
-        """Trama de prueba: llega a la consola y a la tabla, nunca a los destinos ni a las métricas."""
-        self._on_raw(b"[prueba] " + data)
-        frames = FrameAssembler().feed(data)  # ensamblador aparte: no mezcla con el flujo real
-        for frame in frames:
-            self._on_frame(frame)
-        return len(frames)
-
     def dispatch(self) -> int:
         """
         Reparte a todos los destinos: primero una tanda de lo grabado (si hay) y, cuando lo grabado

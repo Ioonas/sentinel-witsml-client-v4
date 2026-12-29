@@ -174,8 +174,7 @@ class SettingsPanel(QWidget):
 
         rec = QGroupBox("Grabación WITS0")
         rf = QFormLayout(rec)
-        self.record = QCheckBox("Grabar todo lo que llega, aunque no se transmita")
-        self.record.setChecked(st.record_wits0)
+        self.record = QLabel("Siempre activa: todo lo que llega se guarda sin mapear, aunque no se transmita.")
         self.record.setToolTip("Las tramas se guardan sin mapear, con su hora de llegada. Después se pueden mapear "
                                "y transmitir desde una hora elegida, o exportar como texto.")
         self._row(rf, "Grabación", self.record)
@@ -263,7 +262,6 @@ class SettingsPanel(QWidget):
         for w in (self.timeout, self.interval, self.reconnect, self.queue_warn, self.queue_high,
                   self.queue_critical, self.queue_reserve, self.audit_days, self.recording_days, self.recording_mb):
             w.valueChanged.connect(self._validate)
-        self.record.toggled.connect(self._validate)
         self.start_with_windows.toggled.connect(self._validate)
         self.theme.currentIndexChanged.connect(self._validate)
         self.save_btn.clicked.connect(self._save)
@@ -276,7 +274,7 @@ class SettingsPanel(QWidget):
             dls_warn_per_30m=self.dls_threshold.value(), queue_dir=self._queue_dir_value,
             queue_warn_pct=self.queue_warn.value(), queue_high_pct=self.queue_high.value(),
             queue_critical_pct=self.queue_critical.value(), queue_reserve_gb=self.queue_reserve.value(),
-            audit_compress_days=self.audit_days.value(), record_wits0=self.record.isChecked(),
+            audit_compress_days=self.audit_days.value(),
             recording_days=self.recording_days.value(), recording_max_mb=self.recording_mb.value(),
             start_with_windows=self.start_with_windows.isChecked())
 

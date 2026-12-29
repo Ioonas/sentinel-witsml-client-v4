@@ -23,6 +23,7 @@ class FakeWmls:
         self.fail_next: Dict[str, WmlsResult] = {}
         self.scripted: List[WmlsResponse] = []  # respuestas forzadas para GetFromStore
         self.names: Dict[str, str] = {}
+        self.log_xml: Dict[str, str] = {}  # XML con que se creó cada log: sus curvas al consultarlo de nuevo
 
     def _fail(self, op: str) -> Optional[WmlsResponse]:
         r = self.fail_next.pop(op, None)
@@ -50,6 +51,8 @@ class FakeWmls:
                 continue
             out.append(f'<{object_type.value} uidWell="{pw}" uidWellbore="{pb}" uid="{k}">'
                        f'<name>{self.names.get(k, k)}</name></{object_type.value}>')
+        if object_type == ObjectType.LOG and options_in == "returnElements=header-only" and uid in self.log_xml:
+            return WmlsResponse(WmlsResult(1), self.log_xml[uid])  # un log existente conserva sus curvas
         tag = plural(object_type)
         return WmlsResponse(WmlsResult(1), f'<{tag} xmlns="{_NS}" version="1.4.1.1">{"".join(out)}</{tag}>')
 
@@ -65,6 +68,8 @@ class FakeWmls:
         if op == "update" and not exists:
             return WmlsResponse(WmlsResult(-433, "objeto no existe"))
         self.objects[object_type][uid] = (el.get("uidWell", ""), el.get("uidWellbore", ""))
+        if op == "add" and object_type == ObjectType.LOG:
+            self.log_xml[uid] = xml
         name = next((c.text for c in el if c.tag.rsplit("}", 1)[-1] == "name"), None)
         if name:
             self.names[uid] = name
