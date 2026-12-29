@@ -1,4 +1,5 @@
 """Panel "Mapeo de canales": perfiles que convierten códigos WITS0 en curvas de log."""
+from dataclasses import replace
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -33,7 +34,7 @@ from features.channel_mapping.domain.catalog import SERVICE_PROFILES, WITS0_CATA
 from features.channel_mapping.domain.conversion import relation, sources_for
 from features.channel_mapping.presentation.unit_dialog import UnitDialog
 from features.channel_mapping.domain.mapping import index_mnemonic_for
-from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, profile_from_service
+from features.channel_mapping.domain.mapping import ChannelMapping, MappingProfile, TimeSource, parse_offset, profile_from_service
 from features.channel_mapping.adapters.profile_files import ProfileFileError, read_profiles, write_profiles
 from features.channel_mapping.domain.profile_io import plan_import
 from features.channel_mapping.presentation.import_dialog import ImportDialog
@@ -80,13 +81,6 @@ _TIME_SOURCES = [
     (TimeSource.EPOCH_CODE, "Código WITS0 con segundos desde 1970 (UTC)"),
     (TimeSource.DATE_TIME_CODES, "Códigos de fecha (AAMMDD) y hora (HHMMSS)"),
 ]
-
-
-def _num(text: str, default: float) -> float:
-    try:
-        return float(text)
-    except ValueError:
-        return default
 
 
 def _num_text(value: float) -> str:
@@ -423,12 +417,16 @@ class MappingPanel(QWidget):
         return name
 
     def create_from_service(self, service: str, index_code: str) -> None:
+        if not self.can_leave():  # los cambios sin guardar del perfil abierto no se pierden en silencio
+            return
         profile = profile_from_service(service, index_code)
         profile.name = self._unique(service)
         self.c.put_profile(profile)
         self._reload_list(profile.name)
 
     def create_blank(self, name: str) -> None:
+        if not self.can_leave():
+            return
         profile = MappingProfile(self._unique(name), "depth", "0110", "DMEA", "m", [])
         self.c.put_profile(profile)
         self._reload_list(profile.name)
@@ -467,6 +465,8 @@ class MappingPanel(QWidget):
 
     def import_path(self, path: str) -> bool:
         """Importa perfiles de un archivo (diálogo o arrastre). False si el archivo no es de perfiles."""
+        if not self.can_leave():
+            return True
         try:
             result = read_profiles(path)
         except ProfileFileError as exc:
@@ -496,6 +496,8 @@ class MappingPanel(QWidget):
     def take_wizard_result(self, profile: MappingProfile, merged: bool) -> None:
         """Perfil nuevo: se agrega a la lista. Agregado al abierto: queda en el editor sin guardar."""
         if not merged:
+            if not self.can_leave():
+                return
             self.c.put_profile(profile)
             self._reload_list(profile.name)
             return
@@ -513,9 +515,10 @@ class MappingPanel(QWidget):
             self.create_blank(name.strip())
 
     def _duplicate(self) -> None:
-        if not self._current:
+        if not self._current or not self.can_leave():
             return
-        copy = self._read_form()
+        saved = self.c.profile(self._current)  # se copia lo guardado: los cambios sin guardar ya se resolvieron
+        copy = replace(saved, channels=[replace(ch) for ch in saved.channels])
         copy.name = self._unique(f"{self._current} copia")
         self.c.put_profile(copy)
         self._reload_list(copy.name)
@@ -658,7 +661,7 @@ class MappingPanel(QWidget):
             channels.append(ChannelMapping(
                 code=self._cell(r, COL_CODE), mnemonic=self._cell(r, COL_MNEMONIC), unit=unit,
                 factor=float(arrives.data(_FACTOR) or 1.0) if arrives else 1.0,
-                offset=_num(self._cell(r, COL_OFFSET), 0.0),
+                offset=parse_offset(self._cell(r, COL_OFFSET)) or 0.0,  # un texto inválido ya bloquea el guardado
                 enabled=self.channels.item(r, COL_CODE).data(_ENABLED) is not False,
                 description=self._cell(r, COL_DESC), source_unit=src if src != unit else "",
                 valid_min=lo, valid_max=hi))
@@ -674,9 +677,7 @@ class MappingPanel(QWidget):
         out = []
         for r in range(self.channels.rowCount()):
             text = self._cell(r, COL_OFFSET)
-            try:
-                float(text or "0")
-            except ValueError:
+            if parse_offset(text) is None:
                 out.append(f"Fila {r + 1}: el offset «{text}» no es numérico.")
         return out
 

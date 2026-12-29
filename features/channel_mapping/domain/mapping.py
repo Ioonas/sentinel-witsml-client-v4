@@ -222,6 +222,18 @@ def wits_value(text: Optional[str]) -> Optional[float]:
 _number = wits_value
 
 
+def parse_offset(text: str) -> Optional[float]:
+    """Offset escrito por el operador: acepta coma decimal; vacío es 0; None si no es un número finito."""
+    t = (text or "").strip().replace(",", ".")
+    if not t:
+        return 0.0
+    try:
+        value = float(t)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
 # Nombres por omisión de la curva índice; al cambiar el tipo de índice se cambia uno por otro,
 # pero un nombre que escribió el operador se respeta.
 DEFAULT_INDEX_MNEMONIC = {"depth": "DMEA", "time": "TIME"}

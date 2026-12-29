@@ -35,6 +35,7 @@ class Candidate:
     calibration: float = 0.0
     mapped: bool = False
     valid_min: Optional[float] = None  # rango sugerido por la plantilla (p. ej. presiones >= 0)
+    calibration_error: str = ""  # texto escrito que no es un offset válido; bloquea la fila mientras exista
 
 
 def _from_catalog_code(code: str, live: Optional[str] = None, selected: bool = True) -> Candidate:
@@ -55,12 +56,10 @@ def from_catalog() -> List[Candidate]:
 
 
 def suggest_index(cands: Sequence[Candidate]) -> Optional[Candidate]:
-    """DMEA si está; si no, el primer canal de longitud o de tiempo."""
+    """Solo DMEA: es el índice de profundidad del catálogo. Cualquier otro canal de longitud (p. ej. DBTM, que
+    sube y baja) o de tiempo se propone al operador, no se elige en su lugar."""
     for c in cands:
         if c.mnemonic.upper() == "DMEA":
-            return c
-    for c in cands:
-        if units.quantity(c.unit) in ("length", "time") or c.mnemonic.upper().startswith("TIME"):
             return c
     return None
 
@@ -98,6 +97,8 @@ def status(c: Candidate, cands: Sequence[Candidate], index: MappingProfile,
         return INDEX, "Es la curva índice del log."
     if not c.selected:
         return OFF, "Ya está en el perfil." if c.mapped else "No se incluirá."
+    if c.calibration_error:
+        return ERROR, c.calibration_error
     if not _is_code(c.code):
         return ERROR, f"El código «{c.code}» debe tener 4 dígitos."
     m = c.mnemonic.strip()

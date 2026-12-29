@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 
 from features.channel_mapping.domain.catalog import SERVICE_PROFILES, describe_code
 from features.channel_mapping.domain.conversion import targets
-from features.channel_mapping.domain.mapping import index_mnemonic_for
+from features.channel_mapping.domain.mapping import index_mnemonic_for, parse_offset
 from features.channel_mapping.domain.mapping import MappingProfile, TimeSource
 from features.channel_mapping.domain.wizard import (
     ERROR, INDEX, OFF, OK, WARN, Candidate, apply, from_catalog, from_live, from_template, mark_mapped, preview,
@@ -393,10 +393,11 @@ class MappingWizard(QDialog):
         elif col == COL_UNIT:
             c.unit = item.text().strip()
         elif col == COL_CAL:
-            try:
-                c.calibration = float(item.text().replace(",", ".") or 0)
-            except ValueError:
-                c.calibration = 0.0
+            value = parse_offset(item.text())
+            if value is None:  # se marca la fila; el valor anterior no se sustituye en silencio por 0
+                c.calibration_error = f"El offset «{item.text().strip()}» no es numérico."
+            else:
+                c.calibration, c.calibration_error = value, ""
         self._refresh_status()
 
     def _filter(self) -> None:
@@ -407,9 +408,16 @@ class MappingWizard(QDialog):
             self.table.setRowHidden(r, bool(needle and needle not in text) or (hide_mapped and c.mapped))
 
     def _select_visible(self, on: bool) -> None:
-        for r in range(self.table.rowCount()):
-            if not self.table.isRowHidden(r) and not self.cands[r].mapped:
-                self.table.item(r, COL_SEL).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        # Una sola pasada sin recalcular cada fila: marcar cada casilla disparaba un recálculo completo.
+        self._filling = True
+        try:
+            for r in range(self.table.rowCount()):
+                if not self.table.isRowHidden(r) and not self.cands[r].mapped:
+                    self.cands[r].selected = on
+                    self.table.item(r, COL_SEL).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        finally:
+            self._filling = False
+        self._refresh_status()
 
     def index_profile(self) -> MappingProfile:
         is_time = self.index_kind.currentIndex() == 1
@@ -462,10 +470,13 @@ class MappingWizard(QDialog):
             if level in (ERROR, WARN):
                 rows.append((level, f"{c.code} {c.mnemonic}".strip() + f": {why}", r))
         result = apply(self.cands, index, self.current if self.add_radio.isChecked() else None)
-        row_mnemonics = {c.mnemonic.strip() for c in self.cands if c.selected and c.code != index.index_code}
+        flagged = {c.mnemonic.strip() for _, _, row in rows if row is not None
+                   for c in [self.cands[row]]}
         for e in result.errors(self.gate):
-            if e.startswith("Canal ") or any(e.startswith(f"Mnemónico «{m}»") for m in row_mnemonics):
-                continue  # ya está como hallazgo de su fila
+            # Un error de perfil se omite solo si ya aparece como hallazgo de su misma fila; el resto se muestra,
+            # incluidos los conflictos con los canales del perfil abierto.
+            if any(e.startswith(f"Canal {m}:") or e.startswith(f"Mnemónico «{m}»") for m in flagged):
+                continue
             rows.append((ERROR, e, None))
         if not self.add_radio.isChecked() and self.c.profile(index.name):
             rows.append((ERROR, f"Ya existe un perfil llamado «{index.name}»; elige otro nombre.", None))
