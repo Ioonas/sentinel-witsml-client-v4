@@ -44,7 +44,7 @@ from features.witsml_transmission.presentation.growing_dialogs import UnitDelega
 from ui import layout_memory
 from ui.empty_state import EmptyState
 from ui.icons import apply_icons, header_tips, icon
-from ui.tables import in_bulk
+from ui.tables import in_bulk, numeric_item
 
 COLUMNS = ["Activo", "Código", "Mnemónico", "Llega en", "Se envía en", "Offset", "Descripción"]
 COL_ACTIVE, COL_CODE, COL_MNEMONIC, COL_ARRIVES, COL_SENDS, COL_OFFSET, COL_DESC = range(7)
@@ -574,7 +574,7 @@ class MappingPanel(QWidget):
         self.channels.setItem(r, 0, active)
         values = [ch.code, ch.mnemonic, ch.source_unit, ch.unit, _num_text(ch.offset), ch.description]
         for c, v in enumerate(values, start=1):
-            self.channels.setItem(r, c, QTableWidgetItem(v))
+            self.channels.setItem(r, c, numeric_item(v) if c == COL_OFFSET else QTableWidgetItem(v))
         self.channels.item(r, COL_ARRIVES).setData(_FACTOR, ch.factor)
         self.channels.item(r, COL_OFFSET).setData(_RANGE, (ch.valid_min, ch.valid_max))
         if ch.code:

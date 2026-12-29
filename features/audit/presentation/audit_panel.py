@@ -30,7 +30,7 @@ from shared.licensing import AllowAllGate, LicenseGate, Module, requirement_hint
 from ui.styles.tokens import DARK
 from ui import layout_memory
 from ui.icons import apply_icons, header_tips
-from ui.tables import in_bulk
+from ui.tables import in_bulk, numeric_item
 from ui.empty_state import EmptyState
 
 COLUMNS = ["Hora", "Operación", "Objeto", "UID", "Pozo / wellbore", "Detalle", "Resultado", "Mensaje", "ms",
@@ -43,6 +43,9 @@ _ENTRY = Qt.ItemDataRole.UserRole + 2
 class _Bridge(QObject):
     """Lleva las entradas nuevas al hilo de la interfaz."""
     arrived = Signal(object)
+
+
+_COL_DURATION = 8  # «Duración (ms)» en _cells
 
 
 def _cells(e: AuditEntry):
@@ -160,7 +163,7 @@ class AuditPanel(QWidget):
 
     def _set_row(self, row: int, e: AuditEntry) -> None:
         for c, value in enumerate(_cells(e)):
-            item = QTableWidgetItem(value)
+            item = numeric_item(value) if c == _COL_DURATION else QTableWidgetItem(value)
             if len(value) > 20:
                 item.setToolTip(value)
             if c == 9 and e.correlation_id:

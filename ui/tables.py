@@ -7,7 +7,7 @@ segundo por cambio). `bulk_update` pasa esas columnas a tamaño fijo mientras se
 sola vez al final, sin redibujar a medias.
 """
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Iterator, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
@@ -61,12 +61,22 @@ def in_bulk(attr: str):
 _MONO_FAMILIES = ["JetBrains Mono", "Cascadia Mono", "Consolas"]
 
 
+_figure_font: Optional[QFont] = None
+
+
+def _figure() -> QFont:
+    """Una sola fuente para todas las cifras: crear una por celda alarga la carga de tablas grandes."""
+    global _figure_font
+    if _figure_font is None:
+        _figure_font = QFont()
+        _figure_font.setStyleHint(QFont.StyleHint.Monospace)
+        _figure_font.setFamilies(_MONO_FAMILIES)
+    return _figure_font
+
+
 def numeric_item(text: str = "") -> QTableWidgetItem:
     """Celda con una cifra: alineada a la derecha y con ancho fijo, para que no baile al actualizarse."""
     item = QTableWidgetItem(text)
     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    font = QFont()
-    font.setStyleHint(QFont.StyleHint.Monospace)
-    font.setFamilies(_MONO_FAMILIES)
-    item.setFont(font)
+    item.setFont(_figure())
     return item
