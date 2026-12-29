@@ -371,8 +371,7 @@ class WitsmlPanel(QWidget):
         self.contents.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         ch = self.contents.horizontalHeader()
         ch.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        ch.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)  # el nombre manda; se ajusta al cargar
-        ch.setStretchLastSection(True)
+        ch.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)  # el nombre llena el ancho que dejan Tipo y Rango
         layout_memory.remember_header("servidor.contenidos", ch)  # ancho y orden de las columnas
         self.contents.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self._contents_stack.addWidget(self.contents_empty)
@@ -602,7 +601,10 @@ class WitsmlPanel(QWidget):
         self.conn_summary.setVisible(folded)
 
     def _on_error(self, message: str) -> None:
-        if not self.c.is_connected and not self.connect_btn.isEnabled():
+        if self.c.is_connected:
+            # Sesión activa: el fallo no la cierra; el indicador dice que el servidor no respondió.
+            _set_badge(self.badge, "Sin respuesta", "warn")
+        elif not self.connect_btn.isEnabled():
             self._lock_connection(False)  # falló la conexión: se puede corregir y reintentar
             _set_badge(self.badge, "Sin conexión", "error")
         self.message.show_message(message, "error")
@@ -634,6 +636,8 @@ class WitsmlPanel(QWidget):
         self.setCursor(Qt.CursorShape.BusyCursor if busy else Qt.CursorShape.ArrowCursor)
         if not busy and not self.c.is_connected and self.badge.property("state") == "busy":
             _set_badge(self.badge, "Sin conexión", "error")
+        if not busy and self.c.is_connected and self.badge.property("state") == "warn":
+            _set_badge(self.badge, "Conectado", "ok")  # una operación posterior sí respondió
 
     # ---- explorador ------------------------------------------------------
 
@@ -841,7 +845,8 @@ class WitsmlPanel(QWidget):
             return
         answer = QMessageBox.warning(
             self, "Borrar objeto",
-            f"Se borrará el {sel.object_type} «{sel.name or sel.uid}» (UID {sel.uid}).\n\n"
+            f"Se borrará el {sel.object_type} «{sel.name or sel.uid}» (UID {sel.uid}) "
+            f"en el servidor {self.c.url}.\n\n"
             "No hay borrado en cascada: si tiene dependientes, primero hay que borrarlos "
             "(log, mudLog y trayectoria → wellbore → pozo).\n\nEsta acción no se puede deshacer.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
@@ -863,7 +868,7 @@ class WitsmlPanel(QWidget):
         rng = log_range(self._detail_xml)
         time_index = log_is_time_indexed(self._detail_xml)
         dlg = DeleteLogDataDialog(self, sel.name or sel.uid, curves, start=rng.start, end=rng.end,
-                                  uom=rng.uom, time_index=time_index)
+                                  uom=rng.uom, time_index=time_index, server=self.c.url)
         if dlg.exec():
             choice = dlg.selection()
             if choice[0] == "curve":
@@ -878,7 +883,7 @@ class WitsmlPanel(QWidget):
             self.message.show_message(f"{sel.name or sel.uid} no tiene datos para borrar.", "info")
             return
         title = ("Estaciones de " if sel.object_type == "trajectory" else "Intervalos de ") + (sel.name or sel.uid)
-        dlg = DeleteNodesDialog(self, title, nodes)
+        dlg = DeleteNodesDialog(self, title, nodes, server=self.c.url)
         if dlg.exec():
             self.c.delete_subnodes(sel, dlg.checked())
 
@@ -1074,8 +1079,6 @@ class WitsmlPanel(QWidget):
                     item.setIcon(icon(_KIND_ICON.get(kind, "file-text")))
                 t.setItem(i, c, item)
         t.blockSignals(False)
-        t.resizeColumnToContents(0)
-        t.setColumnWidth(0, max(140, min(t.columnWidth(0), 220)))  # deja ver Tipo y Rango sin barra horizontal  # nombres largos: recorte al centro + tooltip
         stamp = datetime.now().strftime("%H:%M:%S")
         self.folder_status.setText(f"{len(rows)} {'elemento' if len(rows) == 1 else 'elementos'} · actualizado {stamp}")
         if same_folder:

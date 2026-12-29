@@ -839,6 +839,7 @@ class _ConfirmDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setMinimumWidth(480)
+        self.warning = warning
         self.root = QVBoxLayout(self)
         note = QLabel(warning)
         note.setWordWrap(True)
@@ -867,12 +868,18 @@ class _ConfirmDialog(QDialog):
 _IRREVERSIBLE = "El borrado se aplica en el servidor y no se puede deshacer."
 
 
+def _warning(server: str) -> str:
+    """Aviso de borrado: dice en qué servidor se aplica y que no tiene vuelta atrás."""
+    where = f"Servidor: {server}. " if server else ""
+    return where + _IRREVERSIBLE
+
+
 class DeleteLogDataDialog(_ConfirmDialog):
     """Borra filas de un log por rango de índice o una curva completa (la curva índice no)."""
 
     def __init__(self, parent: Optional[QWidget], uid: str, curves: Sequence[Tuple[str, str, str]], *,
-                 start: str, end: str, uom: str, time_index: bool) -> None:
-        super().__init__(parent, f"Borrar datos de {uid}", _IRREVERSIBLE)
+                 start: str, end: str, uom: str, time_index: bool, server: str = "") -> None:
+        super().__init__(parent, f"Borrar datos de {uid}", _warning(server))
         self._time = time_index
         self._uids = {m: u or m for m, _, u in curves}
         self.mode_range = QRadioButton("Filas en un rango de índice")
@@ -931,8 +938,9 @@ class DeleteLogDataDialog(_ConfirmDialog):
 class DeleteNodesDialog(_ConfirmDialog):
     """Elige estaciones de trayectoria o intervalos de mudLog para borrar."""
 
-    def __init__(self, parent: Optional[QWidget], title: str, nodes: Sequence[Tuple[str, str]]) -> None:
-        super().__init__(parent, f"Borrar {title[0].lower()}{title[1:]}", _IRREVERSIBLE)
+    def __init__(self, parent: Optional[QWidget], title: str, nodes: Sequence[Tuple[str, str]],
+                 server: str = "") -> None:
+        super().__init__(parent, f"Borrar {title[0].lower()}{title[1:]}", _warning(server))
         self.items = QListWidget()
         for uid, detail in nodes:
             item = QListWidgetItem(f"{uid}  ·  {detail}")

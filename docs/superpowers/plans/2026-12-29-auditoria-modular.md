@@ -107,6 +107,47 @@ Los lotes siguientes se detallan cuando empiezan, con la misma estructura que L1
 
 ---
 
+## Lote L2 · Auditoría
+
+**Observado (Paso 1–2):** capturas de Auditoría en oscuro y claro, 1280×720 y 1920×1080, vacía y con 40 operaciones; detalle de una operación con error; medición con 5000 filas.
+
+| ID | Gravedad | Hallazgo | Corrección |
+|---|---|---|---|
+| L2-01 | B | El combo de operación cortaba «Todas las operaciones» (170 px) a 1280 y 1920: el mínimo de 12 caracteres lo angostaba. | `AdjustToContents`, sin mínimo en caracteres. |
+| L2-02 | C | «well» se muestra en inglés en Objeto y en el encabezado del detalle. | Sin cambio: es el término WITSML estándar que el operador ya usa en el servidor. |
+| L2-03 | C | La columna «Pozo / wellbore» ocupa 220 px fijos y sale vacía con datos de prueba. | Sin cambio: con datos reales se llena; el ancho es un valor guardado del operador. |
+| L2-04 | — | Carga de 5000 filas: 238 ms; filtrar 23 ms; buscar 14 ms; limpiar 12 ms. Dentro de 100 ms por acción. | Sin cambio. Se fija una prueba de carga con límite de 1 s. |
+
+**Archivos:** `features/audit/presentation/audit_panel.py`, `tests/ui/test_audit_l2.py` (nuevo).
+
+**Pruebas:** `test_operation_combo_shows_its_full_first_label` (oscuro/claro × 1046 y 1686 px), `test_loading_5000_operations_stays_under_a_second`.
+
+**Limpieza:** se quita el import sin uso `header_tips` de `audit_panel.py`.
+
+---
+
+## Lote L3 · Servidor WMLS
+
+**Observado:** Servidor WMLS sin conexión y conectado a un servidor simulado (`FakeWmls`, sin red), en oscuro y claro, 1280×720 y 1920×1080; desconexión de la sesión.
+
+| ID | Gravedad | Hallazgo | Corrección |
+|---|---|---|---|
+| L3-01 | B | Los nombres de objeto se recortaban al centro a 220 px aunque la columna Rango iba vacía: «Pozo de prue…con nombre…». | La columna Nombre llena el espacio que dejan Tipo y Rango; se quita el tope de 220 px al cargar. Corregido. |
+| L3-02 | C | Con ventana de 1046 px el panel de contenido mide 297 px y el nombre completo no cabe. | Sin cambio: el recorte al centro con tooltip es el diseño original para nombres largos. |
+| L3-03 | B | Con la sesión activa, un fallo deja el indicador en «Conectado» (verde) aunque el servidor no responda: el controlador no distingue un fallo de red de un error de negocio. | Decidido por el responsable (opción a): con sesión activa el indicador muestra «Sin respuesta» (estado `warn`, ámbar) y la sesión se mantiene; vuelve a «Conectado» con la siguiente operación que responda. Corregido. |
+| L3-04 | — | Desconexión: el estado vuelve a «Sin conexión» con los estados vacíos y su botón; la URL y el usuario se conservan. | Sin cambio. |
+| L3-05 | B | Los avisos de borrado no decían en qué servidor se aplicaba el cambio. | Los tres avisos (objeto, datos de log, estaciones/intervalos) incluyen el servidor, además del aviso de que no se puede deshacer y de que Cancelar es la opción por omisión. Corregido. |
+
+**Archivos:** `features/witsml_transmission/presentation/witsml_panel.py`, `features/witsml_transmission/presentation/growing_dialogs.py`, `ui/styles/theme.py`, `tests/ui/test_witsml_l3.py` (nuevo), `tests/ui/test_witsml_panel.py` (pruebas añadidas).
+
+**Pruebas:** `test_long_object_name_is_readable_in_the_contents_list` (oscuro y claro, 1046 y 1686 px). Verificadas en rojo: la columna medía 220 px con un texto de 319 px.
+
+**Pruebas añadidas:** `test_failure_while_connected_keeps_the_session_and_says_no_answer` y `test_badge_returns_to_connected_after_a_later_success` (L3-03); `test_delete_warning_names_the_server_and_the_object` y `test_dialog_warnings_name_the_server` (L3-05).
+
+**Revisión:** cambios pequeños y localizados; se verificó con pruebas antes y después. No se lanzó un revisor independiente: el cambio no justifica un segundo agente. Capturas de cierre (ventana completa con FakeWmls, oscuro y claro, 1280×720 y 1920×1080; estado «Sin respuesta»; diálogos de borrado): la insignia muestra «Sin respuesta» con la sesión activa y el aviso de borrado nombra el servidor. Hallazgo abierto L3-06 (B, pendiente de decisión): la barra inferior muestra «WMLS Error» tras un fallo y no vuelve a «Conectado» aunque el panel sí, porque `main.py` solo limpia el error al conectar o desconectar; corregirlo pide una señal de éxito de las operaciones y se deja para L5.
+
+---
+
 ## Self-Review
 
 1. **Cobertura del diseño:** L1–L7 tienen lote; el proceso por lote cubre observación, hallazgos, pruebas, corrección, capturas, Notion y aprobación; Sistema y Windows quedan fuera, como en el diseño. ✔

@@ -116,3 +116,40 @@ def test_main_window_builds(app):
     import main
     window = main.build_window()
     assert window.nav.count() == 6 and window.nav.item(0).text() == "Fuentes WITS0"
+
+
+def test_delete_warning_names_the_server_and_the_object(setup, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    app, port, controller, panel = setup
+    connect(setup)
+    pick(setup, ("root",), "Pozo uno")
+    asked = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.Cancel)
+    panel._delete()
+    assert asked and controller.url in asked[0]
+    assert "W1" in asked[0] and "no se puede deshacer" in asked[0]
+
+
+def test_dialog_warnings_name_the_server(app):
+    from features.witsml_transmission.presentation.growing_dialogs import DeleteNodesDialog
+    dlg = DeleteNodesDialog(None, "Intervalos de X", [("1", "d")], server="https://srv.test/witsml")
+    assert "https://srv.test/witsml" in dlg.warning
+    assert "no se puede deshacer" in dlg.warning
+
+
+def test_failure_while_connected_keeps_the_session_and_says_no_answer(setup):
+    app, port, controller, panel = setup
+    connect(setup)
+    controller.error.emit("El servidor no respondió.")
+    assert controller.is_connected
+    assert panel.badge.text() == "Sin respuesta"
+    assert panel.c.is_connected and panel.connect_btn.text() == "Desconectar"
+
+
+def test_badge_returns_to_connected_after_a_later_success(setup):
+    app, port, controller, panel = setup
+    connect(setup)
+    controller.error.emit("El servidor no respondió.")
+    pick(setup, ("root",), "Pozo uno")
+    assert panel.badge.text() == "Conectado"

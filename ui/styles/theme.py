@@ -94,6 +94,7 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
     QLabel#Badge {{ border-radius: 9px; padding: 2px 10px; font-weight: 600; }}
     QLabel#Badge[state="ok"] {{ background: {p.success}; color: {p.on_accent}; }}
     QLabel#Badge[state="busy"] {{ background: {p.warning}; color: {p.on_accent}; }}
+    QLabel#Badge[state="warn"] {{ background: {p.warning}; color: {p.on_accent}; }}
     QLabel#Badge[state="error"] {{ background: {p.danger}; color: {p.on_accent}; }}
     QLabel#Badge[state="idle"] {{ background: transparent; color: {p.text_secondary}; }}
     QFrame#Message {{ border-radius: 4px; padding: 2px; }}
