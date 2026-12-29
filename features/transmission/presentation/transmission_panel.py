@@ -51,6 +51,7 @@ from ui.tables import bulk_update, numeric_item
 
 CHANNEL_COLUMNS = ["Enviar", "Código", "Llega en", "Mnemónico", "Unidad", "Último valor", "Tendencia"]
 COL_SEND, COL_CODE, COL_PHYS, COL_MNEM, COL_UNIT, COL_VALUE, COL_TREND = range(7)
+TREND_WIDTH = 160  # cabe la micrográfica de 60 puntos
 # Lo que se vigila primero (estado y cola) a la izquierda; la ubicación al final, recortada al centro si no cabe.
 DEST_COLUMNS = ["Destino", "Estado", "Enviadas", "Al repaso", "Sin enviar", "En cola", "Canales", "Servidor", "Ubicación"]
 COL_DEST_NAME, COL_DEST_STATE, COL_DEST_SENT, COL_DEST_REVIEW, COL_DEST_SKIPPED = 0, 1, 2, 3, 4
@@ -357,9 +358,13 @@ class TransmissionPanel(QWidget):
         self.channel_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         hh = self.channel_table.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(COL_TREND, QHeaderView.ResizeMode.Stretch)
         self.channel_table.setItemDelegateForColumn(COL_TREND, SparklineDelegate(self.channel_table))
         layout_memory.remember_header("transmision.canales", hh)  # ancho y orden de las columnas
+        # Tendencia no se estira: sin datos en vivo sería un hueco. Un layout guardado cuando se estiraba
+        # tampoco la devuelve ancha; el ancho que ajuste el operador sí se respeta.
+        if hh.sectionResizeMode(COL_TREND) != QHeaderView.ResizeMode.Interactive:
+            hh.setSectionResizeMode(COL_TREND, QHeaderView.ResizeMode.Interactive)
+            hh.resizeSection(COL_TREND, TREND_WIDTH)
         cv.addWidget(self.channel_table, 1)
         self.tabs.addTab(ch, "Canales")
         # Destinos
