@@ -186,6 +186,48 @@ Los lotes siguientes se detallan cuando empiezan, con la misma estructura que L1
 
 ---
 
+## Lote L6 · Funciones de punta a punta
+
+**Observado:** flujos con servidor simulado (`FakeWmls`, sin red): recepción por TCP, UDP y serie (transportes con sockets y puerto serie falso), canalización al log, reintento tras caída del servidor (`test_outage_recovery`), y exportación de la grabación (`test_recording`).
+
+| ID | Gravedad | Hallazgo | Corrección |
+|---|---|---|---|
+| L6-01 | B | No había un flujo extremo UDP → canalización → log con sockets reales; UDP solo se probaba al nivel del transporte. | Nueva prueba `test_udp_frames_reach_the_log_through_the_simulated_server`: 20 tramas por UDP llegan al log y se cuentan como enviadas. Pasa (cobertura, sin error previo). |
+| L6-02 | — | Recepción TCP de extremo a extremo: cubierta por `test_live_wits0` (requiere DataStore real, se omite sin credenciales) y por pruebas de transporte. | Sin cambio: no se agrega una prueba live nueva. |
+| L6-03 | — | Reintento con el servidor caído y reenvío al volver: cubierto por `test_outage_recovery` (con cola en disco). | Sin cambio. |
+| L6-04 | — | Exportación de la grabación: cubierta por `test_recording` y `test_recording_events`. | Sin cambio. |
+
+**Archivos:** `tests/integration/test_sim_udp_flow.py` (nuevo).
+
+---
+
+## Lote L7 · Código mejorable (hallazgos, sin cambios masivos)
+
+**Herramientas:** `radon cc -s -n E` (complejidad ciclomática) y `vulture --min-confidence 60` (código sin uso). Se revisó cada candidato con `grep` dentro y fuera de `tests/` antes de registrarlo.
+
+**Complejidad (rango E o F):**
+
+| ID | Gravedad | Hallazgo | Corrección propuesta |
+|---|---|---|---|
+| L7-01 | B | `features/error_fixes/domain/diagnose.py` `diagnose` (F, 62) y `apply_fix` (F, 45) concentran todas las reglas de diagnóstico y corrección en una función. Cambiar una regla obliga a releer todo. | Separar en una función por regla (tabla de reglas). Cambio grande: requiere decisión antes de tocarlo. |
+| L7-02 | B | `transmission_panel.py` `_fill_destination_rows` (M, 55) y `_show` (M, 35). | Extraer el armado de cada fila y de cada grupo de controles. Cambio mediano, con pruebas de UI existentes como red. |
+| L7-03 | C | `channel_mapping/domain/mapping.py` `MappingProfile.errors` (E, 34) y `profile_io.py` `legacy_profile` (E, 31). | Sin acción inmediata: son validaciones de un solo propósito; dividir solo si aumentan. |
+
+**Código sin uso (vulture):**
+
+| ID | Gravedad | Hallazgo | Verificación | Corrección propuesta |
+|---|---|---|---|---|
+| L7-04 | C | `channel_mapping/domain/mapping.py` `migrate_profile`: no se llama desde ningún lugar, ni en `tests/`. | `grep` sin resultados fuera de su definición. | Eliminar cuando se confirme que no es API para un perfil viejo. |
+| L7-05 | C | `channel_mapping/domain/catalog.py` `WITS0_TIME_CODES`: constante sin uso. Su comentario habla del cliente anterior. | Solo aparece en su definición. | Eliminar o documentar como referencia. |
+| L7-06 | C | `audit/presentation/detail_dialog.py` atributo `last_fix`: se asigna y nunca se lee. | Un solo uso (asignación). | Eliminar. |
+| L7-07 | B | `error_fixes/domain/diagnose.py` campo `Fix.needs_server`: el comentario dice «la ejecuta la aplicación con confirmación», pero ningún código lo lee. | `grep` muestra solo la definición y las asignaciones `needs_server=True`. La seguridad real viene de que `apply_fix` «no envía nada» (ver su docstring), no del campo. | Eliminar el campo o usarlo de verdad. Corregir el comentario en cualquier caso. Requiere decisión: si la app debe pedir confirmación para estas correcciones, es un cambio de flujo. |
+
+**Falsos positivos descartados:** los métodos de eventos de Qt (`mousePressEvent`, `wheelEvent`, `createEditor`, `setEditorData`, `setModelData`) los llama Qt por nombre. `facts_text`, `issues_text`, `text_at` y `subset` sí se usan (en `tests/` o en la app), y vulture no lo detecta por eso.
+
+**Decisión pendiente (no se toca sin aprobación):** L7-01 y L7-07 son cambios grandes o de comportamiento. Los hallazgos C (L7-04 a L7-06) se pueden borrar en un solo commit cuando se apruebe.
+
+---
+
 ## Self-Review
 
 1. **Cobertura del diseño:** L1–L7 tienen lote; el proceso por lote cubre observación, hallazgos, pruebas, corrección, capturas, Notion y aprobación; Sistema y Windows quedan fuera, como en el diseño. ✔
