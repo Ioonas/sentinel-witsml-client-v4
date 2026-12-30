@@ -55,3 +55,28 @@ def test_feeder_converts_wits_local_time_with_the_well_zone():
                            datetime(2026, 12, 30, tzinfo=timezone.utc)) is None
     rows = feeder._batcher.take(0, 0, 2)
     assert rows[0][0] == "2026-12-30T18:00:00.000Z"
+
+
+# ---- fallback: si la lectura de zona falla, se usa la del equipo y se avisa ----
+
+from features.witsml_transmission.application.well_service import read_well_offset  # noqa: E402
+from features.witsml_transmission.application.errors import WmlsError  # noqa: E402
+
+
+def test_offset_of_a_configured_well():
+    offset, problem = read_well_offset(lambda: "-06:00")
+    assert (offset, problem) == (-360, None)
+
+
+def test_well_without_zone_uses_the_machine_zone_without_warning():
+    offset, problem = read_well_offset(lambda: None)
+    assert (offset, problem) == (None, None)
+
+
+def test_failed_read_falls_back_to_the_machine_zone_and_reports_the_error():
+    def broken():
+        raise WmlsError("WMLS_GetFromStore(well)", -1, "el servidor no respondió")
+    offset, problem = read_well_offset(broken)
+    assert offset is None
+    assert isinstance(problem, WmlsError)
+    assert "no respondió" in str(problem)

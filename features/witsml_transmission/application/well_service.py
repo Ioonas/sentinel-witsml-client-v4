@@ -1,5 +1,5 @@
 """Casos de uso de pozo y wellbore: crear/actualizar con verificación previa y borrado de abajo hacia arriba."""
-from typing import List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from features.witsml_transmission.application.errors import (
     HasDependentsError,
@@ -10,11 +10,24 @@ from features.witsml_transmission.domain.models import ObjectType, WmlsResponse
 from features.witsml_transmission.domain.objects import query_xml, well_xml, wellbore_xml
 from features.witsml_transmission.domain.readers import object_ids, well_time_zone
 from features.witsml_transmission.ports.wmls_port import WmlsPort
+from shared.timefmt import parse_offset_minutes
 
 # Objetos que dependen de un wellbore; deben borrarse antes que él.
 _WELLBORE_DEPENDENTS = (ObjectType.LOG, ObjectType.MUDLOG, ObjectType.TRAJECTORY)
 _ID_ONLY = "returnElements=id-only"
 _ZONE_ONLY = "returnElements=all"  # el pozo completo: trae timeZone
+
+
+def read_well_offset(read: Callable[[], Optional[str]]) -> Tuple[Optional[int], Optional[Exception]]:
+    """
+    Desfase del pozo en minutos a partir de su zona (`read` devuelve el texto de timeZone).
+    Devuelve (None, None) si el pozo no tiene zona, y (None, error) si la lectura falla:
+    en ambos casos se usa la zona del equipo; el error permite avisar al operador.
+    """
+    try:
+        return parse_offset_minutes(read()), None
+    except Exception as exc:  # lectura de apoyo: nunca debe detener la transmisión
+        return None, exc
 
 
 class WellService:

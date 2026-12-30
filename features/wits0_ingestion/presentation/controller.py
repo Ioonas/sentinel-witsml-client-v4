@@ -42,14 +42,14 @@ from features.transmission.domain.health import (
     classify,
 )
 from features.wits0_ingestion.domain.destinations import Destination, ServerConfig, effective_channels
-from shared.timefmt import local_offset, parse_offset_minutes
+from shared.timefmt import local_offset
 from features.audit.domain.entry import AuditEntry
 from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.presentation.witsml_controller import WitsmlController, describe_error
 from shared.config_store import ConfigStore, link_servers
 from features.witsml_transmission.application.store_client import StoreClient
-from features.witsml_transmission.application.well_service import WellService
+from features.witsml_transmission.application.well_service import WellService, read_well_offset
 from features.witsml_transmission.domain import objects as o
 from features.witsml_transmission.domain.models import ObjectType
 from features.witsml_transmission.domain.readers import object_ids
@@ -760,8 +760,11 @@ class Wits0Controller(QObject):
             if review is not None:
                 review.limits = feeder.limits
 
-        def load_zone() -> None:  # zona del pozo en el servidor; sin zona, la del equipo
-            offset = parse_offset_minutes(WellService(port).well_time_zone(dest.well))
+        def load_zone() -> None:  # zona del pozo en el servidor; sin zona o si falla, la del equipo
+            offset, problem = read_well_offset(lambda: WellService(port).well_time_zone(dest.well))
+            if problem is not None:
+                self.warning.emit(source, f"No se pudo leer la zona del pozo {dest.well}; "
+                                          f"se usa la zona del equipo ({problem})")
             feeder.utc_offset_minutes = offset
             if review is not None:
                 review.utc_offset_minutes = offset
