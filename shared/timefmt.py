@@ -37,7 +37,7 @@ def local_offset_of(value: datetime) -> str:
 
 
 def parse_offset_minutes(text: Optional[str]) -> Optional[int]:
-    """Minutos respecto de UTC ("-06:00" -> -360, "Z" -> 0). None si está vacío o no es válido."""
+    """Minutos respecto de UTC ("-06:00" -> -360, "Z" -> 0). None si no cumple el esquema WITSML."""
     if not text:
         return None
     text = text.strip()
@@ -47,7 +47,7 @@ def parse_offset_minutes(text: Optional[str]) -> Optional[int]:
     if not match:
         return None
     sign, hours, minutes = match.group(1), int(match.group(2)), int(match.group(3))
-    if hours > 14 or minutes > 59 or (hours == 14 and minutes):
+    if hours > 23 or minutes > 59:  # el esquema WITSML (abstractTimeZone) admite 00-23 y 00-59
         return None
     total = hours * 60 + minutes
     return -total if sign == "-" else total
