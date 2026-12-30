@@ -80,3 +80,16 @@ def test_failed_read_falls_back_to_the_machine_zone_and_reports_the_error():
     assert offset is None
     assert isinstance(problem, WmlsError)
     assert "no respondió" in str(problem)
+
+
+def test_malformed_zone_from_the_server_falls_back_and_reports_it():
+    offset, problem = read_well_offset(lambda: "+25:00")
+    assert offset is None
+    assert isinstance(problem, ValueError)
+    assert "+25:00" in str(problem)
+
+
+@pytest.mark.parametrize("raw", ["GMT", "-06"])
+def test_unreadable_zone_text_is_reported_not_silent(raw):
+    offset, problem = read_well_offset(lambda: raw)
+    assert offset is None and problem is not None

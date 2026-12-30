@@ -25,9 +25,13 @@ def read_well_offset(read: Callable[[], Optional[str]]) -> Tuple[Optional[int], 
     en ambos casos se usa la zona del equipo; el error permite avisar al operador.
     """
     try:
-        return parse_offset_minutes(read()), None
+        text = read()
+        offset = parse_offset_minutes(text)
     except Exception as exc:  # lectura de apoyo: nunca debe detener la transmisión
         return None, exc
+    if text and offset is None:  # zona presente pero que no cumple el esquema: avisar, no ignorar
+        return None, ValueError(f"zona no válida en el servidor: {text!r}")
+    return offset, None
 
 
 class WellService:
