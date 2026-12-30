@@ -224,7 +224,11 @@ Los lotes siguientes se detallan cuando empiezan, con la misma estructura que L1
 
 **Falsos positivos descartados:** los métodos de eventos de Qt (`mousePressEvent`, `wheelEvent`, `createEditor`, `setEditorData`, `setModelData`) los llama Qt por nombre. `facts_text`, `issues_text`, `text_at` y `subset` sí se usan (en `tests/` o en la app), y vulture no lo detecta por eso.
 
-**Decisión pendiente (no se toca sin aprobación):** L7-01 y L7-07 son cambios grandes o de comportamiento. Los hallazgos C (L7-04 a L7-06) se pueden borrar en un solo commit cuando se apruebe.
+**Decisiones tomadas (2026-12-30):**
+- L7-07: se elimina el campo `Fix.needs_server` y se quita de sus tres usos. Sin cambio de flujo: nada lo leía.
+- L7-04, L7-05, L7-06: borrados (`migrate_profile`, `WITS0_TIME_CODES`, `last_fix`). Suite en verde.
+- L7-01 y L7-02: quedan para un lote aparte, con pruebas de cada regla como red antes de refactorizar.
+- L6-02: sin simulación TCP; el transporte ya tiene pruebas unitarias y la prueba live cubre el resto en Windows.
 
 ---
 

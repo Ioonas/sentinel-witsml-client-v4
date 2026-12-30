@@ -39,7 +39,6 @@ class Fix:
     id: str
     label: str
     description: str
-    needs_server: bool = False  # crear padres, agregar curvas…: la ejecuta la aplicación con confirmación
 
 
 @dataclass
@@ -245,7 +244,7 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
                 parents.append(f"wellbore {obj.get('uidWellbore')}")
             d.findings.append("El servidor no encontró " + " o ".join(parents) + ".")
             d.fixes.append(Fix("create_parents", "Crear el pozo o wellbore que falta…",
-                               "Crea en el servidor el padre que falta y vuelve a enviar.", needs_server=True))
+                               "Crea en el servidor el padre que falta y vuelve a enviar."))
     if ctx.code in (-456, -1006) and rows:
         d.findings.append(f"El lote trae {_plural(len(rows), 'fila', 'filas')} de {len(mnemonics)} curvas.")
         d.fixes.append(Fix("split", "Partir en lotes más chicos", "Envía el mismo contenido en varios lotes."))
@@ -400,8 +399,7 @@ def diagnose_rows(code: int, message: str, mnemonics: Sequence[str], rows: Rows)
         d.title = "Faltan curvas en el log"
         d.explanation = ("El log del servidor no tiene algunas curvas del perfil. Se pueden agregar al log y seguir "
                          "enviando.")
-        d.fixes.append(Fix("add_curves", "Agregar las curvas al log", "UpdateInStore con su logCurveInfo.",
-                           needs_server=True))
+        d.fixes.append(Fix("add_curves", "Agregar las curvas al log", "UpdateInStore con su logCurveInfo."))
     return d
 
 

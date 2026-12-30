@@ -82,10 +82,6 @@ def migrate_channel(c: ChannelMapping) -> ChannelMapping:
     return c
 
 
-def migrate_profile(p: "MappingProfile") -> "MappingProfile":
-    return replace(p, channels=[migrate_channel(c) for c in p.channels])
-
-
 @dataclass
 class MappingProfile:
     name: str

@@ -241,7 +241,6 @@ class AuditDetailDialog(QDialog):
         else:
             accepted = FixPreviewDialog(self, result, ctx.xml_in, self._target()).exec()
         if accepted:
-            self.last_fix = result
             self.diagnosis.show_result("Reenviando…", True)
             self.fixer.resend(self.entry.server, result.operation, self.entry.object_type,
                               result.batches or [result.xml_in], result.options_in, self._sent)

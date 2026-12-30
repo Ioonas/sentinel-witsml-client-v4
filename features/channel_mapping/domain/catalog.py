@@ -187,9 +187,6 @@ _LEGACY: Dict[str, Tuple[str, str, str]] = {
     "1899": ('TIME', 's', ''),
 }
 
-# Códigos que el cliente anterior trataba como canales de tiempo.
-WITS0_TIME_CODES = frozenset(['0119', '0141', '0199', '0238', '0738', '1119', '1219', '1719', '1899'])
-
 # Perfiles de servicio: nombre → [(código, mnemónico, unidad, descripción)]
 SERVICE_PROFILES: Dict[str, List[Tuple[str, str, str, str]]] = {
     'Flex (Canales sin estándar)': [
