@@ -1,0 +1,537 @@
+{
+ "http_401": {
+  "diagnosis": {
+   "code": 0,
+   "title": "Contraseña rechazada",
+   "explanation": "El servidor no aceptó la cuenta o la contraseña. Escribe la contraseña correcta; después de 5 intentos fallidos seguidos la cuenta se bloquea 15 minutos.",
+   "findings": [],
+   "fixes": [
+    {
+     "id": "password",
+     "label": "Escribir la contraseña…",
+     "description": "Abre el diálogo de contraseña de ese servidor."
+    }
+   ]
+  },
+  "fixes": {
+   "password": {
+    "error": "ValueError",
+    "message": "El XML no se puede leer."
+   }
+  }
+ },
+ "http_429": {
+  "diagnosis": {
+   "code": 0,
+   "title": "Servidor ocupado",
+   "explanation": "El servidor pidió esperar. Los envíos de las fuentes se reintentan solos; un reenvío manual conviene hacerlo en unos minutos.",
+   "findings": [],
+   "fixes": []
+  },
+  "fixes": {}
+ },
+ "sin_respuesta": {
+  "diagnosis": {
+   "code": 0,
+   "title": "Sin respuesta del servidor",
+   "explanation": "No hubo respuesta (ConnectError: sin red). Revisa la red o el estado del servidor en Transmisión; el XML enviado está guardado para reenviarlo cuando vuelva la conexión.",
+   "findings": [],
+   "fixes": []
+  },
+  "fixes": {}
+ },
+ "fuera_de_orden": {
+  "diagnosis": {
+   "code": -1056,
+   "title": "Filas fuera de orden",
+   "explanation": "Las filas deben ir ordenadas por el índice en la dirección del log, sin repetir índices.",
+   "findings": [
+    "1 salto de orden; el primero: 101 viene después de 102."
+   ],
+   "fixes": [
+    {
+     "id": "sort_rows",
+     "label": "Ordenar las filas",
+     "description": "Ordena por índice y quita los índices repetidos."
+    }
+   ]
+  },
+  "fixes": {
+   "sort_rows": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>100,1</data><data>101,3</data><data>102,4</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "2 filas reordenadas · 1 fila duplicada quitada",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>100,1</data><data>101,3</data><data>102,4</data></logData></log></logs>"
+    ]
+   }
+  }
+ },
+ "columnas_de_mas": {
+  "diagnosis": {
+   "code": -1051,
+   "title": "Filas con valores de más o de menos",
+   "explanation": "Cada fila debe tener tantos valores como curvas en mnemonicList.",
+   "findings": [
+    "2 filas tienen un número de valores distinto de las 2 curvas (índices 101, 102)."
+   ],
+   "fixes": [
+    {
+     "id": "drop_bad_rows",
+     "label": "Quitar esas filas",
+     "description": "Envía solo las filas completas."
+    }
+   ]
+  },
+  "fixes": {
+   "drop_bad_rows": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>100,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "2 filas quitadas",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>100,1</data></logData></log></logs>"
+    ]
+   }
+  }
+ },
+ "unidad_desconocida": {
+  "diagnosis": {
+   "code": -443,
+   "title": "Unidad desconocida",
+   "explanation": "La unidad no está en el diccionario de unidades WITSML.",
+   "findings": [
+    "la unidad «ft/hr» no está en el diccionario WITSML; la más parecida es «ft/h»."
+   ],
+   "fixes": [
+    {
+     "id": "replace_units",
+     "label": "Usar las unidades sugeridas",
+     "description": "Reemplaza cada unidad desconocida por la sugerida en todo el XML."
+    }
+   ]
+  },
+  "fixes": {
+   "replace_units": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/h</unitList><data>100,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "Unidades: ft/hr → ft/h.",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/h</unitList><data>100,1</data></logData></log></logs>"
+    ]
+   }
+  }
+ },
+ "unitlist_desde_curvas": {
+  "diagnosis": {
+   "code": -452,
+   "title": "unitList no coincide con las curvas",
+   "explanation": "Las unidades de unitList deben ser las de cada curva en logCurveInfo, en el mismo orden.",
+   "findings": [
+    "Además: 1 salto de orden; el primero: 11 viene después de 12.",
+    "unitList no coincide con las curvas: ROPA: ft/h → m/h."
+   ],
+   "fixes": [
+    {
+     "id": "all",
+     "label": "Corregir todo",
+     "description": "Aplica, en orden: ordenar las filas, rearmar unitlist desde las curvas."
+    },
+    {
+     "id": "sort_rows",
+     "label": "Ordenar las filas",
+     "description": "Ordena por índice y quita los índices repetidos."
+    },
+    {
+     "id": "rebuild_unitlist",
+     "label": "Rearmar unitList desde las curvas",
+     "description": "Toma la unidad de cada curva de logCurveInfo."
+    }
+   ]
+  },
+  "fixes": {
+   "all": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><name>x</name><logCurveInfo uid=\"DMEA\"><mnemonic>DMEA</mnemonic><unit>m</unit></logCurveInfo><logCurveInfo uid=\"ROPA\"><mnemonic>ROPA</mnemonic><unit>m/h</unit></logCurveInfo><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>10,1</data><data>11,1</data><data>12,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "AddToStore",
+    "summary": "2 filas reordenadas · unitList rearmada con las unidades de las curvas.",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><name>x</name><logCurveInfo uid=\"DMEA\"><mnemonic>DMEA</mnemonic><unit>m</unit></logCurveInfo><logCurveInfo uid=\"ROPA\"><mnemonic>ROPA</mnemonic><unit>m/h</unit></logCurveInfo><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>10,1</data><data>11,1</data><data>12,1</data></logData></log></logs>"
+    ]
+   },
+   "sort_rows": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><name>x</name><logCurveInfo uid=\"DMEA\"><mnemonic>DMEA</mnemonic><unit>m</unit></logCurveInfo><logCurveInfo uid=\"ROPA\"><mnemonic>ROPA</mnemonic><unit>m/h</unit></logCurveInfo><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/h</unitList><data>10,1</data><data>11,1</data><data>12,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "AddToStore",
+    "summary": "2 filas reordenadas",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><name>x</name><logCurveInfo uid=\"DMEA\"><mnemonic>DMEA</mnemonic><unit>m</unit></logCurveInfo><logCurveInfo uid=\"ROPA\"><mnemonic>ROPA</mnemonic><unit>m/h</unit></logCurveInfo><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/h</unitList><data>10,1</data><data>11,1</data><data>12,1</data></logData></log></logs>"
+    ]
+   },
+   "rebuild_unitlist": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><name>x</name><logCurveInfo uid=\"DMEA\"><mnemonic>DMEA</mnemonic><unit>m</unit></logCurveInfo><logCurveInfo uid=\"ROPA\"><mnemonic>ROPA</mnemonic><unit>m/h</unit></logCurveInfo><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>10,1</data><data>12,1</data><data>11,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "AddToStore",
+    "summary": "unitList rearmada con las unidades de las curvas.",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><name>x</name><logCurveInfo uid=\"DMEA\"><mnemonic>DMEA</mnemonic><unit>m</unit></logCurveInfo><logCurveInfo uid=\"ROPA\"><mnemonic>ROPA</mnemonic><unit>m/h</unit></logCurveInfo><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>10,1</data><data>12,1</data><data>11,1</data></logData></log></logs>"
+    ]
+   }
+  }
+ },
+ "unitlist_sin_curvas": {
+  "diagnosis": {
+   "code": -452,
+   "title": "unitList no coincide con las curvas",
+   "explanation": "Las unidades de unitList deben ser las de cada curva en logCurveInfo, en el mismo orden.",
+   "findings": [
+    "El XML no trae logCurveInfo: revisa en el perfil de mapeo que la unidad de cada canal sea la misma que la de la curva en el log del servidor."
+   ],
+   "fixes": []
+  },
+  "fixes": {}
+ },
+ "unitlist_desde_mensaje": {
+  "diagnosis": {
+   "code": -452,
+   "title": "unitList no coincide con las curvas",
+   "explanation": "Las unidades de unitList deben ser las de cada curva en logCurveInfo, en el mismo orden.",
+   "findings": [
+    "Además: 1 salto de orden; el primero: 11 viene después de 12.",
+    "unitList no coincide con las curvas: ROPA: m/h → min/m."
+   ],
+   "fixes": [
+    {
+     "id": "all",
+     "label": "Corregir todo",
+     "description": "Aplica, en orden: ordenar las filas, rearmar unitlist desde las curvas."
+    },
+    {
+     "id": "sort_rows",
+     "label": "Ordenar las filas",
+     "description": "Ordena por índice y quita los índices repetidos."
+    },
+    {
+     "id": "rebuild_unitlist",
+     "label": "Rearmar unitList desde las curvas",
+     "description": "Toma la unidad de cada curva de logCurveInfo."
+    }
+   ]
+  },
+  "fixes": {
+   "all": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,min/m</unitList><data>10,1</data><data>11,1</data><data>12,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "2 filas reordenadas · unitList rearmada con las unidades de las curvas.",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,min/m</unitList><data>10,1</data><data>11,1</data><data>12,1</data></logData></log></logs>"
+    ]
+   },
+   "sort_rows": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>10,1</data><data>11,1</data><data>12,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "2 filas reordenadas",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>10,1</data><data>11,1</data><data>12,1</data></logData></log></logs>"
+    ]
+   },
+   "rebuild_unitlist": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,min/m</unitList><data>10,1</data><data>12,1</data><data>11,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "unitList rearmada con las unidades de las curvas.",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,min/m</unitList><data>10,1</data><data>12,1</data><data>11,1</data></logData></log></logs>"
+    ]
+   }
+  }
+ },
+ "intervalo_invertido": {
+  "diagnosis": {
+   "code": -1058,
+   "title": "Tope mayor que la base",
+   "explanation": "En un intervalo del mudLog el tope (mdTop) no puede ser mayor que la base (mdBottom).",
+   "findings": [
+    "Intervalo G1: tope 30 mayor que la base 20."
+   ],
+   "fixes": [
+    {
+     "id": "swap_top_bottom",
+     "label": "Invertir tope y base",
+     "description": "En los intervalos señalados."
+    }
+   ]
+  },
+  "fixes": {
+   "swap_top_bottom": {
+    "xml_in": "<mudLogs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><mudLog uidWell=\"W\" uidWellbore=\"B\" uid=\"M\"><geologyInterval uid=\"G1\"><mdTop uom=\"m\">20</mdTop><mdBottom uom=\"m\">30</mdBottom></geologyInterval></mudLog></mudLogs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "Tope y base invertidos en G1.",
+    "batches": [
+     "<mudLogs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><mudLog uidWell=\"W\" uidWellbore=\"B\" uid=\"M\"><geologyInterval uid=\"G1\"><mdTop uom=\"m\">20</mdTop><mdBottom uom=\"m\">30</mdBottom></geologyInterval></mudLog></mudLogs>"
+    ]
+   }
+  }
+ },
+ "ya_existe": {
+  "diagnosis": {
+   "code": -405,
+   "title": "El objeto ya existe",
+   "explanation": "Ya hay un objeto del mismo tipo con esos UID en el servidor.",
+   "findings": [],
+   "fixes": [
+    {
+     "id": "send_as_update",
+     "label": "Enviar como actualización",
+     "description": "El objeto ya existe: se actualiza con los mismos datos."
+    }
+   ]
+  },
+  "fixes": {
+   "send_as_update": {
+    "xml_in": "<wells xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><well uid=\"W\"><name>Pozo</name></well></wells>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "Se envía como actualización.",
+    "batches": [
+     "<wells xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><well uid=\"W\"><name>Pozo</name></well></wells>"
+    ]
+   }
+  }
+ },
+ "no_existe_con_cabecera": {
+  "diagnosis": {
+   "code": -433,
+   "title": "El objeto no existe",
+   "explanation": "No hay un objeto con esos UID en el servidor para actualizarlo.",
+   "findings": [],
+   "fixes": [
+    {
+     "id": "send_as_add",
+     "label": "Enviar como alta",
+     "description": "El objeto no existe: se crea con estos datos."
+    }
+   ]
+  },
+  "fixes": {
+   "send_as_add": {
+    "xml_in": "<wells xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><well uid=\"W\"><name>Pozo</name></well></wells>",
+    "options_in": "",
+    "operation": "AddToStore",
+    "summary": "Se envía como alta.",
+    "batches": [
+     "<wells xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><well uid=\"W\"><name>Pozo</name></well></wells>"
+    ]
+   }
+  }
+ },
+ "no_existe_sin_cabecera": {
+  "diagnosis": {
+   "code": -433,
+   "title": "El objeto no existe",
+   "explanation": "No hay un objeto con esos UID en el servidor para actualizarlo.",
+   "findings": [
+    "El XML es un lote de datos sin cabecera: hay que crear el objeto primero (por ejemplo, eligiendo «Log nuevo» en el destino)."
+   ],
+   "fixes": []
+  },
+  "fixes": {}
+ },
+ "padre_faltante": {
+  "diagnosis": {
+   "code": -481,
+   "title": "Falta el objeto padre",
+   "explanation": "El pozo o el wellbore al que pertenece el objeto no existe en el servidor.",
+   "findings": [
+    "El servidor no encontró pozo W o wellbore B."
+   ],
+   "fixes": [
+    {
+     "id": "create_parents",
+     "label": "Crear el pozo o wellbore que falta…",
+     "description": "Crea en el servidor el padre que falta y vuelve a enviar."
+    }
+   ]
+  },
+  "fixes": {
+   "create_parents": {
+    "error": "ValueError",
+    "message": "Corrección desconocida: create_parents"
+   }
+  }
+ },
+ "demasiados_datos": {
+  "diagnosis": {
+   "code": -456,
+   "title": "Demasiados datos en un envío",
+   "explanation": "El lote supera maxDataNodes o maxDataPoints del servidor.",
+   "findings": [
+    "El lote trae 25 filas de 2 curvas."
+   ],
+   "fixes": [
+    {
+     "id": "split",
+     "label": "Partir en lotes más chicos",
+     "description": "Envía el mismo contenido en varios lotes."
+    }
+   ]
+  },
+  "fixes": {
+   "split": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>0,1</data><data>1,1</data><data>2,1</data><data>3,1</data><data>4,1</data><data>5,1</data><data>6,1</data><data>7,1</data><data>8,1</data><data>9,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "3 lotes de hasta 10 filas.",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>0,1</data><data>1,1</data><data>2,1</data><data>3,1</data><data>4,1</data><data>5,1</data><data>6,1</data><data>7,1</data><data>8,1</data><data>9,1</data></logData></log></logs>",
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>10,1</data><data>11,1</data><data>12,1</data><data>13,1</data><data>14,1</data><data>15,1</data><data>16,1</data><data>17,1</data><data>18,1</data><data>19,1</data></logData></log></logs>",
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>20,1</data><data>21,1</data><data>22,1</data><data>23,1</data><data>24,1</data></logData></log></logs>"
+    ]
+   }
+  }
+ },
+ "opciones_desconocidas": {
+  "diagnosis": {
+   "code": -440,
+   "title": "Opción desconocida",
+   "explanation": "OptionsIn trae una palabra clave que el servidor no reconoce.",
+   "findings": [
+    "OptionsIn enviado: «compressionMethod=gzip;x=1»."
+   ],
+   "fixes": [
+    {
+     "id": "drop_options",
+     "label": "Reenviar sin OptionsIn",
+     "description": "Quita las opciones que el servidor no acepta."
+    }
+   ]
+  },
+  "fixes": {
+   "drop_options": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>1,2</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "Se quita OptionsIn «compressionMethod=gzip;x=1».",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>1,2</data></logData></log></logs>"
+    ]
+   }
+  }
+ },
+ "borrado_con_dependientes": {
+  "diagnosis": {
+   "code": -432,
+   "title": "Tiene objetos que dependen de él",
+   "explanation": "El servidor no borra en cascada: hay que borrar primero los objetos hijos.",
+   "findings": [],
+   "fixes": []
+  },
+  "fixes": {}
+ },
+ "codigo_desconocido": {
+  "diagnosis": {
+   "code": -9999,
+   "title": "Error -9999",
+   "explanation": "algo",
+   "findings": [],
+   "fixes": []
+  },
+  "fixes": {}
+ },
+ "xml_ilegible": {
+  "diagnosis": {
+   "code": -1001,
+   "title": "Error del servidor al guardar",
+   "explanation": "El servidor no pudo guardar los datos. Si se repite, avisa al administrador del DataStore con el ID de correlación.",
+   "findings": [
+    "El XML guardado no se puede leer; solo se muestra la explicación."
+   ],
+   "fixes": []
+  },
+  "fixes": {}
+ },
+ "todo_junto": {
+  "diagnosis": {
+   "code": -1056,
+   "title": "Filas fuera de orden",
+   "explanation": "Las filas deben ir ordenadas por el índice en la dirección del log, sin repetir índices.",
+   "findings": [
+    "1 salto de orden; el primero: 99 viene después de 100.",
+    "Además: la unidad «ft/hr» no está en el diccionario WITSML; la más parecida es «ft/h»."
+   ],
+   "fixes": [
+    {
+     "id": "all",
+     "label": "Corregir todo",
+     "description": "Aplica, en orden: ordenar las filas, usar las unidades sugeridas."
+    },
+    {
+     "id": "sort_rows",
+     "label": "Ordenar las filas",
+     "description": "Ordena por índice y quita los índices repetidos."
+    },
+    {
+     "id": "replace_units",
+     "label": "Usar las unidades sugeridas",
+     "description": "Reemplaza cada unidad desconocida por la sugerida en todo el XML."
+    }
+   ]
+  },
+  "fixes": {
+   "all": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/h</unitList><data>99,2</data><data>100,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "2 filas reordenadas · Unidades: ft/hr → ft/h.",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/h</unitList><data>99,2</data><data>100,1</data></logData></log></logs>"
+    ]
+   },
+   "sort_rows": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/hr</unitList><data>99,2</data><data>100,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "2 filas reordenadas",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/hr</unitList><data>99,2</data><data>100,1</data></logData></log></logs>"
+    ]
+   },
+   "replace_units": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/h</unitList><data>100,1</data><data>99,2</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "Unidades: ft/hr → ft/h.",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,ft/h</unitList><data>100,1</data><data>99,2</data></logData></log></logs>"
+    ]
+   }
+  }
+ },
+ "unitlist_y_orden": {
+  "diagnosis": {
+   "code": -452,
+   "title": "unitList no coincide con las curvas",
+   "explanation": "Las unidades de unitList deben ser las de cada curva en logCurveInfo, en el mismo orden.",
+   "findings": [
+    "El XML no trae logCurveInfo: revisa en el perfil de mapeo que la unidad de cada canal sea la misma que la de la curva en el log del servidor."
+   ],
+   "fixes": []
+  },
+  "fixes": {
+   "all": {
+    "xml_in": "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>11,1</data><data>12,1</data></logData></log></logs>",
+    "options_in": "",
+    "operation": "UpdateInStore",
+    "summary": "",
+    "batches": [
+     "<logs xmlns=\"http://www.witsml.org/schemas/1series\" version=\"1.4.1.1\"><log uidWell=\"W\" uidWellbore=\"B\" uid=\"L\"><logData><mnemonicList>DMEA,ROPA</mnemonicList><unitList>m,m/h</unitList><data>11,1</data><data>12,1</data></logData></log></logs>"
+    ]
+   }
+  }
+ }
+}
