@@ -1,0 +1,280 @@
+# Reglas obligatorias de estilo visual y UI
+## Sentinel-WITSML Client — Industrial Slate Design System
+
+### 1. Objetivo y alcance
+
+Todo elemento visual nuevo, modificado o refactorizado de Sentinel-WITSML Client debe respetar el sistema de diseño **Industrial Slate** definido para la aplicación.
+
+Estas reglas se aplican a todas las interfaces desarrolladas con PySide6/Qt, incluyendo:
+
+- Ventanas principales y secundarias.
+- Paneles de navegación y barras de herramientas.
+- Botones, campos de entrada, selectores y menús.
+- Tablas, encabezados, filtros y delegados personalizados.
+- Tarjetas, indicadores de estado, alertas y notificaciones.
+- Diálogos, formularios, asistentes y pantallas de configuración.
+- Indicadores de telemetría, profundidad, transmisión y conectividad.
+- Pantallas de inicio, carga y presentación.
+- Iconos, gráficos, etiquetas, tooltips y estados interactivos.
+
+**Regla principal:** ningún componente nuevo debe introducir un estilo visual independiente cuando exista un patrón, token o componente reutilizable en el sistema de diseño.
+
+### 2. Jerarquía de cumplimiento
+
+Antes de implementar una interfaz, sigue este orden de prioridad:
+
+1. Reutilizar un componente existente que resuelva la necesidad.
+2. Extender un componente existente sin romper su comportamiento.
+3. Crear un componente reutilizable siguiendo los patrones existentes.
+4. Introducir un patrón visual nuevo únicamente cuando no exista una alternativa adecuada y la necesidad esté justificada.
+
+No dupliques componentes, estilos ni lógica visual que ya estén centralizados.
+
+Si una solicitud entra en conflicto con estas reglas, conserva el sistema de diseño y explica la incompatibilidad antes de introducir una excepción.
+
+### 3. Paleta oficial: Industrial Slate
+
+Utiliza los siguientes valores como tokens iniciales de referencia. La implementación debe consultar la fuente central de tokens del proyecto, en lugar de volver a definir los colores en cada archivo.
+
+#### Tema oscuro
+
+- Fondo principal: `#202B36`
+- Superficies secundarias: `#293744`
+- Superficies elevadas y estados alternos: `#334454`
+- Bordes y separadores: `#435361`
+- Texto principal: `#EDF2F6`
+- Texto secundario: `#B3C0CB`
+- Texto auxiliar y deshabilitado: `#93A0AC`
+- Acento industrial / acción primaria: `#397C91`
+- Foco visible y acento interactivo: `#70B5C8`
+
+#### Tema claro
+
+- Fondo principal: `#F1F3F2`
+- Superficies y tarjetas: `#FFFFFF`
+- Texto principal: `#202B36`
+- Texto secundario: `#475569`
+- Acento industrial: `#397C91`
+- Selección suave: `#DCE8EB`
+
+#### Colores semánticos
+
+Usa los colores semánticos definidos centralmente para comunicar estados reales del sistema:
+
+- **Éxito:** operación completada correctamente.
+- **Advertencia:** condición que requiere atención.
+- **Error:** operación fallida o condición crítica.
+- **Información:** mensajes informativos.
+- **Pendiente:** operación en espera o estado aún no confirmado.
+- **Telemetría activa:** recepción reciente y confirmada de datos.
+- **Telemetría obsoleta:** datos recibidos anteriormente, sin actualización reciente.
+- **Desconocido:** no existe evidencia suficiente para determinar el estado.
+
+Los colores semánticos deben tener combinaciones de fondo y primer plano legibles en ambos temas. No reutilices el mismo color para representar estados distintos cuando ello pueda inducir a error.
+
+Los valores de esta sección son referencias del diseño. Si el repositorio ya contiene tokens oficiales aprobados, inspecciónalos y armoniza la implementación antes de sustituirlos.
+
+### 4. Prohibido introducir estilos arbitrarios
+
+No hagas lo siguiente:
+
+- Introducir nuevos colores hexadecimales directamente en widgets.
+- Crear hojas QSS independientes con paletas diferentes.
+- Aplicar estilos inline repetidos mediante `setStyleSheet()`.
+- Usar colores semánticos para decoración sin significado funcional.
+- Mezclar estilos de botones, bordes, radios o tipografías entre módulos.
+- Crear excepciones visuales locales para resolver problemas que corresponden al tema global.
+- Usar emojis como iconos permanentes de la interfaz si existe un icono adecuado en el catálogo del proyecto.
+- Añadir sombras, degradados, animaciones o efectos decorativos sin justificación funcional y coherencia con Industrial Slate.
+
+Las excepciones deben ser explícitas, limitadas y justificadas. Por ejemplo, una visualización de telemetría puede requerir colores específicos para diferenciar canales, pero estos deben definirse como tokens especializados y documentados.
+
+### 5. Arquitectura de estilos
+
+Antes de crear nuevos estilos, inspecciona la estructura real del repositorio e identifica los mecanismos existentes para gestionar el tema.
+
+Cuando sea compatible con la arquitectura actual, utiliza estas responsabilidades:
+
+- **Design tokens:** colores, tipografía, espaciado, radios, tamaños y dimensiones.
+- **ThemeManager:** carga, aplica y actualiza el tema de la aplicación.
+- **QSS:** estilos compartidos para widgets Qt.
+- **Componentes reutilizables:** comportamiento y presentación de controles comunes.
+- **Registro de iconos:** nombres, tamaños y colores de los iconos.
+- **Delegados personalizados:** presentación especializada de tablas y visualizaciones.
+- **Colores semánticos:** representación consistente de estados del sistema.
+
+No crees una segunda infraestructura de temas si ya existe una equivalente. Adapta estas responsabilidades a la estructura actual del proyecto.
+
+Los componentes deben obtener los valores visuales desde la infraestructura compartida. Si un valor cambia en el sistema de diseño, los componentes relacionados deben reflejar el cambio sin tener que editar múltiples archivos de forma manual.
+
+### 6. Reglas de componentes
+
+#### Botones
+
+- Diferencia claramente acciones primarias, secundarias, de navegación y destructivas.
+- Mantén tamaños, rellenos, radios y estados interactivos consistentes.
+- Define estados normal, hover, presionado, enfocado y deshabilitado.
+- No uses el color de error para una acción normal de detener una transmisión, salvo que el diseño aprobado lo establezca.
+- Las acciones destructivas deben ser reconocibles y solicitar confirmación cuando corresponda.
+
+#### Campos y selectores
+
+- Utiliza el mismo estilo para `QLineEdit`, `QComboBox`, `QSpinBox`, `QDoubleSpinBox` y controles equivalentes.
+- Define estados normal, enfocado, inválido y deshabilitado.
+- Conserva el soporte de validación, limpieza y accesibilidad existente.
+- No elimines indicadores de error ni mensajes de validación para simplificar el diseño.
+
+#### Tablas
+
+- Mantén coherencia en encabezados, filas alternas, selección, bordes y tipografía.
+- Asegura que los estados seleccionados sean visibles sin ocultar información importante.
+- Conserva el ordenamiento, filtrado, selección, actualización y delegados existentes.
+- Los indicadores de telemetría deben diferenciar visualmente los estados activos, obsoletos y desconocidos.
+- No reemplaces un delegado especializado por un widget genérico sin comprobar el impacto en rendimiento y comportamiento.
+
+#### Tarjetas y paneles
+
+- Utiliza superficies, bordes y espaciado coherentes.
+- Mantén una jerarquía visual clara entre título, contenido, metadatos y acciones.
+- Evita anidar tarjetas innecesariamente o añadir bordes a todos los elementos.
+- No sacrifiques densidad de información útil en favor de espacios decorativos.
+
+#### Diálogos y notificaciones
+
+- Conserva el lenguaje visual de la ventana principal.
+- Utiliza títulos y mensajes claros.
+- Distingue las notificaciones informativas de las advertencias y errores.
+- Las confirmaciones deben describir la consecuencia de la acción.
+- Respeta el comportamiento modal o no modal requerido por el caso de uso.
+
+### 7. Iconografía
+
+Utiliza el registro central de iconos del proyecto. Si QtAwesome está instalado y forma parte de la solución aprobada, reutilízalo para los iconos compatibles.
+
+Reglas:
+
+- No inventes nombres de iconos sin comprobar que existen en la versión instalada.
+- Evita mezclar emojis, caracteres Unicode decorativos y diferentes bibliotecas de iconos sin una razón técnica.
+- Mantén tamaños visuales coherentes según la función del control.
+- Usa iconos reconocibles para acciones habituales y tooltips cuando el significado no sea evidente.
+- Los iconos de estado deben comunicar información y no depender únicamente del color.
+- No sustituyas iconos existentes de forma masiva sin verificar sus significados y asociaciones con las acciones.
+
+### 8. Espaciado, dimensiones y tipografía
+
+Utiliza tokens compartidos para márgenes, separaciones, alturas, tamaños de iconos, radios y tipografía.
+
+Como referencia inicial, conserva la densidad compacta propia de una aplicación industrial:
+
+- Separación entre controles: aproximadamente 6–8 px.
+- Márgenes internos de paneles: aproximadamente 4–10 px, según el contexto.
+- Radios de controles: aproximadamente 4–6 px.
+- Radios de tarjetas: aproximadamente 6–8 px.
+- Radios de filtros tipo píldora: aproximadamente 14 px.
+
+Estos valores no deben aplicarse mecánicamente a todos los componentes. Consulta los componentes existentes y los tokens aprobados antes de introducir dimensiones nuevas.
+
+Prioriza legibilidad, densidad de información y consistencia. No cambies tamaños o proporciones de controles sin considerar las resoluciones y el escalado de pantalla.
+
+### 9. Comportamiento y compatibilidad
+
+La migración visual no debe alterar la lógica de negocio ni el comportamiento funcional de la aplicación.
+
+Al modificar un componente, conserva:
+
+- Señales y slots de Qt.
+- Nombres y contratos públicos utilizados por otros módulos.
+- Validaciones y reglas de negocio.
+- Accesibilidad y navegación por teclado.
+- Compatibilidad con las versiones de Python y PySide6 del proyecto.
+- Rendimiento de tablas y visualizaciones de telemetría.
+- Actualización en tiempo real de valores e indicadores.
+- Gestión de errores y estados de conexión.
+- Compatibilidad con los temas claro y oscuro, si ambos están implementados.
+
+No refactorices módulos ajenos al alcance de una tarea visual salvo que sea necesario y esté justificado.
+
+### 10. Adaptación automática de nuevos elementos
+
+Cada vez que crees un nuevo widget, formulario, panel o ventana:
+
+1. Inspecciona componentes similares existentes.
+2. Identifica los tokens y estilos que corresponden.
+3. Reutiliza componentes y mecanismos de tema disponibles.
+4. Implementa el elemento sin introducir colores o dimensiones duplicados.
+5. Comprueba su apariencia en los estados normal, hover, enfocado, deshabilitado, seleccionado y error, según corresponda.
+6. Verifica su comportamiento con el tema activo y con el cambio de tema, si existe.
+7. Comprueba que no afecte a los componentes cercanos ni sobrescriba estilos globales.
+8. Añade o actualiza pruebas cuando el componente tenga comportamiento relevante.
+9. Documenta cualquier excepción necesaria.
+
+No basta con que el componente tenga una apariencia similar: debe estar integrado en el sistema de diseño compartido.
+
+### 11. Reglas para hojas QSS
+
+- Prefiere reglas compartidas y selectores específicos.
+- Evita selectores excesivamente generales que afecten widgets no relacionados.
+- No sobrescribas repetidamente una propiedad en diferentes hojas de estilo sin documentar la precedencia.
+- Comprueba los estados de Qt, incluidos `:hover`, `:pressed`, `:focus`, `:disabled` y `:checked`, cuando sean aplicables.
+- No dependas de estilos inline locales para corregir errores del tema global.
+- Valida que los estilos de menús, tooltips, tablas y diálogos no hereden colores ilegibles.
+- Si el proyecto carga QSS dinámicamente, respeta su ciclo de carga y actualización.
+
+### 12. Accesibilidad y contraste
+
+- El texto debe ser legible sobre todas las superficies.
+- No comuniques errores, éxito o conectividad exclusivamente mediante color.
+- Mantén visible el foco del teclado.
+- Conserva nombres accesibles y tooltips para controles con iconos sin texto.
+- Evita texto demasiado pequeño o estados con contraste insuficiente.
+- Valida las combinaciones reales de primer plano y fondo; no des por garantizado el contraste por utilizar los colores de la paleta.
+
+### 13. Procedimiento obligatorio de trabajo para Gemini
+
+Antes de modificar código:
+
+1. Resume qué componentes y archivos están involucrados.
+2. Identifica qué patrones existentes se pueden reutilizar.
+3. Indica qué tokens o componentes compartidos utilizarás.
+4. Delimita el alcance para evitar cambios innecesarios.
+
+Durante la implementación:
+
+1. Realiza cambios pequeños y coherentes.
+2. Evita duplicar estilos.
+3. Mantén intacta la lógica no relacionada con la tarea.
+4. No introduzcas dependencias nuevas sin una necesidad técnica justificada.
+5. No inventes rutas, clases, métodos o nombres de iconos: inspecciona el repositorio.
+
+Después de implementar:
+
+1. Ejecuta las pruebas relevantes disponibles.
+2. Comprueba errores de importación y de inicialización de la interfaz.
+3. Revisa la apariencia y los estados interactivos.
+4. Verifica el tema y los estilos globales.
+5. Resume archivos modificados, decisiones de diseño, pruebas realizadas y limitaciones pendientes.
+
+Si no puedes ejecutar la aplicación gráfica en el entorno disponible, indícalo expresamente. No afirmes que la validación visual se completó si únicamente revisaste el código.
+
+### 14. Criterios de aceptación
+
+Una implementación visual se considera aceptable cuando:
+
+- Respeta la paleta y los tokens oficiales.
+- Reutiliza los componentes existentes cuando corresponde.
+- No introduce estilos arbitrarios ni duplicados.
+- Mantiene consistencia con Industrial Slate.
+- Conserva las funciones y contratos existentes.
+- Presenta correctamente los estados interactivos relevantes.
+- No genera conflictos con los estilos globales.
+- Mantiene legibilidad, accesibilidad y rendimiento razonables.
+- Incluye pruebas o verificaciones apropiadas para el alcance.
+- Documenta cualquier excepción al sistema de diseño.
+
+### 15. Instrucción permanente
+
+Estas reglas forman parte de las directrices permanentes de desarrollo visual de Sentinel-WITSML Client.
+
+**Todo nuevo elemento visual debe integrarse en Industrial Slate, no crear su propio sistema de diseño.**
+
+Ante una duda, inspecciona el código existente, reutiliza el patrón más cercano y solicita aclaración si una decisión afecta significativamente la coherencia visual o la arquitectura. No inventes excepciones ni cambies la paleta aprobada por iniciativa propia.

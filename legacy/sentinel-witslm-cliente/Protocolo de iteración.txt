@@ -1,0 +1,22 @@
+Vamos a realizar una iteración controlada.
+
+Funcionalidad: [NOMBRE]
+Objetivo: [CAMBIO CONCRETO]
+Archivos permitidos: [LISTA O "PROPONER ANTES DE MODIFICAR"]
+Criterios de aceptación: [LISTA]
+Restricciones específicas: [LISTA]
+
+Primero inspecciona el código real y presenta:
+
+1. Estado actual.
+2. Dependencias afectadas.
+3. Diseño propuesto.
+4. Archivos que se modificarán o crearán.
+5. Riesgos y estrategia de pruebas.
+6. Plan de implementación.
+
+No modifiques archivos todavía.
+
+Espera mi aprobación. Una vez aprobada la propuesta, implementa solamente el alcance acordado, ejecuta las validaciones aplicables y entrega el diff junto con los resultados reales.
+
+Si durante la implementación descubres que el alcance aprobado es insuficiente, detente y solicita autorización para ampliarlo.

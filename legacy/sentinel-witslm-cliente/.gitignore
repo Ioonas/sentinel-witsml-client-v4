@@ -1,0 +1,4 @@
+*.pyc
+/tests
+/sentinel_store.db
+/sentinel_store.db-*

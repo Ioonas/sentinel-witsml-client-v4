@@ -1,0 +1,49 @@
+Procedimiento para Añadir una Nueva Funcionalidad
+Para añadir un nuevo módulo al cliente (ejemplo: mud_logging_analytics):
+
+Crear la estructura de paquetes:
+
+Plaintext
+features/mud_logging_analytics/
+├── __init__.py
+├── domain/
+│   ├── __init__.py
+│   └── models.py
+├── ports/
+│   ├── __init__.py
+│   └── analytics_repository.py
+├── application/
+│   ├── __init__.py
+│   └── analytics_service.py
+├── adapters/
+│   ├── __init__.py
+│   └── sqlite_analytics_repo.py
+└── presentation/
+    ├── __init__.py
+    └── analytics_panel.py
+Definir el Dominio: Crear entidades puras y reglas de cálculo en domain/models.py.
+
+Declarar Puertos: Definir contratos abstractos (SPI) en ports/ para cualquier necesidad de almacenamiento o red.
+
+Implementar el Caso de Uso: Desarrollar el servicio en application/analytics_service.py recibiendo los puertos por inyección en el constructor __init__.
+
+Implementar Adaptadores de Infraestructura: Crear la persistencia concreta en adapters/.
+
+Implementar el Adaptador de Presentación: Diseñar el panel Qt en presentation/analytics_panel.py consumiendo el servicio de aplicación.
+
+Registrar en la Composición Raíz: Instanciar e inyectar el nuevo módulo en main.py y añadir la pestaña en ui/main_window.py.
+
+Escribir Pruebas: Añadir la prueba de límites AST en tests/architecture/ y pruebas unitarias en tests/unit/.
+
+
+
+Procedimiento para Modificar una Funcionalidad Existente
+Al alterar lógica o incorporar prestaciones en un módulo existente:
+Evaluar el Nivel de Impacto:
+Si cambia una regla de negocio o cálculo $\rightarrow$ Modificar exclusivamente domain/.
+Si cambia un flujo de coordinación $\rightarrow$ Modificar application/.
+Si cambia el medio de persistencia o protocolo de red $\rightarrow$ Crear o modificar un adaptador en adapters/ sin tocar domain/ ni application/.
+Si cambia el diseño visual o interacción $\rightarrow$ Modificar exclusivamente presentation/.
+Verificar Límites Arquitectónicos: Comprobar que ningún cambio en domain/ o application/ introduzca llamadas a PySide6 o controladores de base de datos.
+Ejecutar Pruebas Automatizadas: pytest -v --tb=short
+No se debe consolidar ningún commit que no obtenga el 100% de pruebas aprobadas (passed).
