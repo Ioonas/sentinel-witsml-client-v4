@@ -42,13 +42,14 @@ from features.transmission.domain.health import (
     classify,
 )
 from features.wits0_ingestion.domain.destinations import Destination, ServerConfig, effective_channels
-from shared.timefmt import local_offset
+from shared.timefmt import local_offset, parse_offset_minutes
 from features.audit.domain.entry import AuditEntry
 from features.wits0_ingestion.domain.sources import TRANSPORT_LABELS, SourceConfig, TransportKind
 from features.witsml_transmission.domain.capabilities import DataObjectCap
 from features.witsml_transmission.presentation.witsml_controller import WitsmlController, describe_error
 from shared.config_store import ConfigStore, link_servers
 from features.witsml_transmission.application.store_client import StoreClient
+from features.witsml_transmission.application.well_service import WellService
 from features.witsml_transmission.domain import objects as o
 from features.witsml_transmission.domain.models import ObjectType
 from features.witsml_transmission.domain.readers import object_ids
@@ -124,6 +125,7 @@ class Wits0Controller(QObject):
     running_changed = Signal(str, bool)
     send_state = Signal(str, object)  # fuente, dict con contadores y modo
     error = Signal(str, str)          # fuente, mensaje
+    warning = Signal(str, str)        # fuente, aviso de datos (no detiene la fuente)
     _tested = Signal(object, bool, str)  # interno: (callback, ok, mensaje) de vuelta al hilo de la interfaz
     _done = Signal(object, object)        # interno: (callback, resultado) de vuelta al hilo de la interfaz
     metrics = Signal(str, object)         # fuente, métricas en vivo (StreamMetrics.snapshot)
@@ -146,6 +148,7 @@ class Wits0Controller(QObject):
         self._not_sent_seen: Dict[str, int] = {}  # «fuente › destino» → filas no enviadas ya auditadas
         self.spool = spool            # cola en disco; None: en memoria (pruebas y monitoreo)
         self.status.connect(self._record_status)  # los mensajes del sistema quedan en la grabación
+        self.warning.connect(self._record_warning)
         self._disk_usage, self._clock = disk_usage, clock
         self._volume_level: Optional[str] = None
         self._volume_at: Optional[float] = None
@@ -757,7 +760,17 @@ class Wits0Controller(QObject):
             if review is not None:
                 review.limits = feeder.limits
 
-        return DestinationSender(dest, feeder, before_prepare=load_limits, review=review)
+        def load_zone() -> None:  # zona del pozo en el servidor; sin zona, la del equipo
+            offset = parse_offset_minutes(WellService(port).well_time_zone(dest.well))
+            feeder.utc_offset_minutes = offset
+            if review is not None:
+                review.utc_offset_minutes = offset
+
+        def before_prepare() -> None:
+            load_limits()
+            load_zone()
+
+        return DestinationSender(dest, feeder, before_prepare=before_prepare, review=review)
 
     def start(self, name: str) -> None:
         cfg = self.source(name)
@@ -841,7 +854,8 @@ class Wits0Controller(QObject):
             on_raw=lambda b: self.raw.emit(name, b.decode("latin-1")),
             on_frame=lambda f: self.frame.emit(name, f),
             on_status=lambda s, d: self.status.emit(name, s, d),
-            on_received=self._record_hook(name))
+            on_received=self._record_hook(name),
+            on_warning=lambda m: self.warning.emit(name, m))
         self._pipelines[name] = pipeline
         self._set_was_running(name, True)
         pipeline.start()
@@ -996,6 +1010,10 @@ class Wits0Controller(QObject):
             return 0
         self.flush_recording()
         return self.recording.count(name, since, datetime.now(timezone.utc))
+
+    def _record_warning(self, name: str, text: str) -> None:
+        if self.recording is not None:
+            self.recording.add_event(name, datetime.now(timezone.utc), "warning", text)
 
     def _record_status(self, name: str, state: str, detail: str) -> None:
         notice = status_notice(state, detail)

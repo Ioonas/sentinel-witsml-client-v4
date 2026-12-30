@@ -1,5 +1,5 @@
 """Casos de uso de pozo y wellbore: crear/actualizar con verificación previa y borrado de abajo hacia arriba."""
-from typing import List
+from typing import List, Optional
 
 from features.witsml_transmission.application.errors import (
     HasDependentsError,
@@ -8,12 +8,13 @@ from features.witsml_transmission.application.errors import (
 )
 from features.witsml_transmission.domain.models import ObjectType, WmlsResponse
 from features.witsml_transmission.domain.objects import query_xml, well_xml, wellbore_xml
-from features.witsml_transmission.domain.readers import object_ids
+from features.witsml_transmission.domain.readers import object_ids, well_time_zone
 from features.witsml_transmission.ports.wmls_port import WmlsPort
 
 # Objetos que dependen de un wellbore; deben borrarse antes que él.
 _WELLBORE_DEPENDENTS = (ObjectType.LOG, ObjectType.MUDLOG, ObjectType.TRAJECTORY)
 _ID_ONLY = "returnElements=id-only"
+_ZONE_ONLY = "returnElements=all"  # el pozo completo: trae timeZone
 
 
 class WellService:
@@ -35,6 +36,12 @@ class WellService:
 
     def list_wellbores(self, well_uid: str) -> List[str]:
         return self._uids(ObjectType.WELLBORE, query_xml(ObjectType.WELLBORE, well_uid=well_uid))
+
+    def well_time_zone(self, well_uid: str) -> Optional[str]:
+        """Zona horaria del pozo en el servidor, o None si no tiene una configurada."""
+        response = self._check("WMLS_GetFromStore(well)", self._port.get_from_store(
+            ObjectType.WELL, query_xml(ObjectType.WELL, uid=well_uid), _ZONE_ONLY))
+        return well_time_zone(response.xml_out)
 
     def well_exists(self, well_uid: str) -> bool:
         return well_uid in self._uids(ObjectType.WELL, query_xml(ObjectType.WELL, uid=well_uid))

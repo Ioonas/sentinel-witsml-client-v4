@@ -202,3 +202,14 @@ def trajectory_vs_azimuth(xml_out: str) -> Optional[float]:
                 return None
             return math.degrees(value) if el.get("uom") == "rad" else value
     return None
+
+
+def well_time_zone(xml_out: str) -> Optional[str]:
+    """Zona horaria configurada en el pozo ("-06:00", "Z"...), o None si no tiene una."""
+    root = _root(xml_out)
+    if root is None:
+        return None
+    for el in root:
+        if _local(el.tag) == "well":
+            return _child_text(el, "timeZone") or None
+    return None

@@ -48,6 +48,12 @@ class FrameAssembler:
         self.pending = ""
         self.max_frame_bytes = max_frame_bytes
         self.stats = AssemblerStats()
+        self._warnings: List[str] = []  # avisos de esta tanda; el pipeline los retira con drain_warnings()
+
+    def drain_warnings(self) -> List[str]:
+        """Avisos generados desde la última llamada (uno por código repetido y trama)."""
+        out, self._warnings = self._warnings, []
+        return out
 
     def feed(self, chunk: bytes) -> List[Dict[str, str]]:
         return [frame for frame, _ in self.feed_with_raw(chunk)]
@@ -76,8 +82,10 @@ class FrameAssembler:
             data, repeated = parse_frame_report(body)
             for code in sorted(repeated):
                 self.stats.duplicate_codes += 1
+                message = f"código {code} repetido en la trama; descartado"
+                self._warnings.append(message)
                 if len(self.stats.duplicate_log) < MAX_DUPLICATE_LOG:
-                    self.stats.duplicate_log.append(f"código {code} repetido en la trama; descartado")
+                    self.stats.duplicate_log.append(message)
             if data:
                 frames.append((data, body))
                 self.stats.frames += 1

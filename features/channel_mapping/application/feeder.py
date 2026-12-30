@@ -53,9 +53,12 @@ class FeederStats:
 class LogFeeder:
     def __init__(self, port: WmlsPort, profile: MappingProfile, target: FeederTarget,
                  limits: DataObjectCap, *, index_offset: float = 0.0, max_pending: int = MAX_PENDING_ROWS,
-                 buffer=None, definition: Optional[MappingProfile] = None) -> None:
+                 buffer=None, definition: Optional[MappingProfile] = None,
+                 utc_offset_minutes: Optional[int] = None) -> None:
         self._port = port
         self.index_offset, self.max_pending = index_offset, max_pending
+        # Zona horaria del pozo (minutos respecto de UTC); None = zona del equipo.
+        self.utc_offset_minutes = utc_offset_minutes
         self._growing = GrowingService(port)
         self.profile, self.target, self.limits = profile, target, limits
         # Definición completa del perfil: el log se crea con todas sus curvas, no solo las seleccionadas.
@@ -133,7 +136,8 @@ class LogFeeder:
         """Pasa la trama a la cola. Devuelve None si entró, o el motivo: "without_index" u "out_of_order"."""
         self.stats.frames += 1
         bad: List[str] = []
-        row = build_row(self.profile, frame, now_utc, out_of_range=bad)
+        row = build_row(self.profile, frame, now_utc, utc_offset_minutes=self.utc_offset_minutes,
+                        out_of_range=bad)
         self.stats.out_of_range += len(bad)
         if row is None:
             self.stats.without_index += 1

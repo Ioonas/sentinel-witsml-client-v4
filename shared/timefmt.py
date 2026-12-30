@@ -1,5 +1,9 @@
 """Fechas en la zona horaria local del equipo (decisión de proyecto)."""
+import re
 from datetime import datetime, timezone
+from typing import Optional
+
+_OFFSET = re.compile(r"^([+-])(\d{2}):(\d{2})$")
 
 
 def local_offset() -> str:
@@ -30,3 +34,20 @@ def local_offset_of(value: datetime) -> str:
     minutes = int(offset.total_seconds() // 60) if offset else 0
     sign = "-" if minutes < 0 else "+"
     return f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+
+
+def parse_offset_minutes(text: Optional[str]) -> Optional[int]:
+    """Minutos respecto de UTC ("-06:00" -> -360, "Z" -> 0). None si está vacío o no es válido."""
+    if not text:
+        return None
+    text = text.strip()
+    if text == "Z":
+        return 0
+    match = _OFFSET.match(text)
+    if not match:
+        return None
+    sign, hours, minutes = match.group(1), int(match.group(2)), int(match.group(3))
+    if hours > 14 or minutes > 59 or (hours == 14 and minutes):
+        return None
+    total = hours * 60 + minutes
+    return -total if sign == "-" else total

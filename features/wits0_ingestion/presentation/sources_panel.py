@@ -498,6 +498,7 @@ class SourcesPanel(QWidget):
         c.raw.connect(self._on_raw)
         c.frame.connect(self._on_frame)
         c.status.connect(self._on_status)
+        c.warning.connect(self._on_warning)
         c.running_changed.connect(lambda n, r: (self._update_item(n), self._update_buttons()))
         c.send_state.connect(self._on_send_state)
         c.metrics.connect(self._on_metrics)
@@ -885,6 +886,10 @@ class SourcesPanel(QWidget):
                 self._emit(*notice)
             if state == "error":
                 self._on_error(name, detail)
+
+    def _on_warning(self, name: str, text: str) -> None:
+        if name == self._selected():
+            self._emit("warning", text)
 
     def _on_metrics(self, name: str, m: dict) -> None:
         if name != self._selected():

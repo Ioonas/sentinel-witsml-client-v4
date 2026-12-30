@@ -24,7 +24,8 @@ class Pipeline:
                  on_raw: Callable[[bytes], None] = lambda b: None,
                  on_frame: Callable[[Dict[str, str]], None] = lambda f: None,
                  on_status: Callable[[str, str], None] = lambda s, d: None,
-                 on_received: Callable[[Dict[str, str], datetime, str], None] = lambda f, t, r: None) -> None:
+                 on_received: Callable[[Dict[str, str], datetime, str], None] = lambda f, t, r: None,
+                 on_warning: Callable[[str], None] = lambda m: None) -> None:
         if isinstance(senders, LogFeeder):  # un solo log: destino «Principal»
             senders = [DestinationSender(Destination("Principal", log=senders.target.log_uid), senders, prepared=True)]
         self.transport = transport
@@ -34,6 +35,7 @@ class Pipeline:
         self._queue: "queue.Queue[tuple]" = queue.Queue()
         self._on_raw, self._on_frame, self._on_status = on_raw, on_frame, on_status
         self._on_received = on_received  # grabación WITS0: toda trama real, se envíe o no
+        self._on_warning = on_warning    # avisos de datos (p. ej. código repetido en la trama)
         self._lock = threading.Lock()    # ordena la llegada de tramas con add_senders()
         self._backfill: Optional[Iterator[Tuple[datetime, Dict[str, str]]]] = None
         self.backfill_total = 0
@@ -70,6 +72,8 @@ class Pipeline:
                 if self.senders:
                     self._queue.put((frame, received))
             self._on_frame(frame)
+        for message in self.assembler.drain_warnings():
+            self._on_warning(message)
 
     def add_senders(self, senders: List[DestinationSender]) -> datetime:
         """
