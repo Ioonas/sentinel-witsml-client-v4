@@ -1,6 +1,6 @@
 """Hoja de estilo Qt generada a partir de los tokens Industrial Slate."""
 from ui.styles.tokens import DARK, FONT_MONO, FONT_UI, Palette
-from ui.styles.arrows import arrow_chevron
+from ui.styles.arrows import arrow_chevron, check_mark, dot_mark
 
 
 def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
@@ -57,6 +57,8 @@ def stylesheet(p: Palette = DARK, base_pt: float = 10.0) -> str:
     QCheckBox::indicator:checked, QListWidget::indicator:checked, QTableWidget::indicator:checked,
     QRadioButton::indicator:checked {{
         background: {p.accent_primary}; border-color: {p.focus}; }}
+    QCheckBox::indicator:checked {{ image: url({check_mark(p.on_accent)}); }}  /* marcado: la marca, además del relleno */
+    QRadioButton::indicator:checked {{ image: url({dot_mark(p.on_accent)}); }}  /* marcado: el punto, además del relleno */
     QCheckBox:disabled, QRadioButton:disabled {{ color: {p.text_disabled}; }}
     QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{ border-color: {p.border_default};
                                                                        background: {p.bg_canvas}; }}

@@ -32,7 +32,9 @@ class CommandPalette(QDialog):
         for command in self._commands:
             haystack = f"{command.title} {command.group}".lower()
             if all(word in haystack for word in words):
-                item = QListWidgetItem(command.title)
+                # El atajo va en la fila: la paleta es donde se aprende; un tooltip no se ve.
+                label = f"{command.title}  ·  {command.shortcut}" if command.shortcut else command.title
+                item = QListWidgetItem(label)
                 item.setData(Qt.ItemDataRole.UserRole, command)
                 tip = command.group + (f" · {command.shortcut}" if command.shortcut else "")
                 item.setToolTip(tip)

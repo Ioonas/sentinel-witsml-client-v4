@@ -167,6 +167,25 @@ Los lotes siguientes se detallan cuando empiezan, con la misma estructura que L1
 
 ---
 
+## Lote L5 · Interfaz transversal
+
+**Observado:** barra de estado, paleta de comandos y diálogos (servidor, borrado), oscuro y claro, con servidor simulado; HOME temporal, sin red.
+
+| ID | Gravedad | Hallazgo | Corrección |
+|---|---|---|---|
+| L3-06 | B | La barra inferior mostraba «WMLS Error» tras un fallo y no volvía a «Conectado» tras una operación exitosa: `main.py` solo limpiaba el error al conectar o desconectar. | Una operación que responde (guardar, borrar, cargar hijos, detalles, carpetas, vista) limpia el error en la barra. Corregido. Prueba: `test_status_bar_leaves_error_after_a_successful_operation`, en rojo sobre el texto «Error». |
+| L5-01 | B | La paleta de comandos mostraba el atajo solo en un tooltip: quien la usa para aprender no lo ve. | El atajo va en cada fila («Ir a Servidor WMLS · Ctrl+5»). Corregido. Prueba: `test_palette_shows_the_shortcut_on_the_row_not_only_in_a_tooltip`, en rojo. |
+| L5-02 | B | Una casilla marcada solo cambiaba de color, sin marca: el estado dependía solo del color. | La casilla marcada muestra la marca `check.svg` con el color del tema, además del relleno. Corregido. Prueba: `test_checked_checkbox_shows_a_check_mark_not_only_a_fill`, en rojo. |
+| L5-03 | B | Una opción de radio marcada (p. ej. «Usar la conexión del panel Servidor WMLS») solo cambiaba de color, sin punto: mismo problema que L5-02. | El punto de la opción marcada viene de `assets/icons/dot.svg` con el color del tema. Corregido. Prueba: `test_checked_radio_shows_a_dot_not_only_a_fill`, en rojo. |
+| L5-04 | — | La barra de estado tras una recuperación muestra «WMLS Sin conexión» cuando no hay sesión: es el estado correcto. | Sin cambio. |
+| L5-05 | — | Diálogos de servidor, fuente, contraseña, destino y unidad: los errores se muestran junto a la acción y «Guardar» queda deshabilitado mientras falten datos. | Sin cambio. |
+
+**Revisado en L5:** diálogos de servidor, fuente, contraseña, destino y unidad (oscuro y claro), y confirmaciones de borrado (L3). Menús y atajos: Ctrl+1..6 y comandos ya probados en L1 y P-11. **No revisado:** `DestinationEditor` y `TargetPicker` (diálogos de destino en Transmisión), que dependen de servidores y perfiles reales; quedan para la verificación en Windows.
+
+**Archivos:** `main.py`, `ui/command_palette.py`, `ui/styles/arrows.py`, `ui/styles/theme.py`, `assets/icons/dot.svg` (nuevo), `tests/ui/test_status_l5.py` (nuevo), `tests/ui/test_commands.py`, `tests/ui/test_visual_audit.py` (pruebas añadidas).
+
+---
+
 ## Self-Review
 
 1. **Cobertura del diseño:** L1–L7 tienen lote; el proceso por lote cubre observación, hallazgos, pruebas, corrección, capturas, Notion y aprobación; Sistema y Windows quedan fuera, como en el diseño. ✔

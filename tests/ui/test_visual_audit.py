@@ -141,3 +141,15 @@ def test_duplicate_and_export_say_what_they_do(app, env):
     p = MappingPanel(ctrl)
     assert p.duplicate_btn.text() == "Duplicar"
     assert p.export_btn.text().startswith("Exportar")
+
+
+def test_checked_checkbox_shows_a_check_mark_not_only_a_fill():
+    import re
+    s = stylesheet(DARK, base_pt=10)
+    assert re.search(r"QCheckBox::indicator:checked\s*\{[^}]*image: url\(", s)
+
+
+def test_checked_radio_shows_a_dot_not_only_a_fill():
+    import re
+    s = stylesheet(DARK, base_pt=10)
+    assert re.search(r"QRadioButton::indicator:checked\s*\{[^}]*image: url\(", s)

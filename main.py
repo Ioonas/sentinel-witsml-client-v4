@@ -279,6 +279,10 @@ def _wire_indicators(window: MainWindow, controller: WitsmlController, wits0: Wi
     def on_server_error(_message) -> None:
         seen["server_error"] = True
 
+    def on_server_ok(*_args) -> None:
+        # Una operación que el servidor sí respondió quita el error de la barra inferior.
+        seen["server_error"] = False
+
     def tick() -> None:
         now = time.monotonic()
         running = list(window.running_sources())
@@ -308,6 +312,9 @@ def _wire_indicators(window: MainWindow, controller: WitsmlController, wits0: Wi
     controller.connected.connect(on_connected)
     controller.disconnected.connect(on_disconnected)
     controller.error.connect(on_server_error)
+    for ok_signal in (controller.saved, controller.deleted, controller.children_loaded,
+                      controller.details_loaded, controller.folder_loaded, controller.view_loaded):
+        ok_signal.connect(on_server_ok)
     window._status_timer = QTimer(window)
     window._status_timer.timeout.connect(tick)
     window._status_timer.start(1000)

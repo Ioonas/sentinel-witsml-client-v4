@@ -129,3 +129,8 @@ def test_start_all_asks_the_controller_for_every_source(app):
     fake = FakeWits0(["A", "B"], running=[])
     command_named(main._commands(w, fake), "Iniciar todas las fuentes").run()
     assert fake.calls == [("start", "A"), ("start", "B")]
+
+
+def test_palette_shows_the_shortcut_on_the_row_not_only_in_a_tooltip(app):
+    palette = CommandPalette([Command("Ir a Servidor WMLS", "Navegación", "Ctrl+5", lambda: None)])
+    assert "Ctrl+5" in palette.results().item(0).text()
