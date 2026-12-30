@@ -1,0 +1,374 @@
+{
+ "un_destino_parado": {
+  "rows": [
+   [
+    {
+     "text": "Principal",
+     "tip": "Principal",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "Detenido",
+     "tip": "Detenido",
+     "fg": null,
+     "data": "stopped"
+    },
+    {
+     "text": "—",
+     "tip": "Último índice enviado: —",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "Sin filas al repaso",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "Todas las filas llegaron a su destino",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "—",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "30/30",
+     "tip": "30/30",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "● Panel Servidor WMLS",
+     "tip": "Sin comprobar",
+     "fg": "#b3c0cb",
+     "data": null
+    },
+    {
+     "text": "W › B › RT",
+     "tip": "Pozo W › wellbore B › log L «RT»",
+     "fg": null,
+     "data": null
+    }
+   ]
+  ],
+  "card": [
+   "1 destino",
+   "Detenidos"
+  ],
+  "selected": -1
+ },
+ "dos_destinos_parados": {
+  "rows": [
+   [
+    {
+     "text": "Principal",
+     "tip": "Principal",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "Detenido",
+     "tip": "Detenido",
+     "fg": null,
+     "data": "stopped"
+    },
+    {
+     "text": "—",
+     "tip": "Último índice enviado: —",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "Sin filas al repaso",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "Todas las filas llegaron a su destino",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "—",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "30/30",
+     "tip": "30/30",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "● Panel Servidor WMLS",
+     "tip": "Sin comprobar",
+     "fg": "#b3c0cb",
+     "data": null
+    },
+    {
+     "text": "W › B › RT",
+     "tip": "Pozo W › wellbore B › log L «RT»",
+     "fg": null,
+     "data": null
+    }
+   ],
+   [
+    {
+     "text": "Respaldo",
+     "tip": "Respaldo",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "Detenido",
+     "tip": "Detenido",
+     "fg": null,
+     "data": "stopped"
+    },
+    {
+     "text": "—",
+     "tip": "Último índice enviado: —",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "Sin filas al repaso",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "Todas las filas llegaron a su destino",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "—",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "30/30",
+     "tip": "30/30",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "● respaldo",
+     "tip": "Sin comprobar",
+     "fg": "#b3c0cb",
+     "data": null
+    },
+    {
+     "text": "W › B › RT respaldo",
+     "tip": "Pozo W › wellbore B › log L2 «RT respaldo»",
+     "fg": null,
+     "data": null
+    }
+   ]
+  ],
+  "card": [
+   "2 destinos",
+   "Detenidos"
+  ],
+  "selected": -1
+ },
+ "dos_destinos_corriendo": {
+  "rows": [
+   [
+    {
+     "text": "Principal",
+     "tip": "Principal",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "Al día",
+     "tip": "Al día",
+     "fg": "#7fcfa0",
+     "data": "ready"
+    },
+    {
+     "text": "1",
+     "tip": "Último índice enviado: 100",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "0",
+     "tip": "Sin filas al repaso",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "0",
+     "tip": "Todas las filas llegaron a su destino",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "0",
+     "tip": "0",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "30/30",
+     "tip": "30/30",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "● Panel Servidor WMLS",
+     "tip": "Sin comprobar",
+     "fg": "#b3c0cb",
+     "data": null
+    },
+    {
+     "text": "W › B › RT",
+     "tip": "Pozo W › wellbore B › log L «RT»",
+     "fg": null,
+     "data": null
+    }
+   ],
+   [
+    {
+     "text": "Respaldo",
+     "tip": "Respaldo",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "Al día",
+     "tip": "Al día",
+     "fg": "#7fcfa0",
+     "data": "ready"
+    },
+    {
+     "text": "1",
+     "tip": "Último índice enviado: 100",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "0",
+     "tip": "Sin filas al repaso",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "0",
+     "tip": "Todas las filas llegaron a su destino",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "0",
+     "tip": "0",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "30/30",
+     "tip": "30/30",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "● respaldo",
+     "tip": "Sin comprobar",
+     "fg": "#b3c0cb",
+     "data": null
+    },
+    {
+     "text": "W › B › RT respaldo",
+     "tip": "Pozo W › wellbore B › log L2 «RT respaldo»",
+     "fg": null,
+     "data": null
+    }
+   ]
+  ],
+  "card": [
+   "2 destinos",
+   "Todos al día"
+  ],
+  "selected": -1
+ },
+ "destino_incompleto": {
+  "rows": [
+   [
+    {
+     "text": "Copia",
+     "tip": "Copia",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "Incompleto: Indica el UID del log destino",
+     "tip": "Indica el UID del log destino.",
+     "fg": "#e6c07b",
+     "data": "stopped"
+    },
+    {
+     "text": "—",
+     "tip": "Último índice enviado: —",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "Sin filas al repaso",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "Todas las filas llegaron a su destino",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "—",
+     "tip": "—",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "30/30",
+     "tip": "30/30",
+     "fg": null,
+     "data": null
+    },
+    {
+     "text": "● Panel Servidor WMLS",
+     "tip": "Sin comprobar",
+     "fg": "#b3c0cb",
+     "data": null
+    },
+    {
+     "text": "W › B › ",
+     "tip": "Pozo W › wellbore B › log ",
+     "fg": null,
+     "data": null
+    }
+   ]
+  ],
+  "card": [
+   "1 destino",
+   "Detenidos"
+  ],
+  "selected": -1
+ }
+}
