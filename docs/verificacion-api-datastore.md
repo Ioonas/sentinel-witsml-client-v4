@@ -8,7 +8,7 @@
 
 - *WITSML STORE API v1.4.1.1* (julio 2014): §3.3, §4.2.4, §6.1.7, §6.2 a §6.8, §6.6.5 (SQ-001 a SQ-018), apéndice A.
 - *WMLS.WSDL* del paquete de API 1.4.1.1.
-- Paquete de datos WITSML 1.4.1.1: `generated_write_schemas` para validar el XML de escritura del cliente.
+- Paquete de datos WITSML 1.4.1.1: `xsd_schemas` valida el XML de escritura del cliente (pozo, rama, log, trayectoria y mudLog). `generated_write_schemas` solo trae pozo, rama y log; trayectoria y mudLog no están ahí.
 - *Sentinel-RTWS-WITSML-DataStore-Spec-v0_9.md*, *Certificacion_StoreAPI_WITSML.pdf* y *sentinel_ecosystem_technical_proposal.md*.
 
 ## Resultado
@@ -17,7 +17,7 @@ El cliente consume la API completa que declara GetCap: las 7 funciones, los 5 ob
 
 | Suite | Resultado |
 |---|---|
-| Unitarias (`tests/unit`) | 48 pasan, incluidas 8 validaciones contra los XSD oficiales |
+| Unitarias (`tests/unit`) | 581 pasan con `WITSML_XSD_DIR` y `WITSML_SCHEMA_DIR` configuradas: 10 validaciones de escritura y 32 de conformidad por operación contra los XSD oficiales. Sin esas variables, 549 pasan y 32 se omiten |
 | Integración contra el DataStore (`tests/integration`) | 19 pasan; sin defectos abiertos del servidor |
 | Restos `SWC-TEST` en el servidor | Ninguno |
 
@@ -86,7 +86,8 @@ El XML de `wellbore` y `log` no cumplía el write schema: faltaban `nameWell` y 
 ## Cómo repetir la verificación
 
 ```powershell
-$env:WITSML_XSD_DIR = "<ruta>\WITSML_v1.4.1.1_Data_Schema\witsml_v1.4.1.1_data\generated_write_schemas"
+$env:WITSML_XSD_DIR = "<ruta>\WITSML_v1.4.1.1_Data_Schema\witsml_v1.4.1.1_data\xsd_schemas"
+$env:WITSML_SCHEMA_DIR = "<ruta>\WITSML_v1.4.1.1_Data_Schema\witsml_v1.4.1.1_data"
 $env:WMLS_URL = "https://www.witsml.sentinel.com.mx/witsml"
 $env:WMLS_USER = "<cuenta de pruebas>"
 $env:WMLS_PASS = "<secreto>"
