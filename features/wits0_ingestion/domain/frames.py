@@ -5,22 +5,33 @@ Formato: una línea "&&", líneas "RRIIvalor" (RR registro, II ítem; código de
 4 dígitos) y una línea "!!". El ensamblador recibe bytes en trozos de
 cualquier tamaño (TCP, UDP o serie) y devuelve tramas completas.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 FRAME_START = "&&"
 FRAME_END = "!!"
+MAX_DUPLICATE_LOG = 100  # el contador sigue creciendo; el texto de los avisos no
 
 
-def parse_frame(text: str) -> Dict[str, str]:
-    """{código de 4 dígitos: valor}. Si un código se repite, gana el último."""
-    data: Dict[str, str] = {}
+def parse_frame_report(text: str) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+    """
+    Devuelve ({código: valor}, {código repetido: valores en orden}).
+    Un código repetido en la trama no tiene valor fiable: se descarta del resultado y se reporta.
+    """
+    seen: Dict[str, List[str]] = {}
     for line in text.replace(FRAME_START, "\n").replace(FRAME_END, "\n").splitlines():
         line = line.strip()
         code, value = line[:4], line[4:].strip()
         if len(code) == 4 and code.isdigit() and value:
-            data[code] = value
-    return data
+            seen.setdefault(code, []).append(value)
+    repeated = {code: values for code, values in seen.items() if len(values) > 1}
+    data = {code: values[0] for code, values in seen.items() if len(values) == 1}
+    return data, repeated
+
+
+def parse_frame(text: str) -> Dict[str, str]:
+    """{código de 4 dígitos: valor}. Los códigos repetidos se descartan (ver parse_frame_report)."""
+    return parse_frame_report(text)[0]
 
 
 @dataclass
@@ -28,6 +39,8 @@ class AssemblerStats:
     frames: int = 0
     discarded_bytes: int = 0
     overflows: int = 0
+    duplicate_codes: int = 0
+    duplicate_log: List[str] = field(default_factory=list)
 
 
 class FrameAssembler:
@@ -60,7 +73,11 @@ class FrameAssembler:
                 break
             body = self.pending[len(FRAME_START):end]
             self.pending = self.pending[end + len(FRAME_END):]
-            data = parse_frame(body)
+            data, repeated = parse_frame_report(body)
+            for code in sorted(repeated):
+                self.stats.duplicate_codes += 1
+                if len(self.stats.duplicate_log) < MAX_DUPLICATE_LOG:
+                    self.stats.duplicate_log.append(f"código {code} repetido en la trama; descartado")
             if data:
                 frames.append((data, body))
                 self.stats.frames += 1
