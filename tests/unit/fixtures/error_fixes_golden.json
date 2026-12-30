@@ -428,7 +428,9 @@
    "code": -432,
    "title": "Tiene objetos que dependen de él",
    "explanation": "El servidor no borra en cascada: hay que borrar primero los objetos hijos.",
-   "findings": [],
+   "findings": [
+    "Borra primero los objetos que dependen de este (por ejemplo, los logs del wellbore) desde el panel Servidor WMLS; el servidor no borra en cascada."
+   ],
    "fixes": []
   },
   "fixes": {}

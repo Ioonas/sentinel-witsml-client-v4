@@ -118,7 +118,7 @@ def test_golden_records_the_error_paths_too():
     assert golden["xml_ilegible"]["diagnosis"]["findings"] == [
         "El XML guardado no se puede leer; solo se muestra la explicación."]
     assert "-9999" in golden["codigo_desconocido"]["diagnosis"]["title"]
-    # Estado actual (congelado a propósito): sin XML el aviso de -432 no aparece; ver L8-02.
+    # L8-02: el aviso de -432 aparece también sin XML (un borrado no trae XML).
     borrado = golden["borrado_con_dependientes"]["diagnosis"]
     assert borrado["title"] == "Tiene objetos que dependen de él"
-    assert borrado["findings"] == []
+    assert any("Borra primero" in f for f in borrado["findings"])

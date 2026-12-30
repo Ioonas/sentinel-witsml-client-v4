@@ -232,6 +232,23 @@ Los lotes siguientes se detallan cuando empiezan, con la misma estructura que L1
 
 ---
 
+## Lote L8 · Refactor de diagnóstico (L7-01 y L7-02 de la ola de código)
+
+**Decisión tomada:** el refactor de `diagnose` y `apply_fix` va en lote aparte (2026-12-30).
+
+**Red antes de tocar el código:** `tests/unit/test_error_fixes_golden.py` congela la salida de `diagnose` y `apply_fix` para 21 casos que cubren cada rama. Se generó desde el código anterior y se verificó que pasa antes del refactor (commit `3c3c496`).
+
+| ID | Gravedad | Hallazgo | Corrección |
+|---|---|---|---|
+| L8-01 | B | `diagnose` (F, 62) y `apply_fix` (F, 45) hacían todo en una función. | Refactor sin cambio de salida: una función por regla de diagnóstico (`_check_order`, `_check_units`, `_check_unitlist`, …) y una por corrección (`_apply_rows`, `_apply_split`, `_apply_swap`, …). El golden pasa sin cambios. |
+| L8-02 | B | El aviso de -432 («borra primero los dependientes») se perdía si el contexto no traía XML; un borrado no trae XML, así que el consejo nunca aparecía en borrados. | Prueba roja `test_dependents_advice_is_shown_even_without_xml` (confirmada en rojo), luego corrección: `_check_dependents` también corre en la rama sin XML. Único caso del golden que cambia: `borrado_con_dependientes`, regenerado a propósito. |
+
+**Archivos:** `features/error_fixes/domain/diagnose.py`, `tests/unit/test_error_fixes.py` (+1 prueba), `tests/unit/test_error_fixes_golden.py` (nuevo), `tests/unit/fixtures/error_fixes_golden.json` (nuevo).
+
+**Pendiente de L7-02 (`_fill_destination_rows` y `_show` en Transmisión):** no entra en L8; queda como lote aparte con sus pruebas de UI como red.
+
+---
+
 ## Self-Review
 
 1. **Cobertura del diseño:** L1–L7 tienen lote; el proceso por lote cubre observación, hallazgos, pruebas, corrección, capturas, Notion y aprobación; Sistema y Windows quedan fuera, como en el diseño. ✔

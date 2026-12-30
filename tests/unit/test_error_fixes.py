@@ -146,3 +146,9 @@ def test_unit_mismatch_between_magnitudes_has_no_automatic_fix():
     msg = "unidad de 'SPPA' en unitList ('Pa') no coincide con logCurveInfo ('m')"
     d = diagnose_rows(-452, msg, ["DMEA", "SPPA"], [["1", "100"]])
     assert d.fixes == [] and "magnitud" in " ".join(d.findings)
+
+
+def test_dependents_advice_is_shown_even_without_xml():
+    # Un borrado no trae XML: el consejo de borrar primero los dependientes debe aparecer igual (L8-02).
+    d = diagnose(ErrorContext("DeleteFromStore", "well", -432, "", ""))
+    assert any("Borra primero" in f for f in d.findings)

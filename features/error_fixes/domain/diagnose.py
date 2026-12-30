@@ -157,7 +157,8 @@ def _header(ctx: ErrorContext) -> Tuple[str, str]:
     return title, explanation
 
 
-def diagnose(ctx: ErrorContext) -> Diagnosis:
+def _early(ctx: ErrorContext) -> Optional[Diagnosis]:
+    """Respuestas que no dependen del XML: contraseña, servidor ocupado, sin respuesta."""
     if ctx.http_status in (401, 403):
         return Diagnosis(ctx.code, "Contraseña rechazada",
                          "El servidor no aceptó la cuenta o la contraseña. Escribe la contraseña correcta; después de "
@@ -172,17 +173,10 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
         return Diagnosis(0, "Sin respuesta del servidor",
                          f"No hubo respuesta ({ctx.error}). Revisa la red o el estado del servidor en Transmisión; "
                          "el XML enviado está guardado para reenviarlo cuando vuelva la conexión.", context=ctx)
-    title, explanation = _header(ctx)
-    d = Diagnosis(ctx.code, title, explanation, context=ctx)
-    root = _parse(ctx.xml_in) if ctx.xml_in else None
-    if root is None:
-        if ctx.xml_in:
-            d.findings.append("El XML guardado no se puede leer; solo se muestra la explicación.")
-        return d
-    mnemonics = [m.strip() for m in _text(root, "mnemonicList").split(",") if m.strip()]
-    rows = [(e.text or "").split(",") for e in _all(root, "data")]
-    decreasing = _text(root, "direction") == "decreasing"
+    return None
 
+
+def _check_order(d: Diagnosis, ctx: ErrorContext, rows: Rows, decreasing: bool) -> None:
     disorder = _out_of_order(rows, decreasing) if rows else []
     if (ctx.code == -1056 and rows) or disorder:  # también con otro código: evita un segundo rechazo
         if disorder:
@@ -191,12 +185,18 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
             d.findings.append(f"{extra}{_plural(len(disorder), 'salto', 'saltos')} de orden; el primero: {b} viene "
                               f"después de {a}.")
         d.fixes.append(Fix("sort_rows", "Ordenar las filas", "Ordena por índice y quita los índices repetidos."))
+
+
+def _check_row_width(d: Diagnosis, ctx: ErrorContext, rows: Rows, mnemonics: List[str]) -> None:
     if ctx.code == -1051 and rows and mnemonics:
         bad = _bad_rows(rows, len(mnemonics))
         if bad:
             d.findings.append(f"{_plural(len(bad), 'fila tiene', 'filas tienen')} un número de valores distinto "
                               f"de las {len(mnemonics)} curvas (índices {', '.join(rows[i][0] for i in bad[:5])}).")
             d.fixes.append(Fix("drop_bad_rows", "Quitar esas filas", "Envía solo las filas completas."))
+
+
+def _check_units(d: Diagnosis, ctx: ErrorContext, root) -> None:
     bad_units = _bad_units(root)
     if bad_units:  # aunque el código sea otro: así no hay un segundo rechazo después de corregir
         extra = "" if ctx.code in (-443, -453, -452, -409, -412) else "Además: "
@@ -206,26 +206,36 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
         if any(bad_units.values()):
             d.fixes.append(Fix("replace_units", "Usar las unidades sugeridas",
                                "Reemplaza cada unidad desconocida por la sugerida en todo el XML."))
-    if ctx.code == -452:
-        curves = {(_text(c, "mnemonic")): _text(c, "unit") for c in _all(root, "logCurveInfo")}
-        curves.update(server_units(ctx.message))  # el DataStore dice en su mensaje qué unidad espera
-        listed = [u.strip() for u in _text(root, "unitList").split(",")]
-        if curves and mnemonics:
-            expected = [curves.get(m, u) for m, u in zip(mnemonics, listed + [""] * len(mnemonics))]
-            diff = [f"{m}: {u or '—'} → {e}" for m, u, e in zip(mnemonics, listed, expected) if u != e]
-            if diff:
-                d.findings.append("unitList no coincide con las curvas: " + "; ".join(diff) + ".")
-            d.fixes.append(Fix("rebuild_unitlist", "Rearmar unitList desde las curvas",
-                               "Toma la unidad de cada curva de logCurveInfo."))
-        else:
-            d.findings.append("El XML no trae logCurveInfo: revisa en el perfil de mapeo que la unidad de cada canal "
-                              "sea la misma que la de la curva en el log del servidor.")
+
+
+def _check_unitlist(d: Diagnosis, ctx: ErrorContext, root, mnemonics: List[str]) -> None:
+    if ctx.code != -452:
+        return
+    curves = {(_text(c, "mnemonic")): _text(c, "unit") for c in _all(root, "logCurveInfo")}
+    curves.update(server_units(ctx.message))  # el DataStore dice en su mensaje qué unidad espera
+    listed = [u.strip() for u in _text(root, "unitList").split(",")]
+    if curves and mnemonics:
+        expected = [curves.get(m, u) for m, u in zip(mnemonics, listed + [""] * len(mnemonics))]
+        diff = [f"{m}: {u or '—'} → {e}" for m, u, e in zip(mnemonics, listed, expected) if u != e]
+        if diff:
+            d.findings.append("unitList no coincide con las curvas: " + "; ".join(diff) + ".")
+        d.fixes.append(Fix("rebuild_unitlist", "Rearmar unitList desde las curvas",
+                           "Toma la unidad de cada curva de logCurveInfo."))
+    else:
+        d.findings.append("El XML no trae logCurveInfo: revisa en el perfil de mapeo que la unidad de cada canal "
+                          "sea la misma que la de la curva en el log del servidor.")
+
+
+def _check_intervals(d: Diagnosis, ctx: ErrorContext, root) -> None:
     if ctx.code == -1058:
         for iv in _bad_intervals(root):
             d.findings.append(f"Intervalo {iv.get('uid') or '(sin uid)'}: tope {_text(iv, 'mdTop')} mayor que la "
                               f"base {_text(iv, 'mdBottom')}.")
         if _bad_intervals(root):
             d.fixes.append(Fix("swap_top_bottom", "Invertir tope y base", "En los intervalos señalados."))
+
+
+def _check_existence(d: Diagnosis, ctx: ErrorContext, root) -> None:
     if ctx.code == -405 and ctx.operation == "AddToStore":
         d.fixes.append(Fix("send_as_update", "Enviar como actualización",
                            "El objeto ya existe: se actualiza con los mismos datos."))
@@ -236,6 +246,9 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
         else:
             d.findings.append("El XML es un lote de datos sin cabecera: hay que crear el objeto primero (por ejemplo, "
                               "eligiendo «Log nuevo» en el destino).")
+
+
+def _check_parents(d: Diagnosis, ctx: ErrorContext, root) -> None:
     if ctx.code == -481:
         obj = next(iter(root), None)
         if obj is not None:
@@ -245,19 +258,52 @@ def diagnose(ctx: ErrorContext) -> Diagnosis:
             d.findings.append("El servidor no encontró " + " o ".join(parents) + ".")
             d.fixes.append(Fix("create_parents", "Crear el pozo o wellbore que falta…",
                                "Crea en el servidor el padre que falta y vuelve a enviar."))
+
+
+def _check_size_and_options(d: Diagnosis, ctx: ErrorContext, rows: Rows, mnemonics: List[str]) -> None:
     if ctx.code in (-456, -1006) and rows:
         d.findings.append(f"El lote trae {_plural(len(rows), 'fila', 'filas')} de {len(mnemonics)} curvas.")
         d.fixes.append(Fix("split", "Partir en lotes más chicos", "Envía el mismo contenido en varios lotes."))
     if ctx.code in (-440, -441, -411) and ctx.options_in:
         d.findings.append(f"OptionsIn enviado: «{ctx.options_in}».")
         d.fixes.append(Fix("drop_options", "Reenviar sin OptionsIn", "Quita las opciones que el servidor no acepta."))
+
+
+def _check_dependents(d: Diagnosis, ctx: ErrorContext) -> None:
+    if ctx.code == -432:
+        d.findings.append("Borra primero los objetos que dependen de este (por ejemplo, los logs del wellbore) desde "
+                          "el panel Servidor WMLS; el servidor no borra en cascada.")
+
+
+def diagnose(ctx: ErrorContext) -> Diagnosis:
+    early = _early(ctx)
+    if early is not None:
+        return early
+    title, explanation = _header(ctx)
+    d = Diagnosis(ctx.code, title, explanation, context=ctx)
+    root = _parse(ctx.xml_in) if ctx.xml_in else None
+    if root is None:
+        if ctx.xml_in:
+            d.findings.append("El XML guardado no se puede leer; solo se muestra la explicación.")
+        _check_dependents(d, ctx)  # un borrado no trae XML: el consejo no depende de él
+        return d
+    mnemonics = [m.strip() for m in _text(root, "mnemonicList").split(",") if m.strip()]
+    rows = [(e.text or "").split(",") for e in _all(root, "data")]
+    decreasing = _text(root, "direction") == "decreasing"
+
+    _check_order(d, ctx, rows, decreasing)
+    _check_row_width(d, ctx, rows, mnemonics)
+    _check_units(d, ctx, root)
+    _check_unitlist(d, ctx, root, mnemonics)
+    _check_intervals(d, ctx, root)
+    _check_existence(d, ctx, root)
+    _check_parents(d, ctx, root)
+    _check_size_and_options(d, ctx, rows, mnemonics)
     chainable = [f for f in d.fixes if f.id in _CHAINABLE]
     if len(chainable) > 1:
         d.fixes.insert(0, Fix("all", "Corregir todo", "Aplica, en orden: " + ", ".join(
             f.label.lower() for f in chainable) + "."))
-    if ctx.code == -432:
-        d.findings.append("Borra primero los objetos que dependen de este (por ejemplo, los logs del wellbore) desde "
-                          "el panel Servidor WMLS; el servidor no borra en cascada.")
+    _check_dependents(d, ctx)
     return d
 
 
@@ -279,6 +325,84 @@ def _bad_intervals(root):
 _CHAINABLE = ("sort_rows", "drop_bad_rows", "replace_units", "rebuild_unitlist", "swap_top_bottom")
 
 
+def _apply_direct(fix_id: str, ctx: ErrorContext, result: FixResult) -> Optional[FixResult]:
+    """Correcciones que solo cambian operación u opciones, sin tocar el XML."""
+    if fix_id == "send_as_update":
+        return replace(result, operation="UpdateInStore", summary="Se envía como actualización.",
+                       batches=[ctx.xml_in])
+    if fix_id == "send_as_add":
+        return replace(result, operation="AddToStore", summary="Se envía como alta.", batches=[ctx.xml_in])
+    if fix_id == "drop_options":
+        return replace(result, options_in="", summary=f"Se quita OptionsIn «{ctx.options_in}».", batches=[ctx.xml_in])
+    return None
+
+
+def _apply_split(root, data, mnemonics: List[str], result: FixResult, max_nodes: int, max_points: int) -> FixResult:
+    rows = [(e.text or "").split(",") for e in data]
+    parent = data[0].getparent() if data else None
+    width = max(1, len(mnemonics))
+    size = max(1, min(max_nodes or len(rows), (max_points or 10 ** 12) // width))
+    batches = []
+    for start in range(0, len(rows), size):
+        for e in data:
+            parent.remove(e)
+        for r in rows[start:start + size]:
+            e = etree.SubElement(parent, data[0].tag)
+            e.text = ",".join(r)
+        batches.append(_serialize(root))
+        data = _all(root, "data")
+    return replace(result, xml_in=batches[0], batches=batches,
+                   summary=f"{_plural(len(batches), 'lote', 'lotes')} de hasta {size} filas.")
+
+
+def _apply_rows(fix_id: str, root, data, mnemonics: List[str], result: FixResult) -> FixResult:
+    rows = [(e.text or "").split(",") for e in data]
+    parent = data[0].getparent() if data else None
+    new, summary = fix_rows(fix_id, rows, mnemonics, _text(root, "direction") == "decreasing")
+    for e in data:
+        parent.remove(e)
+    for r in new:
+        e = etree.SubElement(parent, data[0].tag)
+        e.text = ",".join(r)
+    xml = _serialize(root)
+    return replace(result, xml_in=xml, summary=summary, batches=[xml])
+
+
+def _apply_replace_units(root, result: FixResult) -> FixResult:
+    mapping = {u: s for u, s in _bad_units(root).items() if s}
+    for ul in _all(root, "unitList"):
+        ul.text = ",".join(mapping.get(u.strip(), u.strip()) for u in (ul.text or "").split(","))
+    for e in root.iter():
+        if isinstance(e.tag, str) and e.get("uom") in mapping:
+            e.set("uom", mapping[e.get("uom")])
+    for e in _all(root, "unit"):
+        if (e.text or "").strip() in mapping:
+            e.text = mapping[e.text.strip()]
+    xml = _serialize(root)
+    return replace(result, xml_in=xml, batches=[xml],
+                   summary="Unidades: " + ", ".join(f"{a} → {b}" for a, b in mapping.items()) + ".")
+
+
+def _apply_rebuild_unitlist(ctx: ErrorContext, root, mnemonics: List[str], result: FixResult) -> FixResult:
+    curves = {_text(c, "mnemonic"): _text(c, "unit") for c in _all(root, "logCurveInfo")}
+    curves.update(server_units(ctx.message))
+    for ul in _all(root, "unitList"):
+        old = [u.strip() for u in (ul.text or "").split(",")]
+        ul.text = ",".join(curves.get(m, u) for m, u in zip(mnemonics, old + [""] * len(mnemonics)))
+    xml = _serialize(root)
+    return replace(result, xml_in=xml, batches=[xml], summary="unitList rearmada con las unidades de las curvas.")
+
+
+def _apply_swap(root, result: FixResult) -> FixResult:
+    swapped = []
+    for iv in _bad_intervals(root):
+        top, bottom = _all(iv, "mdTop")[0], _all(iv, "mdBottom")[0]
+        top.text, bottom.text = bottom.text, top.text
+        swapped.append(iv.get("uid") or "?")
+    xml = _serialize(root)
+    return replace(result, xml_in=xml, batches=[xml], summary=f"Tope y base invertidos en {', '.join(swapped)}.")
+
+
 def apply_fix(fix_id: str, ctx: ErrorContext, *, max_nodes: int = 10000, max_points: int = 920000) -> FixResult:
     """XML corregido para que el operador lo revise; no envía nada."""
     if fix_id == "all":
@@ -291,71 +415,23 @@ def apply_fix(fix_id: str, ctx: ErrorContext, *, max_nodes: int = 10000, max_poi
         return FixResult(current.xml_in, ctx.options_in, ctx.operation, " · ".join(summaries), [current.xml_in])
     root = _parse(ctx.xml_in)
     result = FixResult(ctx.xml_in, ctx.options_in, ctx.operation, "")
-    if fix_id == "send_as_update":
-        return replace(result, operation="UpdateInStore", summary="Se envía como actualización.",
-                       batches=[ctx.xml_in])
-    if fix_id == "send_as_add":
-        return replace(result, operation="AddToStore", summary="Se envía como alta.", batches=[ctx.xml_in])
-    if fix_id == "drop_options":
-        return replace(result, options_in="", summary=f"Se quita OptionsIn «{ctx.options_in}».", batches=[ctx.xml_in])
+    direct = _apply_direct(fix_id, ctx, result)
+    if direct is not None:
+        return direct
     if root is None:
         raise ValueError("El XML no se puede leer.")
     data = _all(root, "data")
     mnemonics = [m.strip() for m in _text(root, "mnemonicList").split(",") if m.strip()]
-    if fix_id in ("sort_rows", "drop_bad_rows", "split"):
-        rows = [(e.text or "").split(",") for e in data]
-        parent = data[0].getparent() if data else None
-        if fix_id == "split":
-            width = max(1, len(mnemonics))
-            size = max(1, min(max_nodes or len(rows), (max_points or 10 ** 12) // width))
-            batches = []
-            for start in range(0, len(rows), size):
-                for e in data:
-                    parent.remove(e)
-                for r in rows[start:start + size]:
-                    e = etree.SubElement(parent, data[0].tag)
-                    e.text = ",".join(r)
-                batches.append(_serialize(root))
-                data = _all(root, "data")
-            return replace(result, xml_in=batches[0], batches=batches,
-                           summary=f"{_plural(len(batches), 'lote', 'lotes')} de hasta {size} filas.")
-        new, summary = fix_rows(fix_id, rows, mnemonics, _text(root, "direction") == "decreasing")
-        for e in data:
-            parent.remove(e)
-        for r in new:
-            e = etree.SubElement(parent, data[0].tag)
-            e.text = ",".join(r)
-        xml = _serialize(root)
-        return replace(result, xml_in=xml, summary=summary, batches=[xml])
+    if fix_id == "split":
+        return _apply_split(root, data, mnemonics, result, max_nodes, max_points)
+    if fix_id in ("sort_rows", "drop_bad_rows"):
+        return _apply_rows(fix_id, root, data, mnemonics, result)
     if fix_id == "replace_units":
-        mapping = {u: s for u, s in _bad_units(root).items() if s}
-        for ul in _all(root, "unitList"):
-            ul.text = ",".join(mapping.get(u.strip(), u.strip()) for u in (ul.text or "").split(","))
-        for e in root.iter():
-            if isinstance(e.tag, str) and e.get("uom") in mapping:
-                e.set("uom", mapping[e.get("uom")])
-        for e in _all(root, "unit"):
-            if (e.text or "").strip() in mapping:
-                e.text = mapping[e.text.strip()]
-        xml = _serialize(root)
-        return replace(result, xml_in=xml, batches=[xml],
-                       summary="Unidades: " + ", ".join(f"{a} → {b}" for a, b in mapping.items()) + ".")
+        return _apply_replace_units(root, result)
     if fix_id == "rebuild_unitlist":
-        curves = {_text(c, "mnemonic"): _text(c, "unit") for c in _all(root, "logCurveInfo")}
-        curves.update(server_units(ctx.message))
-        for ul in _all(root, "unitList"):
-            old = [u.strip() for u in (ul.text or "").split(",")]
-            ul.text = ",".join(curves.get(m, u) for m, u in zip(mnemonics, old + [""] * len(mnemonics)))
-        xml = _serialize(root)
-        return replace(result, xml_in=xml, batches=[xml], summary="unitList rearmada con las unidades de las curvas.")
+        return _apply_rebuild_unitlist(ctx, root, mnemonics, result)
     if fix_id == "swap_top_bottom":
-        swapped = []
-        for iv in _bad_intervals(root):
-            top, bottom = _all(iv, "mdTop")[0], _all(iv, "mdBottom")[0]
-            top.text, bottom.text = bottom.text, top.text
-            swapped.append(iv.get("uid") or "?")
-        xml = _serialize(root)
-        return replace(result, xml_in=xml, batches=[xml], summary=f"Tope y base invertidos en {', '.join(swapped)}.")
+        return _apply_swap(root, result)
     raise ValueError(f"Corrección desconocida: {fix_id}")
 
 
