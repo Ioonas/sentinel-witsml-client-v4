@@ -249,6 +249,21 @@ Los lotes siguientes se detallan cuando empiezan, con la misma estructura que L1
 
 ---
 
+## Lote L9 · Refactor de Transmisión (L7-02)
+
+**Red antes de tocar el código:** `tests/ui/test_destination_table_golden.py` congela texto, tooltip, color y estado de cada celda de la tabla de destinos y el resumen de la tarjeta, para cuatro escenarios (un destino parado, dos parados, dos corriendo, uno incompleto). Se generó desde el código anterior (commit `55106d5`).
+
+| ID | Gravedad | Hallazgo | Corrección |
+|---|---|---|---|
+| L9-01 | B | `TransmissionPanel._fill_destination_rows` (F, 55): una función armaba estado, celdas, tooltips, color y resumen. | Partida en `_destination_row` (datos de la fila en `_DestRow`), `_destination_tips`, `_write_destination_row` y `_fill_destination_card`. Golden sin cambios. |
+| L9-02 | B | `TransmissionPanel._show` (E, 35): visibilidad, botones, tarjetas, perfil y pestaña en una sola función. | Partida en `_set_visibility`, `_fill_run_controls`, `_fill_source_card`, `_fill_mapping_card`, `_enable_content` y `_reset_tab_on_arrival`, con el mismo orden de efectos. Las pruebas de panel y de destinos pasan. |
+
+**Verificación:** `radon cc -n D` ya no marca nada en el panel; pyflakes sin errores nuevos; 49 pruebas de UI de Transmisión y destinos en verde.
+
+**Límite de la red:** el golden no cubre el estado «auth» (contraseña rechazada) de la tabla; lo cubren `test_destinations_ui` y `test_rejected_credentials_are_audited_once_and_the_recovery_too`.
+
+---
+
 ## Self-Review
 
 1. **Cobertura del diseño:** L1–L7 tienen lote; el proceso por lote cubre observación, hallazgos, pruebas, corrección, capturas, Notion y aprobación; Sistema y Windows quedan fuera, como en el diseño. ✔

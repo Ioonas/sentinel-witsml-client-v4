@@ -7,7 +7,8 @@ destino y su cola en disco debajo. Los cambios se guardan al momento; con la
 fuente recibiendo aplican al reiniciarla.
 """
 import re
-from typing import Dict, List, Optional
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QColor
@@ -64,6 +65,16 @@ _STATE_COL = COL_DEST_STATE
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
+
+
+@dataclass
+class _DestRow:
+    """Contenido de una fila de la tabla de destinos, antes de escribirla."""
+    state: str
+    cells: List[str]
+    tips: Dict[int, str]
+    color: str
+    health: object
 
 class StepCard(QFrame):
     """Tarjeta de un paso: número y título, valor principal, detalle y una acción."""
@@ -574,6 +585,22 @@ class TransmissionPanel(QWidget):
 
     def _show(self) -> None:
         cfg = self._source()
+        self._set_visibility(cfg)
+        if cfg is None:
+            self._without_profile = ""
+            return
+        self._loading = True
+        sending, running = self._fill_run_controls(cfg)
+        self._fill_source_card(cfg, running)
+        profile = self.c.profile(cfg.profile_name)
+        self._fill_mapping_card(cfg, sending, profile)
+        self._fill_channels(cfg, profile)
+        self._fill_destinations(cfg)
+        self._enable_content(profile)
+        self._reset_tab_on_arrival(cfg, profile)
+        self._loading = False
+
+    def _set_visibility(self, cfg) -> None:
         if cfg is None:
             self.empty.refresh()
         for w in (self.tabs, self.name_label, self.badge, self.start_btn, self.stop_btn, self.duplicate_btn,
@@ -585,10 +612,9 @@ class TransmissionPanel(QWidget):
         for card in self.cards.values():
             card.setVisible(cfg is not None)
         self.empty.setVisible(cfg is None)
-        if cfg is None:
-            self._without_profile = ""
-            return
-        self._loading = True
+
+    def _fill_run_controls(self, cfg: SourceConfig) -> Tuple[bool, bool]:
+        """Badge, Iniciar/Detener/Transmitir y el aviso de lo que falta. Devuelve (enviando, recibiendo)."""
         running = self.c.is_running(cfg.name)
         sending = self.c.is_sending(cfg.name) if hasattr(self.c, "is_sending") else running
         recording = self._recording_on()
@@ -618,12 +644,17 @@ class TransmissionPanel(QWidget):
         self.resume_check.setChecked(cfg.resume_on_open)
         self.resume_check.blockSignals(False)
         self._show_recording()
+        return sending, running
+
+    def _fill_source_card(self, cfg: SourceConfig, running: bool) -> None:
         f = self.cards["fuente"]
         f.value.setText(TRANSPORT_LABELS[cfg.kind])
         shared = self.c.shared_with(cfg.name) if running else []
         f.detail.setText(self._address(cfg) + (f"\nComparte la conexión con {', '.join(shared)}" if shared else ""))
         f.detail.setToolTip("Una sola conexión al equipo: las transmisiones que lo leen reciben los mismos datos."
                             if shared else "")
+
+    def _fill_mapping_card(self, cfg: SourceConfig, sending: bool, profile) -> None:
         m = self.cards["mapeo"]
         m.combo.blockSignals(True)
         m.combo.clear()
@@ -635,23 +666,23 @@ class TransmissionPanel(QWidget):
         m.combo.setEnabled(not sending)
         m.combo.setToolTip("Detén la transmisión para cambiar su perfil de mapeo." if sending else
                            "Perfil de mapeo: convierte los códigos WITS0 en las curvas del log")
-        profile = self.c.profile(cfg.profile_name)
         m.value.hide()  # el combo ya muestra el perfil
         m.detail.setText(f"Índice {profile.index_mnemonic} ({profile.index_unit or 'tiempo'}) · "
                          f"{_plural(len(profile.channels), 'curva', 'curvas')}" if profile else
                          "Elige un perfil para transmitir; sin perfil la fuente solo se monitorea.")
         m.button.setEnabled(profile is not None)
-        self._fill_channels(cfg, profile)
-        self._fill_destinations(cfg)
+
+    def _enable_content(self, profile) -> None:
         for key in ("canales", "destinos"):
             self.cards[key].setEnabled(profile is not None)
         for i in range(self.tabs.count()):  # se bloquea el contenido; la barra de pestañas sigue usable
             self.tabs.widget(i).setEnabled(profile is not None)
+
+    def _reset_tab_on_arrival(self, cfg: SourceConfig, profile) -> None:
         without = "" if profile else cfg.name
         if without and without != self._without_profile:  # solo al llegar: un refresco no cambia la pestaña
             self.tabs.setCurrentIndex(0)  # ahí está el paso siguiente
         self._without_profile = without
-        self._loading = False
 
     # ---- grabación y transmitir ---------------------------------------------------------
 
@@ -1005,49 +1036,63 @@ class TransmissionPanel(QWidget):
         t.setRowCount(len(cfg.destinations))
         states = []
         for r, d in enumerate(cfg.destinations):
-            s = live.get(d.name, {})
-            state = s.get("state") or ("stopped" if d.enabled else "paused")
-            states.append(state)
-            text, color = _DEST_STATE.get(state, (state, ""))
-            missing = d.errors(profile) if profile and not s else []
-            if missing:  # configuración incompleta (p. ej. copia sin log): se dice qué falta
-                text, color = "Incompleto: " + missing[0].rstrip("."), "warning_text"
-            channels = effective_channels(cfg, d, profile) if profile else []
-            where = " › ".join([d.well, d.wellbore, d.log_name or d.log])
-            full = _queue_text(s) if s else self._stored(cfg, d)
-            queued = full.split(" · desde")[0]  # compacto en la tabla; la hora va en el tooltip
-            key = "" if d.use_panel_connection else d.server
-            health = self.c.health_of(key) if hasattr(self.c, "health_of") else None
-            server = "● " + (d.server or d.server_label() if not d.use_panel_connection else "Panel Servidor WMLS")
-            skipped = not_sent(s)
-            sent = "—" if s.get("sent_rows") is None else str(s["sent_rows"])
-            review = str(review_count(s)) if s else "—"
-            skipped_text = str(skipped) if s else "—"
-            cells = [d.name, text, sent, review, skipped_text, queued,
-                     f"{len(channels)}/{total}" + (" · propios" if d.channels else ""), server, where]
-            tips = {COL_DEST_WHERE: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
-                    COL_DEST_STATE: s.get("message") or (" ".join(missing) if missing else text),
-                    COL_DEST_SENT: f"Último índice enviado: {s.get('last_index') or '—'}"
-                                   + (f"\nLog de repaso: {s['review_error']}" if s.get("review_error") else ""),
-                    COL_DEST_REVIEW: not_sent_text(s) or "Sin filas al repaso",
-                    COL_DEST_SKIPPED: (f"{'Repaso' if s.get('review_log') else 'No enviadas'}: {not_sent_text(s)}"
-                                       if not_sent_text(s) else "Todas las filas llegaron a su destino"),
-                    COL_DEST_QUEUE: full + (f" · {s['quarantined']} filas en cuarentena" if s.get("quarantined") else ""),
-                    COL_DEST_SERVER: (f"{health.label()}" + (f" · {health.message}" if health.message else "")
-                                      + (f" · comprobado a las {health.checked_at}" if health.checked_at else ""))
-                    if health else ""}
-            for c, v in enumerate(cells):
-                item = numeric_item(v) if c in _DEST_NUMERIC else QTableWidgetItem(v)
-                item.setToolTip(tips.get(c, v))
-                if c == COL_DEST_SERVER and health is not None:
-                    item.setForeground(QColor(getattr(self._palette(), HEALTH_COLORS[health.state])))
-                if c == _STATE_COL:
-                    item.setData(Qt.ItemDataRole.UserRole, state)
-                    if color:
-                        item.setForeground(QColor(getattr(self._palette(), color)))
-                t.setItem(r, c, item)
+            row = self._destination_row(cfg, d, live.get(d.name, {}), profile, total)
+            states.append(row.state)
+            self._write_destination_row(t, r, row)
         if 0 <= keep < t.rowCount():
             t.selectRow(keep)
+        self._fill_destination_card(cfg, states)
+        self._update_dest_actions()
+
+    def _destination_row(self, cfg: SourceConfig, d, s: dict, profile, total) -> "_DestRow":
+        state = s.get("state") or ("stopped" if d.enabled else "paused")
+        text, color = _DEST_STATE.get(state, (state, ""))
+        missing = d.errors(profile) if profile and not s else []
+        if missing:  # configuración incompleta (p. ej. copia sin log): se dice qué falta
+            text, color = "Incompleto: " + missing[0].rstrip("."), "warning_text"
+        channels = effective_channels(cfg, d, profile) if profile else []
+        where = " › ".join([d.well, d.wellbore, d.log_name or d.log])
+        full = _queue_text(s) if s else self._stored(cfg, d)
+        queued = full.split(" · desde")[0]  # compacto en la tabla; la hora va en el tooltip
+        key = "" if d.use_panel_connection else d.server
+        health = self.c.health_of(key) if hasattr(self.c, "health_of") else None
+        server = "● " + (d.server or d.server_label() if not d.use_panel_connection else "Panel Servidor WMLS")
+        skipped = not_sent(s)
+        sent = "—" if s.get("sent_rows") is None else str(s["sent_rows"])
+        review = str(review_count(s)) if s else "—"
+        skipped_text = str(skipped) if s else "—"
+        cells = [d.name, text, sent, review, skipped_text, queued,
+                 f"{len(channels)}/{total}" + (" · propios" if d.channels else ""), server, where]
+        tips = self._destination_tips(d, s, missing, text, full, health)
+        return _DestRow(state, cells, tips, color, health)
+
+    @staticmethod
+    def _destination_tips(d, s: dict, missing, text: str, full: str, health) -> Dict[int, str]:
+        return {COL_DEST_WHERE: f"Pozo {d.well} › wellbore {d.wellbore} › log {d.log}" + (f" «{d.log_name}»" if d.log_name else ""),
+                COL_DEST_STATE: s.get("message") or (" ".join(missing) if missing else text),
+                COL_DEST_SENT: f"Último índice enviado: {s.get('last_index') or '—'}"
+                               + (f"\nLog de repaso: {s['review_error']}" if s.get("review_error") else ""),
+                COL_DEST_REVIEW: not_sent_text(s) or "Sin filas al repaso",
+                COL_DEST_SKIPPED: (f"{'Repaso' if s.get('review_log') else 'No enviadas'}: {not_sent_text(s)}"
+                                   if not_sent_text(s) else "Todas las filas llegaron a su destino"),
+                COL_DEST_QUEUE: full + (f" · {s['quarantined']} filas en cuarentena" if s.get("quarantined") else ""),
+                COL_DEST_SERVER: (f"{health.label()}" + (f" · {health.message}" if health.message else "")
+                                  + (f" · comprobado a las {health.checked_at}" if health.checked_at else ""))
+                if health else ""}
+
+    def _write_destination_row(self, t, r: int, row: "_DestRow") -> None:
+        for c, v in enumerate(row.cells):
+            item = numeric_item(v) if c in _DEST_NUMERIC else QTableWidgetItem(v)
+            item.setToolTip(row.tips.get(c, v))
+            if c == COL_DEST_SERVER and row.health is not None:
+                item.setForeground(QColor(getattr(self._palette(), HEALTH_COLORS[row.health.state])))
+            if c == _STATE_COL:
+                item.setData(Qt.ItemDataRole.UserRole, row.state)
+                if row.color:
+                    item.setForeground(QColor(getattr(self._palette(), row.color)))
+            t.setItem(r, c, item)
+
+    def _fill_destination_card(self, cfg: SourceConfig, states: List[str]) -> None:
         card = self.cards["destinos"]
         card.value.setText(_plural(len(cfg.destinations), "destino", "destinos"))
         problems = sum(1 for s in states if s in ("auth", "data_error", "waiting"))
@@ -1060,7 +1105,6 @@ class TransmissionPanel(QWidget):
                   f"{problems} con problemas" if problems else
                   "Todos al día" if self.c.is_running(cfg.name) else "Detenidos")
         card.detail.setText(status + (f"\nServidores: {reach}" if reach else ""))
-        self._update_dest_actions()
 
     def _show_destinations_only(self) -> None:
         cfg = self._source()
