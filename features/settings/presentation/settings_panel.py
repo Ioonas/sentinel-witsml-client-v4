@@ -248,7 +248,9 @@ class SettingsPanel(QWidget):
         bar.addWidget(self.errors, 1)
         bar.addWidget(self.status)
         bar.addWidget(self.save_btn)
-        root.addLayout(bar)
+        # Fuera del área con desplazamiento: Guardar y los errores quedan visibles aunque la página sea larga.
+        bar.setContentsMargins(16, 8, 16, 12)
+        outer.addLayout(bar)
         root.addStretch(1)
 
         # Sin flechas: con la hoja de estilo se dibujan casi invisibles; teclado y rueda siguen funcionando.

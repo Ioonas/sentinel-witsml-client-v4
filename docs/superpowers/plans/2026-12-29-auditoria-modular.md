@@ -148,6 +148,25 @@ Los lotes siguientes se detallan cuando empiezan, con la misma estructura que L1
 
 ---
 
+## Lote L4 · Configuración
+
+**Observado:** página Configuración con servidor simulado (`FakeWmls`), oscuro y claro, 1280×720 y 1920×1080; HOME temporal, sin red.
+
+| ID | Gravedad | Hallazgo | Corrección |
+|---|---|---|---|
+| L4-01 | B | «Guardar» y los mensajes de error (p. ej. «La URL debe usar HTTPS») estaban al final de la página con desplazamiento: a 1280×720 no se ven, y el error queda lejos del campo. | La barra con mensajes y «Guardar» pasa a una franja fija bajo el área con desplazamiento. Corregido. |
+| L4-02 | C | La tabla «Servidores de destino» vacía no dice qué hacer; sin siguiente paso. | Una línea sobre la tabla dice el siguiente paso (Agregar… y después elegirlo en Transmisión); se oculta al haber servidores. Corregido; texto elegido por el agente, pendiente de aprobación del responsable. |
+| L4-03 | C | Los campos numéricos ocupan todo el ancho (hasta 1870 px a 1920): «60 s» o «3 s» quedan lejos de su etiqueta en pantallas grandes. | Sin cambio: la alineación de etiquetas ya se probó en la auditoría de UI; el ancho lo decide el operador. |
+| L4-04 | — | Las columnas de etiquetas, las notas bajo cada grupo y los grupos con su título se ven consistentes en oscuro y claro. | Sin cambio. |
+
+**No revisado en este lote:** los botones solo con ícono de la tabla «Servidores de destino» (llave, lápiz) y sus avisos; esa tabla vive fuera de `settings_panel.py`. Queda para la revisión de L5 (interfaz transversal).
+
+**Archivos:** `features/settings/presentation/settings_panel.py`, `features/settings/presentation/servers_group.py`, `tests/ui/test_settings_panel.py` (pruebas añadidas).
+
+**Pruebas:** `test_save_button_and_errors_stay_visible_at_720_high`. Verificada en rojo sobre la aserción correcta (la barra estaba dentro del área con desplazamiento) y en verde tras el cambio.
+
+---
+
 ## Self-Review
 
 1. **Cobertura del diseño:** L1–L7 tienen lote; el proceso por lote cubre observación, hallazgos, pruebas, corrección, capturas, Notion y aprobación; Sistema y Windows quedan fuera, como en el diseño. ✔

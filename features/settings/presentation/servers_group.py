@@ -105,6 +105,12 @@ class ServersGroup(QGroupBox):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setMaximumHeight(160)
+        # Sin servidores, la tabla vacía no dice qué hacer: esta línea dice el siguiente paso.
+        self.empty_hint = QLabel("Aún no hay servidores de destino. Usa Agregar… para registrar uno; "
+                                 "después lo eliges en Transmisión.")
+        self.empty_hint.setObjectName("Muted")
+        self.empty_hint.setWordWrap(True)
+        root.addWidget(self.empty_hint)
         root.addWidget(self.table)
         bar = QHBoxLayout()
         self.status = QLabel()
@@ -143,6 +149,7 @@ class ServersGroup(QGroupBox):
         keep = self.selected()
         servers = self.c.servers
         self.table.setRowCount(len(servers))
+        self.empty_hint.setVisible(not servers)
         for r, s in enumerate(servers):
             users = self.c.server_users(s.name)
             for c, value in enumerate([s.name, s.url, s.user, ", ".join(users) or "—"]):

@@ -112,3 +112,29 @@ def test_windows_start_is_disabled_off_windows(env):  # noqa: F811
     app, port, wmls, ctrl, transports, store = env
     panel = SettingsPanel(ctrl, data_dir=store.path.parent, on_theme=lambda t: None, autostart=Autostart(None, "x"))
     assert not panel.start_with_windows.isEnabled() and "Windows" in panel.start_with_windows.toolTip()
+
+
+def test_save_button_and_errors_stay_visible_at_720_high(env):  # noqa: F811
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QScrollArea
+    app, port, wmls, ctrl, transports, store = env
+    panel = SettingsPanel(ctrl, data_dir=store.path.parent, on_theme=lambda t: None)
+    panel.resize(1046, 720)
+    panel.show()
+    for _ in range(3):
+        app.processEvents()
+    # Guardar y los errores van en una barra fija, fuera del área con desplazamiento.
+    scrolls = panel.findChildren(QScrollArea)
+    assert not any(s.isAncestorOf(panel.save_btn) or s.isAncestorOf(panel.errors) for s in scrolls)
+    bottom = panel.save_btn.mapTo(panel, QPoint(0, panel.save_btn.height())).y()
+    assert bottom <= panel.height()
+
+
+def test_empty_servers_table_says_the_next_step(env):  # noqa: F811
+    from features.settings.presentation.servers_group import ServersGroup
+    app, port, wmls, ctrl, transports, store = env
+    panel = SettingsPanel(ctrl, data_dir=store.path.parent, on_theme=lambda t: None)
+    group = panel.findChild(ServersGroup)
+    group.reload()
+    assert not group.table.rowCount() and not group.empty_hint.isHidden()
+    assert "Agregar" in group.empty_hint.text()
